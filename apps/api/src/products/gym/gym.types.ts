@@ -85,8 +85,25 @@ export const MEMBERSHIP_EVENT_KINDS = [
   'enrolled',
   'renewed',
   'canceled',
+  'correction_impact_reviewed',
 ] as const;
 export type MembershipEventKind = (typeof MEMBERSHIP_EVENT_KINDS)[number];
+
+export const MEMBERSHIP_ACTIVATION_BASES = [
+  'full_payment',
+  'partial_payment',
+  'zero_payment_authorized',
+  'complimentary_authorized',
+] as const;
+export type MembershipActivationBasis =
+  (typeof MEMBERSHIP_ACTIVATION_BASES)[number];
+
+export const MEMBERSHIP_CORRECTION_IMPACT_DECISIONS = [
+  'keep_active',
+  'cancel_membership',
+] as const;
+export type MembershipCorrectionImpactDecision =
+  (typeof MEMBERSHIP_CORRECTION_IMPACT_DECISIONS)[number];
 
 export type GymMembershipRecord = {
   membershipId: string;

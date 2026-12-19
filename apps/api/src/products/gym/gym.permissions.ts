@@ -84,6 +84,20 @@ export const GYM_PERMISSION_ENTRIES: readonly Omit<
     description:
       'Restart an unexpired gym membership from today when remaining membership days would be forfeited',
   },
+  {
+    key: 'gym:memberships:activate_unpaid',
+    scope: 'tenant',
+    delegable: true,
+    description:
+      'Activate a gym membership with zero initial payment (requires mandatory reason and audit trail)',
+  },
+  {
+    key: 'gym:memberships:grant_complimentary',
+    scope: 'tenant',
+    delegable: true,
+    description:
+      'Grant a complimentary (100% waived) gym membership (requires mandatory reason and audit trail)',
+  },
 ];
 
 export function registerGymPermissions(): void {

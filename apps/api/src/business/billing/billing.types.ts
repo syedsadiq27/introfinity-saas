@@ -335,3 +335,35 @@ export type ReconstructedAccountBalance = {
   contraRevenueMinor: number;
   balanced: boolean;
 };
+
+export const RECONCILIATION_ISSUE_CATEGORIES = [
+  'unbalanced_ledger',
+  'invoice_projection_mismatch',
+  'payment_projection_mismatch',
+  'account_projection_mismatch',
+] as const;
+export type ReconciliationIssueCategory =
+  (typeof RECONCILIATION_ISSUE_CATEGORIES)[number];
+
+export type ReconciliationIssue = {
+  severity: 'error';
+  category: ReconciliationIssueCategory;
+  resourceId: string;
+  message: string;
+  details: Record<string, unknown>;
+};
+
+export type BillingReconciliationReport = {
+  checkedAt: string;
+  branchId: string | null;
+  customerId: string | null;
+  healthy: boolean;
+  summary: {
+    accountsChecked: number;
+    invoicesChecked: number;
+    paymentsChecked: number;
+    ledgerEntriesChecked: number;
+    issueCount: number;
+  };
+  issues: ReconciliationIssue[];
+};

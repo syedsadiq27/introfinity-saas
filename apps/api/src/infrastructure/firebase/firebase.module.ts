@@ -6,10 +6,12 @@ import { AccessControlRepository } from './access-control.repository';
 import { BillingCorrectionRepository } from './billing-correction.repository';
 import { BillingInvoiceRepository } from './billing-invoice.repository';
 import { BillingPaymentRepository } from './billing-payment.repository';
+import { BillingReconciliationRepository } from './billing-reconciliation.repository';
 import { BranchRepository } from './branch.repository';
 import { BusinessSettingsRepository } from './business-settings.repository';
 import { CustomerRepository } from './customer.repository';
 import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
+import { GymBillingRepository } from './gym-billing.repository';
 import { GymCustomerProfileRepository } from './gym-customer-profile.repository';
 import { GymMembershipRepository } from './gym-membership.repository';
 import { GymPlanRepository } from './gym-plan.repository';
@@ -39,6 +41,8 @@ export class FirebaseModule {
         BillingInvoiceRepository,
         BillingPaymentRepository,
         BillingCorrectionRepository,
+        BillingReconciliationRepository,
+        GymBillingRepository,
         GymRepository,
         GymCustomerProfileRepository,
         GymPlanRepository,
@@ -63,6 +67,8 @@ export class FirebaseModule {
         BillingInvoiceRepository,
         BillingPaymentRepository,
         BillingCorrectionRepository,
+        BillingReconciliationRepository,
+        GymBillingRepository,
         GymRepository,
         GymCustomerProfileRepository,
         GymPlanRepository,

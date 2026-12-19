@@ -16,6 +16,8 @@ import {
   accountBalanceResponseSchema,
   applyCustomerCreditBodySchema,
   applyCustomerCreditResponseSchema,
+  billingReconciliationReportSchema,
+  billingReconciliationResponseSchema,
   createInvoiceBodySchema,
   creditNoteRecordSchema,
   creditNoteResponseSchema,
@@ -131,9 +133,13 @@ import {
 import {
   cancelGymMembershipBodySchema,
   createGymPlanBodySchema,
+  enrollAndBillGymMembershipBodySchema,
   enrollGymMembershipBodySchema,
   gymCustomerProfileRecordSchema,
   gymCustomerProfileResponseSchema,
+  gymMembershipBilledResponseSchema,
+  gymMembershipCorrectionImpactBodySchema,
+  gymMembershipCorrectionImpactResponseSchema,
   gymMembershipHistoryEventSchema,
   gymMembershipPlanSnapshotSchema,
   gymMembershipRecordSchema,
@@ -148,6 +154,7 @@ import {
   listGymPlansResponseSchema,
   patchGymCustomerProfileBodySchema,
   patchGymSettingsBodySchema,
+  renewAndBillGymMembershipBodySchema,
   renewGymMembershipBodySchema,
   updateGymPlanBodySchema,
 } from './products/gym/gym.schemas';
@@ -635,6 +642,41 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     schema: listRefundsResponseSchema,
     io: 'output',
   },
+  {
+    name: 'BillingReconciliationReport',
+    schema: billingReconciliationReportSchema,
+    io: 'output',
+  },
+  {
+    name: 'BillingReconciliationResponse',
+    schema: billingReconciliationResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'EnrollAndBillGymMembershipRequest',
+    schema: enrollAndBillGymMembershipBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'RenewAndBillGymMembershipRequest',
+    schema: renewAndBillGymMembershipBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'GymMembershipBilledResponse',
+    schema: gymMembershipBilledResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'GymMembershipCorrectionImpactRequest',
+    schema: gymMembershipCorrectionImpactBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'GymMembershipCorrectionImpactResponse',
+    schema: gymMembershipCorrectionImpactResponseSchema,
+    io: 'output',
+  },
 ];
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
@@ -1094,6 +1136,32 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     expectsBody: true,
     expectsIdempotencyKey: true,
     successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/reconciliation',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/memberships/enroll-and-bill',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/memberships/{membershipId}/renew-and-bill',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/memberships/{membershipId}/correction-impact',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '200',
   },
 ];
 

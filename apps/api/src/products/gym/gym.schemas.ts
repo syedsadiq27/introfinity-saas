@@ -1,4 +1,13 @@
 import { z } from 'zod';
+import {
+  invoiceRecordSchema,
+  paymentRecordSchema,
+  taxComponentInputSchema,
+} from '../../business/billing/billing.schemas';
+import {
+  PAYMENT_METHODS,
+  TAX_MODES,
+} from '../../business/billing/billing.types';
 import { tenantLocalizationDefaultsSchema } from '../../business/branches/branches.schemas';
 import { isValidCalendarDateOnly } from '../../business/customers/customer-policy';
 import { e164PhoneInputSchema } from '../../business/customers/customers.schemas';
@@ -10,6 +19,8 @@ import {
 import {
   EFFECTIVE_MEMBERSHIP_STATUSES,
   GYM_PLAN_STATUSES,
+  MEMBERSHIP_ACTIVATION_BASES,
+  MEMBERSHIP_CORRECTION_IMPACT_DECISIONS,
   MEMBERSHIP_EVENT_KINDS,
   MEMBERSHIP_RENEWAL_MODES,
   STORED_MEMBERSHIP_STATUSES,
@@ -259,5 +270,89 @@ export const listGymMembershipHistoryQuerySchema = z.object({
 export const listGymMembershipHistoryResponseSchema = z.object({
   data: z.array(gymMembershipHistoryEventSchema),
   page: pageMetadataSchema,
+  subscriptionWarning: z.boolean(),
+});
+
+export const gymBillingInitialPaymentInputSchema = z
+  .object({
+    amountMinor: z.number().int().min(1).max(1_000_000_000),
+    method: z.enum(PAYMENT_METHODS),
+    providerScope: z
+      .string()
+      .trim()
+      .min(2)
+      .max(64)
+      .regex(/^[a-zA-Z0-9._:-]+$/)
+      .optional(),
+    externalTransactionId: z.string().trim().min(1).max(160).optional(),
+    gatewayConfirmed: z.boolean().optional(),
+  })
+  .strict();
+
+const gymBillingOptionsShape = {
+  effectiveDate: calendarDateSchema.optional(),
+  backdateReason: z.string().trim().min(3).max(300).optional(),
+  taxMode: z.enum(TAX_MODES).optional(),
+  taxComponents: z.array(taxComponentInputSchema).max(6).optional(),
+  discountMinor: z.number().int().min(0).max(1_000_000_000).optional(),
+  discountReason: z.string().trim().min(3).max(300).optional(),
+  complimentary: z.boolean().optional(),
+  complimentaryReason: z.string().trim().min(3).max(300).optional(),
+  unpaidActivationReason: z.string().trim().min(3).max(300).optional(),
+  initialPayment: gymBillingInitialPaymentInputSchema.optional(),
+};
+
+export const enrollAndBillGymMembershipBodySchema = z
+  .object({
+    customerId: resourceIdSchema,
+    planId: resourceIdSchema,
+    startDate: calendarDateSchema.optional(),
+    ...gymBillingOptionsShape,
+  })
+  .strict();
+
+export const renewAndBillGymMembershipBodySchema = z
+  .object({
+    planId: resourceIdSchema.optional(),
+    mode: z.enum(MEMBERSHIP_RENEWAL_MODES).optional(),
+    reason: z.string().trim().min(1).max(300).optional(),
+    expectedRenewalCount: z.number().int().min(0).optional(),
+    ...gymBillingOptionsShape,
+  })
+  .strict();
+
+export const gymMembershipBilledResponseSchema = z.object({
+  membership: gymMembershipRecordSchema,
+  invoice: invoiceRecordSchema,
+  payment: paymentRecordSchema.nullable(),
+  activationBasis: z.enum(MEMBERSHIP_ACTIVATION_BASES),
+  subscriptionWarning: z.boolean(),
+});
+
+export const gymMembershipCorrectionImpactBodySchema = z
+  .object({
+    decision: z.enum(MEMBERSHIP_CORRECTION_IMPACT_DECISIONS),
+    reason: z.string().trim().min(3).max(300),
+    invoiceId: resourceIdSchema.optional(),
+    paymentId: resourceIdSchema.optional(),
+    creditNoteId: resourceIdSchema.optional(),
+    refundId: resourceIdSchema.optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      Boolean(
+        value.invoiceId ||
+        value.paymentId ||
+        value.creditNoteId ||
+        value.refundId
+      ),
+    'At least one financial correction reference (invoiceId, paymentId, creditNoteId, or refundId) is required'
+  );
+
+export const gymMembershipCorrectionImpactResponseSchema = z.object({
+  membership: gymMembershipRecordSchema,
+  decision: z.enum(MEMBERSHIP_CORRECTION_IMPACT_DECISIONS),
+  historyEvent: gymMembershipHistoryEventSchema,
   subscriptionWarning: z.boolean(),
 });

@@ -143,7 +143,9 @@ function mapHistoryEvent(
   data: Record<string, unknown>
 ): GymMembershipHistoryEvent {
   const kind: MembershipEventKind =
-    data.kind === 'renewed' || data.kind === 'canceled'
+    data.kind === 'renewed' ||
+    data.kind === 'canceled' ||
+    data.kind === 'correction_impact_reviewed'
       ? data.kind
       : 'enrolled';
   return {

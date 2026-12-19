@@ -133,10 +133,12 @@ test('enforces backend module boundaries across apps/api/src', () => {
     'business/billing/billing-invoices.controller.ts',
     'business/billing/billing-payments.controller.ts',
     'business/billing/billing-corrections.controller.ts',
+    'business/billing/billing-reconciliation.controller.ts',
     'products/gym/gym-settings.controller.ts',
     'products/gym/gym-customers.controller.ts',
     'products/gym/gym-plans.controller.ts',
     'products/gym/gym-memberships.controller.ts',
+    'products/gym/gym-billing.controller.ts',
   ]) {
     const controllerContent = readFileSync(
       join(API_SRC, mutationController),

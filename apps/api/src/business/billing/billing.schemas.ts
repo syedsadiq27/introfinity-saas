@@ -13,6 +13,7 @@ import {
   LEDGER_SOURCE_TYPES,
   PAYMENT_METHODS,
   PAYMENT_STATUSES,
+  RECONCILIATION_ISSUE_CATEGORIES,
   TAX_MODES,
 } from './billing.types';
 
@@ -469,5 +470,38 @@ export const listRefundsQuerySchema = z.object({
 export const listRefundsResponseSchema = z.object({
   data: z.array(refundRecordSchema),
   page: pageMetadataSchema,
+  subscriptionWarning: z.boolean(),
+});
+
+export const reconciliationQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+  customerId: resourceIdSchema.optional(),
+});
+
+export const reconciliationIssueSchema = z.object({
+  severity: z.literal('error'),
+  category: z.enum(RECONCILIATION_ISSUE_CATEGORIES),
+  resourceId: z.string(),
+  message: z.string(),
+  details: z.record(z.string(), z.unknown()),
+});
+
+export const billingReconciliationReportSchema = z.object({
+  checkedAt: z.string(),
+  branchId: z.string().nullable(),
+  customerId: z.string().nullable(),
+  healthy: z.boolean(),
+  summary: z.object({
+    accountsChecked: z.number().int().min(0),
+    invoicesChecked: z.number().int().min(0),
+    paymentsChecked: z.number().int().min(0),
+    ledgerEntriesChecked: z.number().int().min(0),
+    issueCount: z.number().int().min(0),
+  }),
+  issues: z.array(reconciliationIssueSchema),
+});
+
+export const billingReconciliationResponseSchema = z.object({
+  reconciliation: billingReconciliationReportSchema,
   subscriptionWarning: z.boolean(),
 });
