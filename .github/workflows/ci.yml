@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Build API
+        run: pnpm build
+
+      - name: Unit, architecture, and security tests
+        run: pnpm test
+
+      - name: Validate OpenAPI export
+        run: pnpm openapi:export
+
+      - name: Verify preserved legacy-clone tool
+        run: |
+          pnpm --dir tools/legacy-clone install --frozen-lockfile
+          pnpm --dir tools/legacy-clone typecheck
+          pnpm --dir tools/legacy-clone test
+
+      - name: Start Firebase emulator
+        run: ./scripts/emulators-up.sh
+
+      - name: Wait for Firebase emulator readiness
+        run: |
+          for i in $(seq 1 40); do
+            body=$(curl -sf http://127.0.0.1:4400/emulators || true)
+            if echo "$body" | grep -q '"auth"' && echo "$body" | grep -q '"firestore"' && echo "$body" | grep -q '"storage"'; then
+              exit 0
+            fi
+            sleep 3
+          done
+          docker compose -f infrastructure/emulator/docker-compose.yml logs --tail 100
+          exit 1
+
+      - name: Integration tests against Firebase emulator
+        run: pnpm test:integration
+
+      - name: Stop Firebase emulator
+        if: always()
+        run: ./scripts/emulators-down.sh

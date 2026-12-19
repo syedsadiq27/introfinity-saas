@@ -1,0 +1,36 @@
+node_modules/
+dist/
+apps/*/dist/
+tools/legacy-clone/dist/
+*.tsbuildinfo
+coverage/
+.turbo/
+.pnpm-store/
+
+# Local environment files (placeholders in .env.example remain tracked)
+.env
+.env.*
+!.env.example
+.local/
+
+# Credentials and key material
+credentials/
+**/serviceAccount*.json
+**/*-firebase-adminsdk-*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Firebase emulator state and debug logs
+infrastructure/emulator/data/
+infrastructure/emulator/.firebase/
+emulator-export*/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+*-debug.log
+
+# OS cruft
+.DS_Store
+Thumbs.db

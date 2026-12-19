@@ -1,0 +1,21 @@
+{
+  "name": "legacy-clone",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "inventory": "tsx src/cli.ts inventory",
+    "extract": "tsx src/cli.ts extract",
+    "load": "tsx src/cli.ts load",
+    "verify": "tsx src/cli.ts verify",
+    "test": "tsx --test src/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}

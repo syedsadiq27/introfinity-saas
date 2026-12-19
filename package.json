@@ -1,0 +1,28 @@
+{
+  "name": "gym-app-saas",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter @saas/api build",
+    "typecheck": "pnpm --filter @saas/api typecheck",
+    "lint": "eslint apps/api/src apps/api/test",
+    "lint:fix": "eslint --fix apps/api/src apps/api/test",
+    "format": "prettier --write \"apps/api/**/*.{ts,json}\" \"*.{json,cjs,mjs,yml,yaml}\" \".github/**/*.yml\"",
+    "format:check": "prettier --check \"apps/api/**/*.{ts,json}\" \"*.{json,cjs,mjs,yml,yaml}\" \".github/**/*.yml\"",
+    "test": "pnpm --filter @saas/api test",
+    "test:integration": "pnpm --filter @saas/api test:integration",
+    "openapi:export": "pnpm --filter @saas/api openapi:export",
+    "seed:local": "pnpm --filter @saas/api seed:local",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm openapi:export"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}
