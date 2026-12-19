@@ -57,6 +57,52 @@ export function formatCalendarDate(dateString: string | null | undefined): strin
   }).format(dt);
 }
 
+export function getCurrencyMinorUnitDivisor(currency: string): number {
+  return ZERO_DECIMAL_CURRENCIES.has(currency.toUpperCase()) ? 1 : 100;
+}
+
+export function parseMajorToMinor(
+  input: string | number,
+  currency: string
+): number | null {
+  const raw = typeof input === 'number' ? String(input) : input.trim();
+  if (!raw) {
+    return null;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return null;
+  }
+  const divisor = getCurrencyMinorUnitDivisor(currency);
+  return Math.round(parsed * divisor);
+}
+
+export function formatMinorToMajorInput(
+  amountMinor: number,
+  currency: string
+): string {
+  const divisor = getCurrencyMinorUnitDivisor(currency);
+  const value = amountMinor / divisor;
+  return divisor === 1 ? String(Math.round(value)) : value.toFixed(2);
+}
+
+export function formatDateTime(isoString: string | null | undefined): string {
+  if (!isoString) {
+    return '—';
+  }
+  const dt = new Date(isoString);
+  if (Number.isNaN(dt.getTime())) {
+    return isoString;
+  }
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(dt);
+}
+
 export function getInitials(name: string): string {
   const parts = name
     .trim()

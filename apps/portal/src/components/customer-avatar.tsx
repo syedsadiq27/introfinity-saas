@@ -11,6 +11,7 @@ export function CustomerAvatar({
   customerId,
   fullName,
   hasPhoto,
+  photoVersion,
   size = 'md',
   className,
 }: {
@@ -18,6 +19,7 @@ export function CustomerAvatar({
   customerId: string;
   fullName: string;
   hasPhoto: boolean;
+  photoVersion?: string | number | null;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }) {
@@ -56,7 +58,7 @@ export function CustomerAvatar({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [tenantId, customerId, hasPhoto, getAccessToken]);
+  }, [tenantId, customerId, hasPhoto, photoVersion, getAccessToken]);
 
   const sizeClass =
     size === 'sm'

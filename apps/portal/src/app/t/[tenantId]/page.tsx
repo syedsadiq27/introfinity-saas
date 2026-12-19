@@ -343,9 +343,12 @@ export default function TenantDashboardPage() {
                         size="sm"
                       />
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[var(--ink-primary)]">
+                        <Link
+                          href={`${base}/customers/${customer.customerId}`}
+                          className="block truncate text-sm font-medium text-[var(--ink-primary)] hover:text-[var(--brand-primary)] hover:underline"
+                        >
                           {customer.fullName}
-                        </p>
+                        </Link>
                         <p className="truncate text-xs text-[var(--ink-muted)]">
                           {customer.phone ?? customer.email ?? 'No contact info'}
                         </p>
@@ -399,9 +402,12 @@ export default function TenantDashboardPage() {
                     className="flex items-center justify-between gap-3 px-5 py-3.5"
                   >
                     <div className="min-w-0">
-                      <p className="truncate font-mono text-xs font-medium text-[var(--ink-primary)]">
+                      <Link
+                        href={`${base}/billing/invoices/${invoice.invoiceId}`}
+                        className="block truncate font-mono text-xs font-medium text-[var(--ink-primary)] hover:text-[var(--brand-primary)] hover:underline"
+                      >
                         {invoice.invoiceNumber}
-                      </p>
+                      </Link>
                       <p className="truncate text-xs text-[var(--ink-muted)]">
                         {invoice.customerSnapshot.fullName} ·{' '}
                         {formatCalendarDate(invoice.effectiveDate)}

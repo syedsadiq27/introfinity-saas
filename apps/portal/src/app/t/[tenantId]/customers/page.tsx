@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -38,6 +39,7 @@ import {
   formatCalendarDate,
 } from '@saas/ui';
 import { CustomerAvatar } from '@/components/customer-avatar';
+import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
@@ -58,6 +60,7 @@ type CreateCustomerFormValues = z.infer<typeof createCustomerFormSchema>;
 export default function CustomerDirectoryPage() {
   const { apiClient } = useAuth();
   const { tenantId, selectedBranchId } = useTenantWorkspace();
+  const { can } = useTenantPermissions();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
@@ -446,7 +449,10 @@ export default function CustomerDirectoryPage() {
                       className="transition-colors hover:bg-[var(--surface-canvas)]/60"
                     >
                       <td className="px-5 py-3.5">
-                        <div className="flex items-center gap-3">
+                        <Link
+                          href={`/t/${tenantId}/customers/${customer.customerId}`}
+                          className="group flex items-center gap-3 focus-visible:outline-none"
+                        >
                           <CustomerAvatar
                             tenantId={tenantId}
                             customerId={customer.customerId}
@@ -454,14 +460,14 @@ export default function CustomerDirectoryPage() {
                             hasPhoto={Boolean(customer.photoAssetPath)}
                           />
                           <div className="min-w-0">
-                            <p className="truncate font-medium text-[var(--ink-primary)]">
+                            <p className="truncate font-medium text-[var(--ink-primary)] group-hover:text-[var(--brand-primary)] group-hover:underline">
                               {customer.fullName}
                             </p>
                             <p className="truncate text-xs text-[var(--ink-muted)] md:hidden">
                               {customer.phone ?? customer.email ?? '—'}
                             </p>
                           </div>
-                        </div>
+                        </Link>
                       </td>
                       <td className="px-4 py-3.5">
                         <Badge tone="neutral">
@@ -493,37 +499,48 @@ export default function CustomerDirectoryPage() {
                         {formatCalendarDate(customer.createdAt)}
                       </td>
                       <td className="px-5 py-3.5 text-right">
-                        {customer.status === 'active' ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={transitionMutation.isPending}
-                            onClick={() =>
-                              transitionMutation.mutate({
-                                customerId: customer.customerId,
-                                action: 'archive',
-                              })
-                            }
-                          >
-                            <Archive className="h-3.5 w-3.5" />
-                            Archive
+                        <div className="inline-flex items-center gap-1">
+                          <Button asChild variant="ghost" size="sm">
+                            <Link
+                              href={`/t/${tenantId}/customers/${customer.customerId}`}
+                            >
+                              Open
+                            </Link>
                           </Button>
-                        ) : (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            disabled={transitionMutation.isPending}
-                            onClick={() =>
-                              transitionMutation.mutate({
-                                customerId: customer.customerId,
-                                action: 'restore',
-                              })
-                            }
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                            Restore
-                          </Button>
-                        )}
+                          {can('tenant:customers:write') ? (
+                            customer.status === 'active' ? (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={transitionMutation.isPending}
+                                onClick={() =>
+                                  transitionMutation.mutate({
+                                    customerId: customer.customerId,
+                                    action: 'archive',
+                                  })
+                                }
+                              >
+                                <Archive className="h-3.5 w-3.5" />
+                                Archive
+                              </Button>
+                            ) : (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={transitionMutation.isPending}
+                                onClick={() =>
+                                  transitionMutation.mutate({
+                                    customerId: customer.customerId,
+                                    action: 'restore',
+                                  })
+                                }
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                Restore
+                              </Button>
+                            )
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   ))}

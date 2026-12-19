@@ -1,8 +1,12 @@
 export { cn } from './lib/cn';
 export {
   formatCalendarDate,
+  formatDateTime,
   formatMinorCurrency,
+  formatMinorToMajorInput,
+  getCurrencyMinorUnitDivisor,
   getInitials,
+  parseMajorToMinor,
 } from './lib/format';
 export { AppShell, type NavItem, type NavSection } from './components/app-shell';
 export { Badge, type BadgeProps } from './components/badge';
@@ -28,3 +32,4 @@ export { Select } from './components/select';
 export { Skeleton } from './components/skeleton';
 export { StatCard } from './components/stat-card';
 export { SubscriptionWarningBanner } from './components/subscription-warning-banner';
+export { Textarea, type TextareaProps } from './components/textarea';

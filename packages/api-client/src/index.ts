@@ -209,19 +209,56 @@ export function tenantQueryKeys(tenantId: string) {
     all: ['tenant', tenantId] as const,
     overview: () => ['tenant', tenantId, 'overview'] as const,
     subscription: () => ['tenant', tenantId, 'subscription'] as const,
-    branches: () => ['tenant', tenantId, 'branches'] as const,
+    branches: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'branches', filters ?? {}] as const,
+    branch: (branchId: string) =>
+      ['tenant', tenantId, 'branches', branchId] as const,
     customers: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'customers', filters ?? {}] as const,
     customer: (customerId: string) =>
       ['tenant', tenantId, 'customers', customerId] as const,
+    customerGymProfile: (customerId: string) =>
+      ['tenant', tenantId, 'customers', customerId, 'gym-profile'] as const,
+    customerBalance: (customerId: string, filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'billing', 'balance', customerId, filters ?? {}] as const,
     gymPlans: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'gym', 'plans', filters ?? {}] as const,
+    gymPlan: (planId: string) =>
+      ['tenant', tenantId, 'gym', 'plans', planId] as const,
     gymMemberships: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'gym', 'memberships', filters ?? {}] as const,
+    gymMembership: (membershipId: string) =>
+      ['tenant', tenantId, 'gym', 'memberships', membershipId] as const,
+    gymMembershipHistory: (membershipId: string) =>
+      ['tenant', tenantId, 'gym', 'memberships', membershipId, 'history'] as const,
     invoices: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'billing', 'invoices', filters ?? {}] as const,
+    invoice: (invoiceId: string) =>
+      ['tenant', tenantId, 'billing', 'invoices', invoiceId] as const,
+    invoiceAllocations: (invoiceId: string) =>
+      ['tenant', tenantId, 'billing', 'invoices', invoiceId, 'allocations'] as const,
+    payments: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'billing', 'payments', filters ?? {}] as const,
+    payment: (paymentId: string) =>
+      ['tenant', tenantId, 'billing', 'payments', paymentId] as const,
+    creditNotes: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'billing', 'credit-notes', filters ?? {}] as const,
+    refunds: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'billing', 'refunds', filters ?? {}] as const,
+    ledger: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'billing', 'ledger', filters ?? {}] as const,
     reconciliation: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'billing', 'reconciliation', filters ?? {}] as const,
+    roles: () => ['tenant', tenantId, 'roles'] as const,
+    permissions: () => ['tenant', tenantId, 'permissions'] as const,
+    staffMemberships: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'staff-memberships', filters ?? {}] as const,
+    invitations: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'invitations', filters ?? {}] as const,
+    businessSettings: () => ['tenant', tenantId, 'business-settings'] as const,
+    gymSettings: () => ['tenant', tenantId, 'gym-settings'] as const,
+    audit: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'audit', filters ?? {}] as const,
     selfProfile: () => ['tenant', tenantId, 'self', 'profile'] as const,
     selfMemberships: () => ['tenant', tenantId, 'self', 'memberships'] as const,
     selfInvoices: () => ['tenant', tenantId, 'self', 'invoices'] as const,

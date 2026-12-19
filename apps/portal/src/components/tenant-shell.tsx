@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   Building2,
+  ClipboardList,
   CreditCard,
   Dumbbell,
   FileText,
@@ -35,6 +36,7 @@ import {
   getInitials,
   type NavSection,
 } from '@saas/ui';
+import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
@@ -42,6 +44,7 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
   const { user, apiClient, signOut } = useAuth();
   const { tenantId, selectedBranchId, setSelectedBranchId } =
     useTenantWorkspace();
+  const { can, canAny } = useTenantPermissions();
   const pathname = usePathname();
   const router = useRouter();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
@@ -88,91 +91,141 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
   const branches = branchesQuery.data?.data ?? [];
 
   const base = `/t/${tenantId}`;
-  const sections: NavSection[] = [
+  const operationsItems = [
     {
-      title: 'Operations',
-      items: [
-        {
-          href: base,
-          label: 'Dashboard',
-          icon: <LayoutDashboard className="h-4 w-4" />,
-          active: pathname === base,
-        },
-        {
-          href: `${base}/customers`,
-          label: 'Customers',
-          icon: <Users className="h-4 w-4" />,
-          active: pathname.startsWith(`${base}/customers`),
-        },
-      ],
+      href: base,
+      label: 'Dashboard',
+      icon: <LayoutDashboard className="h-4 w-4" />,
+      active: pathname === base,
     },
-    ...(hasGymProduct
+    ...(can('tenant:customers:read')
       ? [
           {
-            title: 'Gym',
-            items: [
+            href: `${base}/customers`,
+            label: 'Customers',
+            icon: <Users className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/customers`),
+          },
+        ]
+      : []),
+  ];
+
+  const gymItems = hasGymProduct
+    ? [
+        ...(can('gym:plans:read')
+          ? [
               {
                 href: `${base}/gym/plans`,
                 label: 'Plans',
                 icon: <Dumbbell className="h-4 w-4" />,
                 active: pathname.startsWith(`${base}/gym/plans`),
               },
+            ]
+          : []),
+        ...(can('gym:memberships:read')
+          ? [
               {
                 href: `${base}/gym/memberships`,
                 label: 'Memberships',
                 icon: <Activity className="h-4 w-4" />,
                 active: pathname.startsWith(`${base}/gym/memberships`),
               },
-            ],
+            ]
+          : []),
+      ]
+    : [];
+
+  const billingItems = [
+    ...(can('tenant:invoices:read')
+      ? [
+          {
+            href: `${base}/billing/invoices`,
+            label: 'Invoices',
+            icon: <FileText className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/billing/invoices`),
           },
         ]
       : []),
-    {
-      title: 'Billing',
-      items: [
-        {
-          href: `${base}/billing/invoices`,
-          label: 'Invoices',
-          icon: <FileText className="h-4 w-4" />,
-          active: pathname.startsWith(`${base}/billing/invoices`),
-        },
-        {
-          href: `${base}/billing/payments`,
-          label: 'Payments',
-          icon: <CreditCard className="h-4 w-4" />,
-          active: pathname.startsWith(`${base}/billing/payments`),
-        },
-        {
-          href: `${base}/billing/reconciliation`,
-          label: 'Reconciliation',
-          icon: <Scale className="h-4 w-4" />,
-          active: pathname.startsWith(`${base}/billing/reconciliation`),
-        },
-      ],
-    },
-    {
-      title: 'Administration',
-      items: [
-        {
-          href: `${base}/branches`,
-          label: 'Branches',
-          icon: <MapPin className="h-4 w-4" />,
-          active: pathname.startsWith(`${base}/branches`),
-        },
-        {
-          href: `${base}/team`,
-          label: 'Team & Roles',
-          icon: <ShieldCheck className="h-4 w-4" />,
-          active: pathname.startsWith(`${base}/team`),
-        },
-        {
-          href: `${base}/settings`,
-          label: 'Settings',
-          icon: <Settings className="h-4 w-4" />,
-          active: pathname.startsWith(`${base}/settings`),
-        },
-      ],
-    },
+    ...(canAny([
+      'tenant:payments:read',
+      'tenant:invoices:read',
+      'tenant:ledger:read',
+    ])
+      ? [
+          {
+            href: `${base}/billing/payments`,
+            label: 'Payments & Ledger',
+            icon: <CreditCard className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/billing/payments`),
+          },
+        ]
+      : []),
+    ...(can('tenant:billing_reconciliation:read')
+      ? [
+          {
+            href: `${base}/billing/reconciliation`,
+            label: 'Reconciliation',
+            icon: <Scale className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/billing/reconciliation`),
+          },
+        ]
+      : []),
+  ];
+
+  const adminItems = [
+    ...(can('tenant:branches:read')
+      ? [
+          {
+            href: `${base}/branches`,
+            label: 'Branches',
+            icon: <MapPin className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/branches`),
+          },
+        ]
+      : []),
+    ...(canAny([
+      'tenant:memberships:read',
+      'tenant:roles:read',
+      'tenant:memberships:invite',
+    ])
+      ? [
+          {
+            href: `${base}/team`,
+            label: 'Team & Roles',
+            icon: <ShieldCheck className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/team`),
+          },
+        ]
+      : []),
+    ...(canAny(['tenant:settings:read', 'gym:settings:read'])
+      ? [
+          {
+            href: `${base}/settings`,
+            label: 'Settings',
+            icon: <Settings className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/settings`),
+          },
+        ]
+      : []),
+    ...(can('tenant:audit:read')
+      ? [
+          {
+            href: `${base}/audit`,
+            label: 'Audit History',
+            icon: <ClipboardList className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/audit`),
+          },
+        ]
+      : []),
+  ];
+
+  const sections: NavSection[] = [
+    { title: 'Operations', items: operationsItems },
+    ...(gymItems.length > 0 ? [{ title: 'Gym', items: gymItems }] : []),
+    ...(billingItems.length > 0 ? [{ title: 'Billing', items: billingItems }] : []),
+    ...(adminItems.length > 0
+      ? [{ title: 'Administration', items: adminItems }]
+      : []),
   ];
 
   const brand = (
