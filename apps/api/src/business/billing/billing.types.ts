@@ -46,6 +46,71 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const PAYMENT_STATUSES = ['posted', 'reversed'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
+export const ALLOCATION_KINDS = [
+  'payment',
+  'credit_application',
+  'reversal',
+] as const;
+export type AllocationKind = (typeof ALLOCATION_KINDS)[number];
+
+export type PaymentProjectionRecord = {
+  paymentId: string;
+  status: PaymentStatus;
+  allocatedMinor: number;
+  refundedMinor: number;
+  unallocatedCreditMinor: number;
+  version: number;
+  reversedAt: string | null;
+  reversedByUid: string | null;
+  reverseReason: string | null;
+  updatedAt: string;
+};
+
+export type PaymentRecord = {
+  paymentId: string;
+  tenantId: string;
+  branchId: string;
+  branchTimeZone: string;
+  customerId: string;
+  accountKey: string;
+  currency: string;
+  amountMinor: number;
+  method: PaymentMethod;
+  effectiveDate: string;
+  providerScope: string | null;
+  externalTransactionId: string | null;
+  gatewayConfirmed: boolean;
+  notes: string | null;
+  backdated: boolean;
+  backdateReason: string | null;
+  recordedByUid: string;
+  postedAt: string;
+  status: PaymentStatus;
+  allocatedMinor: number;
+  refundedMinor: number;
+  unallocatedCreditMinor: number;
+  version: number;
+  reversedAt: string | null;
+  reversedByUid: string | null;
+  reverseReason: string | null;
+};
+
+export type PaymentAllocationRecord = {
+  allocationId: string;
+  tenantId: string;
+  branchId: string;
+  customerId: string;
+  accountKey: string;
+  currency: string;
+  kind: AllocationKind;
+  invoiceId: string;
+  paymentId: string | null;
+  amountMinor: number;
+  effectiveDate: string;
+  postedAt: string;
+  actorUid: string;
+};
+
 export type TaxComponentInput = {
   code: string;
   name: string;

@@ -131,6 +131,7 @@ test('enforces backend module boundaries across apps/api/src', () => {
     'business/customers/customers.controller.ts',
     'business/customers/customer-links.controller.ts',
     'business/billing/billing-invoices.controller.ts',
+    'business/billing/billing-payments.controller.ts',
     'products/gym/gym-settings.controller.ts',
     'products/gym/gym-customers.controller.ts',
     'products/gym/gym-plans.controller.ts',
@@ -260,6 +261,15 @@ test('.env.example contains placeholders only and deny-all emulator rules are co
     'ledgerEntries:branchId:ASCENDING,postedAt:DESCENDING',
     'ledgerEntries:customerId:ASCENDING,postedAt:DESCENDING',
     'ledgerEntries:branchId:ASCENDING,customerId:ASCENDING,postedAt:DESCENDING',
+    'paymentProjections:branchId:ASCENDING,postedAt:DESCENDING',
+    'paymentProjections:customerId:ASCENDING,postedAt:DESCENDING',
+    'paymentProjections:status:ASCENDING,postedAt:DESCENDING',
+    'paymentProjections:branchId:ASCENDING,status:ASCENDING,postedAt:DESCENDING',
+    'paymentProjections:branchId:ASCENDING,customerId:ASCENDING,postedAt:DESCENDING',
+    'paymentProjections:customerId:ASCENDING,status:ASCENDING,postedAt:DESCENDING',
+    'paymentProjections:branchId:ASCENDING,customerId:ASCENDING,status:ASCENDING,postedAt:DESCENDING',
+    'paymentAllocations:paymentId:ASCENDING,postedAt:ASCENDING',
+    'paymentAllocations:invoiceId:ASCENDING,postedAt:ASCENDING',
   ]) {
     assert.ok(
       configured.has(required),

@@ -6,10 +6,13 @@ import {
 } from '../../common/api-schemas';
 import { isValidCalendarDateOnly } from '../customers/customer-policy';
 import {
+  ALLOCATION_KINDS,
   INVOICE_STATUSES,
   LEDGER_ACCOUNTS,
   LEDGER_DIRECTIONS,
   LEDGER_SOURCE_TYPES,
+  PAYMENT_METHODS,
+  PAYMENT_STATUSES,
   TAX_MODES,
 } from './billing.types';
 
@@ -229,5 +232,120 @@ export const reconstructedAccountBalanceSchema = z.object({
 
 export const accountBalanceResponseSchema = z.object({
   balance: reconstructedAccountBalanceSchema,
+  subscriptionWarning: z.boolean(),
+});
+
+export const paymentAllocationInputSchema = z
+  .object({
+    invoiceId: resourceIdSchema,
+    amountMinor: z.number().int().min(1),
+  })
+  .strict();
+
+export const recordPaymentBodySchema = z
+  .object({
+    customerId: resourceIdSchema,
+    amountMinor: z.number().int().min(1),
+    method: z.enum(PAYMENT_METHODS),
+    effectiveDate: calendarDateSchema.optional(),
+    backdateReason: z.string().trim().min(1).max(300).optional(),
+    providerScope: z.string().trim().min(1).max(64).optional(),
+    externalTransactionId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .nullable()
+      .optional(),
+    gatewayConfirmed: z.boolean().optional(),
+    notes: z.string().trim().min(1).max(500).nullable().optional(),
+    allocations: z.array(paymentAllocationInputSchema).max(20).optional(),
+  })
+  .strict();
+
+export const paymentAllocationRecordSchema = z.object({
+  allocationId: z.string(),
+  tenantId: z.string(),
+  branchId: z.string(),
+  customerId: z.string(),
+  accountKey: z.string(),
+  currency: z.string(),
+  kind: z.enum(ALLOCATION_KINDS),
+  invoiceId: z.string(),
+  paymentId: z.string().nullable(),
+  amountMinor: z.number().int(),
+  effectiveDate: z.string(),
+  postedAt: z.string(),
+  actorUid: z.string(),
+});
+
+export const paymentRecordSchema = z.object({
+  paymentId: z.string(),
+  tenantId: z.string(),
+  branchId: z.string(),
+  branchTimeZone: z.string(),
+  customerId: z.string(),
+  accountKey: z.string(),
+  currency: z.string(),
+  amountMinor: z.number().int().min(1),
+  method: z.enum(PAYMENT_METHODS),
+  effectiveDate: z.string(),
+  providerScope: z.string().nullable(),
+  externalTransactionId: z.string().nullable(),
+  gatewayConfirmed: z.boolean(),
+  notes: z.string().nullable(),
+  backdated: z.boolean(),
+  backdateReason: z.string().nullable(),
+  recordedByUid: z.string(),
+  postedAt: z.string(),
+  status: z.enum(PAYMENT_STATUSES),
+  allocatedMinor: z.number().int().min(0),
+  refundedMinor: z.number().int().min(0),
+  unallocatedCreditMinor: z.number().int().min(0),
+  version: z.number().int().min(1),
+  reversedAt: z.string().nullable(),
+  reversedByUid: z.string().nullable(),
+  reverseReason: z.string().nullable(),
+});
+
+export const paymentResponseSchema = z.object({
+  payment: paymentRecordSchema,
+  allocations: z.array(paymentAllocationRecordSchema),
+  subscriptionWarning: z.boolean(),
+});
+
+export const listPaymentsQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+  customerId: resourceIdSchema.optional(),
+  status: z.enum(PAYMENT_STATUSES).optional(),
+  ...cursorPaginationQueryShape,
+});
+
+export const listPaymentsResponseSchema = z.object({
+  data: z.array(paymentRecordSchema),
+  page: pageMetadataSchema,
+  subscriptionWarning: z.boolean(),
+});
+
+export const applyCustomerCreditBodySchema = z
+  .object({
+    customerId: resourceIdSchema,
+    invoiceId: resourceIdSchema,
+    amountMinor: z.number().int().min(1),
+    effectiveDate: calendarDateSchema.optional(),
+    backdateReason: z.string().trim().min(1).max(300).optional(),
+    notes: z.string().trim().min(1).max(300).nullable().optional(),
+  })
+  .strict();
+
+export const applyCustomerCreditResponseSchema = z.object({
+  allocation: paymentAllocationRecordSchema,
+  invoiceBalanceDueMinor: z.number().int().min(0),
+  remainingCreditMinor: z.number().int().min(0),
+  subscriptionWarning: z.boolean(),
+});
+
+export const listAllocationsResponseSchema = z.object({
+  data: z.array(paymentAllocationRecordSchema),
   subscriptionWarning: z.boolean(),
 });

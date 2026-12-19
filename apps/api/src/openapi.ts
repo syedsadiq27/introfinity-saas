@@ -14,13 +14,21 @@ import type {
 import type { z } from 'zod';
 import {
   accountBalanceResponseSchema,
+  applyCustomerCreditBodySchema,
+  applyCustomerCreditResponseSchema,
   createInvoiceBodySchema,
   invoiceRecordSchema,
   invoiceResponseSchema,
   ledgerEntryRecordSchema,
+  listAllocationsResponseSchema,
   listInvoicesResponseSchema,
   listLedgerResponseSchema,
+  listPaymentsResponseSchema,
+  paymentAllocationRecordSchema,
+  paymentRecordSchema,
+  paymentResponseSchema,
   reconstructedAccountBalanceSchema,
+  recordPaymentBodySchema,
 } from './business/billing/billing.schemas';
 import {
   branchRecordSchema,
@@ -535,6 +543,38 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     schema: accountBalanceResponseSchema,
     io: 'output',
   },
+  {
+    name: 'PaymentAllocationRecord',
+    schema: paymentAllocationRecordSchema,
+    io: 'output',
+  },
+  { name: 'PaymentRecord', schema: paymentRecordSchema, io: 'output' },
+  {
+    name: 'RecordPaymentRequest',
+    schema: recordPaymentBodySchema,
+    io: 'input',
+  },
+  { name: 'PaymentResponse', schema: paymentResponseSchema, io: 'output' },
+  {
+    name: 'ListPaymentsResponse',
+    schema: listPaymentsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ApplyCustomerCreditRequest',
+    schema: applyCustomerCreditBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'ApplyCustomerCreditResponse',
+    schema: applyCustomerCreditResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListAllocationsResponse',
+    schema: listAllocationsResponseSchema,
+    io: 'output',
+  },
 ];
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
@@ -926,6 +966,35 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
   {
     method: 'get',
     path: '/v1/tenants/{tenantId}/billing/accounts/{customerId}/balance',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/payments',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/billing/payments',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/payments/{paymentId}',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/billing/credits/apply',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/invoices/{invoiceId}/allocations',
     successStatus: '200',
   },
 ];

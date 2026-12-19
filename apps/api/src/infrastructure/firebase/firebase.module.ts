@@ -4,6 +4,7 @@ import { NOTIFICATION_PORT } from '../../foundation/notifications/notification.p
 import { LocalNotificationAdapter } from '../notifications/notification.adapter';
 import { AccessControlRepository } from './access-control.repository';
 import { BillingInvoiceRepository } from './billing-invoice.repository';
+import { BillingPaymentRepository } from './billing-payment.repository';
 import { BranchRepository } from './branch.repository';
 import { BusinessSettingsRepository } from './business-settings.repository';
 import { CustomerRepository } from './customer.repository';
@@ -35,6 +36,7 @@ export class FirebaseModule {
         BusinessSettingsRepository,
         CustomerRepository,
         BillingInvoiceRepository,
+        BillingPaymentRepository,
         GymRepository,
         GymCustomerProfileRepository,
         GymPlanRepository,
@@ -57,6 +59,7 @@ export class FirebaseModule {
         BusinessSettingsRepository,
         CustomerRepository,
         BillingInvoiceRepository,
+        BillingPaymentRepository,
         GymRepository,
         GymCustomerProfileRepository,
         GymPlanRepository,

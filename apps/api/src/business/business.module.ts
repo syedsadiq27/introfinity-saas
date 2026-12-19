@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { BillingCustomerSelfInvoicesController } from './billing/billing-customer-self-invoices.controller';
 import { BillingInvoicesController } from './billing/billing-invoices.controller';
+import { BillingPaymentsController } from './billing/billing-payments.controller';
 import { BranchesController } from './branches/branches.controller';
 import { registerBusinessPermissions } from './business.permissions';
 import { CustomerLinksController } from './customers/customer-links.controller';
@@ -17,6 +18,7 @@ import { BusinessSettingsController } from './settings/business-settings.control
     CustomersController,
     CustomerLinksController,
     BillingInvoicesController,
+    BillingPaymentsController,
   ],
 })
 export class BusinessModule {
