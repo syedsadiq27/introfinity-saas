@@ -11,54 +11,30 @@ export function useTenantPermissions() {
   const { tenantId } = useTenantWorkspace();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
 
-  const meQuery = useQuery({
-    queryKey: ['me', user?.uid ?? 'anon'],
+  const contextQuery = useQuery({
+    queryKey: keys.context(),
     enabled: Boolean(user),
-    queryFn: async () => unwrapApiResponse(await apiClient.GET('/v1/me')),
-  });
-
-  const membership = React.useMemo(
-    () => meQuery.data?.tenants.find((t) => t.tenantId === tenantId)?.staff ?? null,
-    [meQuery.data, tenantId]
-  );
-
-  const roleId = membership?.roleId ?? null;
-  const isOwner = roleId === 'owner';
-
-  const rolesQuery = useQuery({
-    queryKey: keys.roles(),
-    enabled: Boolean(user) && Boolean(roleId) && !isOwner,
-    retry: false,
     queryFn: async () =>
       unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/roles', {
-          params: { path: { tenantId }, query: { limit: 100 } },
+        await apiClient.GET('/v1/tenants/{tenantId}/context', {
+          params: { path: { tenantId } },
         })
       ),
   });
 
-  const resolvedPermissions = React.useMemo(() => {
-    if (isOwner) {
-      return null;
-    }
-    if (!rolesQuery.data || !roleId) {
-      return null;
-    }
-    const role = rolesQuery.data.data.find((r) => r.roleId === roleId);
-    return role ? new Set(role.permissions) : null;
-  }, [isOwner, rolesQuery.data, roleId]);
+  const effectivePermissionSet = React.useMemo(() => {
+    const list = contextQuery.data?.membership.effectivePermissions;
+    return list ? new Set(list) : null;
+  }, [contextQuery.data]);
 
   const can = React.useCallback(
     (permission: string): boolean => {
-      if (isOwner) {
-        return true;
+      if (!effectivePermissionSet) {
+        return false;
       }
-      if (!resolvedPermissions) {
-        return true;
-      }
-      return resolvedPermissions.has(permission);
+      return effectivePermissionSet.has(permission);
     },
-    [isOwner, resolvedPermissions]
+    [effectivePermissionSet]
   );
 
   const canAny = React.useCallback(
@@ -67,9 +43,15 @@ export function useTenantPermissions() {
   );
 
   return {
-    roleId,
-    isOwner,
-    isResolved: isOwner || resolvedPermissions !== null,
+    contextQuery,
+    tenant: contextQuery.data?.tenant ?? null,
+    enabledProducts: contextQuery.data?.enabledProducts ?? [],
+    authorizedBranches: contextQuery.data?.authorizedBranches ?? [],
+    subscriptionWarning: contextQuery.data?.subscriptionWarning ?? false,
+    roleId: contextQuery.data?.membership.roleId ?? null,
+    isOwner: contextQuery.data?.membership.isOwner ?? false,
+    scope: contextQuery.data?.membership.scope ?? null,
+    isResolved: Boolean(contextQuery.data),
     can,
     canAny,
   };

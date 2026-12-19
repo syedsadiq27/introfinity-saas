@@ -211,6 +211,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read minimal authenticated tenant workspace initialization context for the caller */
+        get: operations["TenantController_getWorkspaceContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}": {
         parameters: {
             query?: never;
@@ -1681,6 +1698,35 @@ export interface components {
                 updatedByUid: string;
                 updatedAt: string;
             } | null;
+            subscriptionWarning: boolean;
+        };
+        TenantWorkspaceContextResponse: {
+            tenant: {
+                tenantId: string;
+                name: string;
+                slug: string;
+                /** @enum {string} */
+                status: "pending" | "active" | "suspended" | "archived";
+            };
+            enabledProducts: string[];
+            membership: {
+                roleId: string;
+                isOwner: boolean;
+                scope: {
+                    /** @enum {string} */
+                    type: "tenant";
+                } | {
+                    /** @enum {string} */
+                    type: "branches";
+                    branchIds: string[];
+                };
+                effectivePermissions: string[];
+            };
+            authorizedBranches: {
+                branchId: string;
+                name: string;
+                currency: string;
+            }[];
             subscriptionWarning: boolean;
         };
         UpdateTenantSettingsRequest: {
@@ -4615,6 +4661,50 @@ export interface operations {
             };
             /** @description Rate limit exceeded */
             429: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantController_getWorkspaceContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Minimal tenant identity, caller-relevant products, effective permissions, authorized branches, and subscription warning */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantWorkspaceContextResponse"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
                     [name: string]: unknown;

@@ -29,23 +29,22 @@ import {
   formatMinorCurrency,
 } from '@saas/ui';
 import { CustomerAvatar } from '@/components/customer-avatar';
+import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
 export default function TenantDashboardPage() {
   const { apiClient } = useAuth();
   const { tenantId, selectedBranchId } = useTenantWorkspace();
+  const { authorizedBranches, enabledProducts, can } = useTenantPermissions();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
+  const hasGymProduct = enabledProducts.includes('gym');
 
-  const branchesQuery = useQuery({
-    queryKey: keys.branches(),
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/branches', {
-          params: { path: { tenantId }, query: { status: 'active', limit: 50 } },
-        })
-      ),
-  });
+  const canReadCustomers = can('tenant:customers:read');
+  const canWriteCustomers = can('tenant:customers:write');
+  const canReadMemberships = hasGymProduct && can('gym:memberships:read');
+  const canReadInvoices = can('tenant:invoices:read');
+  const canReadReconciliation = can('tenant:billing_reconciliation:read');
 
   const customersQuery = useQuery({
     queryKey: keys.customers({
@@ -53,6 +52,7 @@ export default function TenantDashboardPage() {
       status: 'active',
       limit: 25,
     }),
+    enabled: canReadCustomers,
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/customers', {
@@ -73,6 +73,7 @@ export default function TenantDashboardPage() {
       branchId: selectedBranchId ?? undefined,
       limit: 25,
     }),
+    enabled: canReadMemberships,
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/gym/memberships', {
@@ -92,6 +93,7 @@ export default function TenantDashboardPage() {
       branchId: selectedBranchId ?? undefined,
       limit: 25,
     }),
+    enabled: canReadInvoices,
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/billing/invoices', {
@@ -110,6 +112,7 @@ export default function TenantDashboardPage() {
     queryKey: keys.reconciliation({
       branchId: selectedBranchId ?? undefined,
     }),
+    enabled: canReadReconciliation,
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/billing/reconciliation', {
@@ -123,7 +126,7 @@ export default function TenantDashboardPage() {
       ),
   });
 
-  const branches = branchesQuery.data?.data ?? [];
+  const branches = authorizedBranches;
   const branchNameById = React.useMemo(
     () => new Map(branches.map((b) => [b.branchId, b.name])),
     [branches]
@@ -170,94 +173,111 @@ export default function TenantDashboardPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="secondary" size="sm">
-            <Link href={`${base}/customers`}>View directory</Link>
-          </Button>
-          <Button asChild size="sm">
-            <Link href={`${base}/customers?new=1`}>
-              <Plus className="h-4 w-4" />
-              Add customer
-            </Link>
-          </Button>
+          {canReadCustomers ? (
+            <Button asChild variant="secondary" size="sm">
+              <Link href={`${base}/customers`}>View directory</Link>
+            </Button>
+          ) : null}
+          {canWriteCustomers ? (
+            <Button asChild size="sm">
+              <Link href={`${base}/customers?new=1`}>
+                <Plus className="h-4 w-4" />
+                Add customer
+              </Link>
+            </Button>
+          ) : null}
         </div>
       </div>
 
-      <section
-        aria-label="Key operational metrics"
-        className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
-      >
-        <StatCard
-          label="Active Customers"
-          value={
-            customersQuery.isLoading ? (
-              <Skeleton className="h-7 w-16" />
-            ) : (
-              customers.length
-            )
-          }
-          hint={
-            customersQuery.data?.page.nextCursor
-              ? '25+ in current scope'
-              : 'Within authorized scope'
-          }
-          icon={<Users className="h-4 w-4" />}
-          tone="brand"
-        />
-        <StatCard
-          label="Active Memberships"
-          value={
-            membershipsQuery.isLoading ? (
-              <Skeleton className="h-7 w-16" />
-            ) : (
-              activeMembershipsCount
-            )
-          }
-          hint={`${memberships.length} recent memberships loaded`}
-          icon={<Activity className="h-4 w-4" />}
-        />
-        <StatCard
-          label="Open Receivables"
-          value={
-            invoicesQuery.isLoading ? (
-              <Skeleton className="h-7 w-28" />
-            ) : openReceivablesByCurrency.length === 0 ? (
-              '0'
-            ) : (
-              <span className="flex flex-col gap-0.5 text-lg leading-tight">
-                {openReceivablesByCurrency.map(([currency, minor]) => (
-                  <span key={currency}>
-                    {formatMinorCurrency(minor, currency)}
+      {canReadCustomers ||
+      canReadMemberships ||
+      canReadInvoices ||
+      canReadReconciliation ? (
+        <section
+          aria-label="Key operational metrics"
+          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          {canReadCustomers ? (
+            <StatCard
+              label="Active Customers"
+              value={
+                customersQuery.isLoading ? (
+                  <Skeleton className="h-7 w-16" />
+                ) : (
+                  customers.length
+                )
+              }
+              hint={
+                customersQuery.data?.page.nextCursor
+                  ? '25+ in current scope'
+                  : 'Within authorized scope'
+              }
+              icon={<Users className="h-4 w-4" />}
+              tone="brand"
+            />
+          ) : null}
+          {canReadMemberships ? (
+            <StatCard
+              label="Active Memberships"
+              value={
+                membershipsQuery.isLoading ? (
+                  <Skeleton className="h-7 w-16" />
+                ) : (
+                  activeMembershipsCount
+                )
+              }
+              hint={`${memberships.length} recent memberships loaded`}
+              icon={<Activity className="h-4 w-4" />}
+            />
+          ) : null}
+          {canReadInvoices ? (
+            <StatCard
+              label="Open Receivables"
+              value={
+                invoicesQuery.isLoading ? (
+                  <Skeleton className="h-7 w-28" />
+                ) : openReceivablesByCurrency.length === 0 ? (
+                  '0'
+                ) : (
+                  <span className="flex flex-col gap-0.5 text-lg leading-tight">
+                    {openReceivablesByCurrency.map(([currency, minor]) => (
+                      <span key={currency}>
+                        {formatMinorCurrency(minor, currency)}
+                      </span>
+                    ))}
                   </span>
-                ))}
-              </span>
-            )
-          }
-          hint={`${openInvoiceCount} open ${openInvoiceCount === 1 ? 'invoice' : 'invoices'}`}
-          icon={<FileText className="h-4 w-4" />}
-          tone={openInvoiceCount > 0 ? 'warning' : 'default'}
-        />
-        <StatCard
-          label="Ledger Integrity"
-          value={
-            reconciliationQuery.isLoading ? (
-              <Skeleton className="h-7 w-24" />
-            ) : reconciliation?.healthy ? (
-              <span className="inline-flex items-center gap-1.5 text-emerald-700">
-                <CheckCircle2 className="h-5 w-5" />
-                Healthy
-              </span>
-            ) : (
-              `${reconciliation?.summary.issueCount ?? 0} issues`
-            )
-          }
-          hint={
-            reconciliation
-              ? `${reconciliation.summary.ledgerEntriesChecked} entries verified`
-              : 'Reconciliation check'
-          }
-          icon={<Scale className="h-4 w-4" />}
-        />
-      </section>
+                )
+              }
+              hint={`${openInvoiceCount} open ${openInvoiceCount === 1 ? 'invoice' : 'invoices'}`}
+              icon={<FileText className="h-4 w-4" />}
+              tone={openInvoiceCount > 0 ? 'warning' : 'default'}
+            />
+          ) : null}
+          {canReadReconciliation ? (
+            <StatCard
+              label="Ledger Integrity"
+              value={
+                reconciliationQuery.isLoading ? (
+                  <Skeleton className="h-7 w-24" />
+                ) : reconciliation?.healthy ? (
+                  <span className="inline-flex items-center gap-1.5 text-emerald-700">
+                    <CheckCircle2 className="h-5 w-5" />
+                    Healthy
+                  </span>
+                ) : (
+                  `${reconciliation?.summary.issueCount ?? 0} issues`
+                )
+              }
+              hint={
+                reconciliation
+                  ? `${reconciliation.summary.ledgerEntriesChecked} entries verified`
+                  : 'Reconciliation check'
+              }
+              icon={<Scale className="h-4 w-4" />}
+            />
+          ) : null}
+        </section>
+      ) : null}
 
       {branches.length > 0 ? (
         <section aria-label="Active branches" className="space-y-2.5">
@@ -277,9 +297,6 @@ export default function TenantDashboardPage() {
                       {branch.name}
                     </p>
                   </div>
-                  <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
-                    {branch.timezone}
-                  </p>
                 </div>
                 <Badge tone="neutral">{branch.currency}</Badge>
               </div>
@@ -289,82 +306,90 @@ export default function TenantDashboardPage() {
       ) : null}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader className="flex-row items-center justify-between">
-            <div>
-              <CardTitle>Recent Customers</CardTitle>
-              <CardDescription>
-                Latest active members in your branch scope
-              </CardDescription>
-            </div>
-            <Button asChild variant="ghost" size="sm">
-              <Link href={`${base}/customers`}>
-                All
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </Button>
-          </CardHeader>
-          <CardContent className="p-0">
-            {customersQuery.isLoading ? (
-              <div className="space-y-3 p-5">
-                <Skeleton className="h-11 w-full" />
-                <Skeleton className="h-11 w-full" />
-                <Skeleton className="h-11 w-full" />
+        {canReadCustomers ? (
+          <Card>
+            <CardHeader className="flex-row items-center justify-between">
+              <div>
+                <CardTitle>Recent Customers</CardTitle>
+                <CardDescription>
+                  Latest active members in your branch scope
+                </CardDescription>
               </div>
-            ) : customers.length === 0 ? (
-              <div className="p-5">
-                <EmptyState
-                  icon={<Users className="h-5 w-5" />}
-                  title="No customers yet"
-                  description="Add your first gym member to begin managing profiles, memberships, and billing."
-                  action={
-                    <Button asChild size="sm">
-                      <Link href={`${base}/customers?new=1`}>
-                        <Plus className="h-4 w-4" />
-                        Add customer
-                      </Link>
-                    </Button>
-                  }
-                />
-              </div>
-            ) : (
-              <ul className="divide-y divide-[var(--border-hairline)]">
-                {customers.slice(0, 6).map((customer) => (
-                  <li
-                    key={customer.customerId}
-                    className="flex items-center justify-between gap-3 px-5 py-3.5"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <CustomerAvatar
-                        tenantId={tenantId}
-                        customerId={customer.customerId}
-                        fullName={customer.fullName}
-                        hasPhoto={Boolean(customer.photoAssetPath)}
-                        size="sm"
-                      />
-                      <div className="min-w-0">
-                        <Link
-                          href={`${base}/customers/${customer.customerId}`}
-                          className="block truncate text-sm font-medium text-[var(--ink-primary)] hover:text-[var(--brand-primary)] hover:underline"
-                        >
-                          {customer.fullName}
-                        </Link>
-                        <p className="truncate text-xs text-[var(--ink-muted)]">
-                          {customer.phone ?? customer.email ?? 'No contact info'}
-                        </p>
+              <Button asChild variant="ghost" size="sm">
+                <Link href={`${base}/customers`}>
+                  All
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </Button>
+            </CardHeader>
+            <CardContent className="p-0">
+              {customersQuery.isLoading ? (
+                <div className="space-y-3 p-5">
+                  <Skeleton className="h-11 w-full" />
+                  <Skeleton className="h-11 w-full" />
+                  <Skeleton className="h-11 w-full" />
+                </div>
+              ) : customers.length === 0 ? (
+                <div className="p-5">
+                  <EmptyState
+                    icon={<Users className="h-5 w-5" />}
+                    title="No customers yet"
+                    description="Add your first gym member to begin managing profiles, memberships, and billing."
+                    action={
+                      canWriteCustomers ? (
+                        <Button asChild size="sm">
+                          <Link href={`${base}/customers?new=1`}>
+                            <Plus className="h-4 w-4" />
+                            Add customer
+                          </Link>
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                </div>
+              ) : (
+                <ul className="divide-y divide-[var(--border-hairline)]">
+                  {customers.slice(0, 6).map((customer) => (
+                    <li
+                      key={customer.customerId}
+                      className="flex items-center justify-between gap-3 px-5 py-3.5"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <CustomerAvatar
+                          tenantId={tenantId}
+                          customerId={customer.customerId}
+                          fullName={customer.fullName}
+                          hasPhoto={Boolean(customer.photoAssetPath)}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <Link
+                            href={`${base}/customers/${customer.customerId}`}
+                            className="block truncate text-sm font-medium text-[var(--ink-primary)] hover:text-[var(--brand-primary)] hover:underline"
+                          >
+                            {customer.fullName}
+                          </Link>
+                          <p className="truncate text-xs text-[var(--ink-muted)]">
+                            {customer.phone ??
+                              customer.email ??
+                              'No contact info'}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                    <Badge tone="neutral">
-                      {branchNameById.get(customer.branchId) ?? customer.branchId}
-                    </Badge>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CardContent>
-        </Card>
+                      <Badge tone="neutral">
+                        {branchNameById.get(customer.branchId) ??
+                          customer.branchId}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        ) : null}
 
-        <Card>
+        {canReadInvoices ? (
+          <Card>
           <CardHeader className="flex-row items-center justify-between">
             <div>
               <CardTitle>Recent Invoices</CardTitle>
@@ -448,7 +473,8 @@ export default function TenantDashboardPage() {
               </ul>
             )}
           </CardContent>
-        </Card>
+          </Card>
+        ) : null}
       </div>
     </div>
   );

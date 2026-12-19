@@ -105,11 +105,11 @@ test('API liveness, readiness, error envelope, CORS, and OpenAPI', async (t) => 
     );
 
     await t.test(
-      'OpenAPI document is structurally valid across all 90 operations (31 foundation + 39 business + 20 gym), schemas, params, and error envelopes',
+      'OpenAPI document is structurally valid across all 91 operations (32 foundation + 39 business + 20 gym), schemas, params, and error envelopes',
       () => {
         const doc = buildOpenApiDocument(app);
         validateOpenApiDocument(doc);
-        assert.equal(EXPECTED_FOUNDATION_OPERATIONS.length, 90);
+        assert.equal(EXPECTED_FOUNDATION_OPERATIONS.length, 91);
         assert.ok(Object.keys(doc.components?.schemas ?? {}).length >= 80);
         assert.ok(doc.components?.securitySchemes?.FirebaseBearerAuth);
       }

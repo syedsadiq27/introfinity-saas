@@ -27,6 +27,7 @@ import type {
 import { evaluateTenantAccess, isTenantRoutePath } from './tenant-policy';
 
 export const TENANT_ACCESS_KEY = 'tenantAccessRequirement';
+export const TENANT_MEMBERSHIP_ACCESS_KEY = 'tenantMembershipAccessRequirement';
 export const CUSTOMER_SELF_ACCESS_KEY = 'customerSelfAccessRequirement';
 
 export type TenantAccessRequirement = {
@@ -43,6 +44,9 @@ export const RequireTenantPermission = (
     allowOwnerWhenSuspendedOrCanceled:
       options?.allowOwnerWhenSuspendedOrCanceled ?? false,
   } satisfies TenantAccessRequirement);
+
+export const RequireTenantMembership = () =>
+  SetMetadata(TENANT_MEMBERSHIP_ACCESS_KEY, true);
 
 export const RequireCustomerSelfAccess = () =>
   SetMetadata(CUSTOMER_SELF_ACCESS_KEY, true);
@@ -88,13 +92,19 @@ export class TenantContextGuard implements CanActivate {
         context.getClass(),
       ])
     );
+    const isTenantMembershipAccess = Boolean(
+      this.reflector.getAllAndOverride<boolean>(TENANT_MEMBERSHIP_ACCESS_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ])
+    );
     const requirement =
       this.reflector.getAllAndOverride<TenantAccessRequirement>(
         TENANT_ACCESS_KEY,
         [context.getHandler(), context.getClass()]
       );
 
-    if (!requirement && !isCustomerSelfAccess) {
+    if (!requirement && !isCustomerSelfAccess && !isTenantMembershipAccess) {
       if (isTenantPath) {
         throw new ForbiddenException({
           code: 'FORBIDDEN',
@@ -160,14 +170,14 @@ export class TenantContextGuard implements CanActivate {
       subscription: loaded.subscription,
       membership: loaded.membership,
       role: loaded.role,
-      requiredPermission: requirement!.permission,
+      requiredPermission: requirement?.permission,
       permissionLookup: {
         isRegistered: isRegisteredTenantPermission,
         getProductKey: getPermissionProductKey,
         getOwnerEffectivePermissions,
       },
       allowOwnerWhenSuspendedOrCanceled:
-        requirement!.allowOwnerWhenSuspendedOrCanceled,
+        requirement?.allowOwnerWhenSuspendedOrCanceled,
     });
 
     if (!decision.allowed) {

@@ -124,6 +124,7 @@ import {
   tenantSettingsSchema,
   tenantSubscriptionOverviewResponseSchema,
   tenantSubscriptionSchema,
+  tenantWorkspaceContextResponseSchema,
   updateTenantSettingsResponseSchema,
 } from './foundation/tenants/tenant.schemas';
 import {
@@ -281,6 +282,11 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
   {
     name: 'TenantOverviewResponse',
     schema: tenantOverviewResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'TenantWorkspaceContextResponse',
+    schema: tenantWorkspaceContextResponseSchema,
     io: 'output',
   },
   {
@@ -753,6 +759,11 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     method: 'patch',
     path: '/v1/tenants/{tenantId}',
     expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/context',
     successStatus: '200',
   },
   {

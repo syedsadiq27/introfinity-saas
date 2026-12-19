@@ -60,7 +60,7 @@ export default function CustomerDetailPage() {
   const customerId = params.customerId;
   const { apiClient, getAccessToken } = useAuth();
   const { tenantId } = useTenantWorkspace();
-  const { can } = useTenantPermissions();
+  const { can, authorizedBranches } = useTenantPermissions();
   const queryClient = useQueryClient();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
   const linkIdem = useIdempotencyKey();
@@ -90,16 +90,6 @@ export default function CustomerDetailPage() {
     null
   );
 
-  const branchesQuery = useQuery({
-    queryKey: keys.branches({ status: 'active' }),
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/branches', {
-          params: { path: { tenantId }, query: { status: 'active', limit: 50 } },
-        })
-      ),
-  });
-
   const customerQuery = useQuery({
     queryKey: keys.customer(customerId),
     queryFn: async () =>
@@ -111,7 +101,7 @@ export default function CustomerDetailPage() {
   });
 
   const customer = customerQuery.data?.customer ?? null;
-  const branches = branchesQuery.data?.data ?? [];
+  const branches = authorizedBranches;
   const branch = branches.find((b) => b.branchId === customer?.branchId);
 
   const gymProfileQuery = useQuery({

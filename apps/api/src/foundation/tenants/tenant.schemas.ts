@@ -253,6 +253,30 @@ export const tenantOverviewResponseSchema = z.object({
   subscriptionWarning: z.boolean(),
 });
 
+export const tenantWorkspaceBranchOptionSchema = z.object({
+  branchId: z.string(),
+  name: z.string(),
+  currency: z.string(),
+});
+
+export const tenantWorkspaceContextResponseSchema = z.object({
+  tenant: z.object({
+    tenantId: z.string(),
+    name: z.string(),
+    slug: z.string(),
+    status: z.enum(TENANT_STATUSES),
+  }),
+  enabledProducts: z.array(z.string()),
+  membership: z.object({
+    roleId: z.string(),
+    isOwner: z.boolean(),
+    scope: tenantScopeSchema,
+    effectivePermissions: z.array(z.string()),
+  }),
+  authorizedBranches: z.array(tenantWorkspaceBranchOptionSchema),
+  subscriptionWarning: z.boolean(),
+});
+
 export const patchTenantSettingsBodySchema = z
   .object({
     displayName: z.string().trim().min(2).max(120).optional(),

@@ -3,7 +3,6 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   Building2,
@@ -18,13 +17,8 @@ import {
   Settings,
   ShieldCheck,
   Users,
-  Wallet,
 } from 'lucide-react';
-import {
-  ApiClientError,
-  tenantQueryKeys,
-  unwrapApiResponse,
-} from '@saas/api-client';
+import { ApiClientError } from '@saas/api-client';
 import {
   AppShell,
   Badge,
@@ -41,53 +35,23 @@ import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
 export function TenantShell({ children }: { children: React.ReactNode }) {
-  const { user, apiClient, signOut } = useAuth();
+  const { user, signOut } = useAuth();
   const { tenantId, selectedBranchId, setSelectedBranchId } =
     useTenantWorkspace();
-  const { can, canAny } = useTenantPermissions();
+  const {
+    contextQuery,
+    tenant,
+    enabledProducts,
+    authorizedBranches,
+    subscriptionWarning,
+    can,
+    canAny,
+  } = useTenantPermissions();
   const pathname = usePathname();
   const router = useRouter();
-  const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
 
-  const overviewQuery = useQuery({
-    queryKey: keys.overview(),
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}', {
-          params: { path: { tenantId } },
-        })
-      ),
-  });
-
-  const subscriptionQuery = useQuery({
-    queryKey: keys.subscription(),
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/subscription', {
-          params: { path: { tenantId } },
-        })
-      ),
-  });
-
-  const branchesQuery = useQuery({
-    queryKey: keys.branches(),
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/branches', {
-          params: { path: { tenantId }, query: { status: 'active', limit: 50 } },
-        })
-      ),
-  });
-
-  const tenant = overviewQuery.data?.tenant;
-  const subscriptionWarning =
-    overviewQuery.data?.subscriptionWarning ??
-    subscriptionQuery.data?.subscriptionWarning ??
-    false;
-  const enabledProducts =
-    subscriptionQuery.data?.subscription?.enabledProducts ?? [];
   const hasGymProduct = enabledProducts.includes('gym');
-  const branches = branchesQuery.data?.data ?? [];
+  const branches = authorizedBranches;
 
   const base = `/t/${tenantId}`;
   const operationsItems = [
@@ -268,12 +232,6 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
           ))}
         </Select>
       </div>
-      {subscriptionQuery.data?.subscription?.planCode ? (
-        <Badge tone="neutral" className="hidden md:inline-flex">
-          <Wallet className="h-3 w-3" />
-          {subscriptionQuery.data.subscription.planCode}
-        </Badge>
-      ) : null}
     </div>
   );
 
@@ -310,8 +268,8 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
     </div>
   );
 
-  if (overviewQuery.isError) {
-    const err = overviewQuery.error;
+  if (contextQuery.isError) {
+    const err = contextQuery.error;
     const apiErr = err instanceof ApiClientError ? err : null;
     return (
       <div className="mx-auto max-w-xl px-4 py-16 space-y-4">
@@ -349,7 +307,7 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
       banner={subscriptionWarning ? <SubscriptionWarningBanner /> : null}
       sidebarFooter={sidebarFooter}
     >
-      {overviewQuery.isLoading ? (
+      {contextQuery.isLoading ? (
         <div className="space-y-4">
           <Skeleton className="h-8 w-56" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

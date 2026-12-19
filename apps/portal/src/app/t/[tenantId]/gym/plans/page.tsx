@@ -63,7 +63,7 @@ const EMPTY_FORM: PlanFormState = {
 export default function GymPlansPage() {
   const { apiClient } = useAuth();
   const { tenantId, selectedBranchId } = useTenantWorkspace();
-  const { can } = useTenantPermissions();
+  const { can, authorizedBranches } = useTenantPermissions();
   const queryClient = useQueryClient();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
   const idem = useIdempotencyKey();
@@ -77,20 +77,11 @@ export default function GymPlansPage() {
 
   const overviewQuery = useQuery({
     queryKey: keys.overview(),
+    enabled: can('tenant:settings:read'),
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}', {
           params: { path: { tenantId } },
-        })
-      ),
-  });
-
-  const branchesQuery = useQuery({
-    queryKey: keys.branches({ status: 'active' }),
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/branches', {
-          params: { path: { tenantId }, query: { status: 'active', limit: 50 } },
         })
       ),
   });
@@ -116,7 +107,7 @@ export default function GymPlansPage() {
       ),
   });
 
-  const branches = branchesQuery.data?.data ?? [];
+  const branches = authorizedBranches;
   const branchMap = React.useMemo(
     () => new Map(branches.map((b) => [b.branchId, b])),
     [branches]

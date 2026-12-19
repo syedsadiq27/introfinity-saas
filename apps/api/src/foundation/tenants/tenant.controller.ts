@@ -17,25 +17,38 @@ import {
   ApiZodResponse,
 } from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
+import { BranchRepository } from '../../infrastructure/firebase/branch.repository';
 import { TenantRepository } from '../../infrastructure/firebase/tenant.repository';
+import {
+  getOwnerEffectivePermissions,
+  getPermissionProductKey,
+  isRegisteredTenantPermission,
+} from '../access-control/access-policy';
 import { CurrentIdentity } from '../identity/auth.decorators';
 import type { VerifiedIdentity } from '../identity/identity.types';
 import {
   listTenantAuditQuerySchema,
   patchTenantSettingsBodySchema,
 } from './tenant.schemas';
-import type {
-  AuditLogRecord,
-  TenantAuthenticatedRequest,
-  TenantRecord,
-  TenantRequestContext,
-  TenantSettingsRecord,
-  TenantSubscriptionRecord,
+import {
+  OWNER_ROLE_ID,
+  type AuditLogRecord,
+  type TenantAuthenticatedRequest,
+  type TenantRecord,
+  type TenantRequestContext,
+  type TenantScope,
+  type TenantSettingsRecord,
+  type TenantSubscriptionRecord,
 } from './tenant.types';
 import {
   CurrentTenantContext,
+  RequireTenantMembership,
   RequireTenantPermission,
 } from './tenant-context.guard';
+import {
+  computeCallerEnabledProducts,
+  computeEffectivePermissions,
+} from './tenant-policy';
 
 @ApiTags('tenants')
 @ApiBearerAuth('FirebaseBearerAuth')
@@ -43,8 +56,93 @@ import {
 export class TenantController {
   constructor(
     @Inject(TenantRepository)
-    private readonly tenantRepository: TenantRepository
+    private readonly tenantRepository: TenantRepository,
+    @Inject(BranchRepository)
+    private readonly branchRepository: BranchRepository
   ) {}
+
+  @Get('context')
+  @RequireTenantMembership()
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiOperation({
+    summary:
+      'Read minimal authenticated tenant workspace initialization context for the caller',
+  })
+  @ApiZodResponse(
+    200,
+    'TenantWorkspaceContextResponse',
+    'Minimal tenant identity, caller-relevant products, effective permissions, authorized branches, and subscription warning'
+  )
+  @ApiStandardErrors([401, 403])
+  async getWorkspaceContext(
+    @CurrentTenantContext() ctx: TenantRequestContext
+  ): Promise<{
+    tenant: {
+      tenantId: string;
+      name: string;
+      slug: string;
+      status: TenantRecord['status'];
+    };
+    enabledProducts: string[];
+    membership: {
+      roleId: string;
+      isOwner: boolean;
+      scope: TenantScope;
+      effectivePermissions: string[];
+    };
+    authorizedBranches: Array<{
+      branchId: string;
+      name: string;
+      currency: string;
+    }>;
+    subscriptionWarning: boolean;
+  }> {
+    const permissionLookup = {
+      isRegistered: isRegisteredTenantPermission,
+      getProductKey: getPermissionProductKey,
+      getOwnerEffectivePermissions,
+    };
+    const tenantEnabledProducts = ctx.subscription?.enabledProducts ?? [];
+    const effectivePermissions = computeEffectivePermissions({
+      role: ctx.role,
+      enabledProducts: tenantEnabledProducts,
+      permissionLookup,
+    });
+    const enabledProducts = computeCallerEnabledProducts({
+      role: ctx.role,
+      enabledProducts: tenantEnabledProducts,
+      effectivePermissions,
+      permissionLookup,
+    });
+    const branchResult = await this.branchRepository.listBranches({
+      tenantId: ctx.tenant.tenantId,
+      actorScope: ctx.membership.scope,
+      status: 'active',
+      limit: 50,
+    });
+
+    return {
+      tenant: {
+        tenantId: ctx.tenant.tenantId,
+        name: ctx.tenant.name,
+        slug: ctx.tenant.slug,
+        status: ctx.tenant.status,
+      },
+      enabledProducts,
+      membership: {
+        roleId: ctx.membership.roleId,
+        isOwner: ctx.role.isSystem && ctx.role.roleId === OWNER_ROLE_ID,
+        scope: ctx.membership.scope,
+        effectivePermissions,
+      },
+      authorizedBranches: branchResult.items.map((branch) => ({
+        branchId: branch.branchId,
+        name: branch.name,
+        currency: branch.currency,
+      })),
+      subscriptionWarning: ctx.subscriptionWarning,
+    };
+  }
 
   @Get()
   @RequireTenantPermission('tenant:settings:read')

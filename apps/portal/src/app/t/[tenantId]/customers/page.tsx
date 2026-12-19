@@ -60,10 +60,11 @@ type CreateCustomerFormValues = z.infer<typeof createCustomerFormSchema>;
 export default function CustomerDirectoryPage() {
   const { apiClient } = useAuth();
   const { tenantId, selectedBranchId } = useTenantWorkspace();
-  const { can } = useTenantPermissions();
+  const { can, authorizedBranches } = useTenantPermissions();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
+  const canWriteCustomers = can('tenant:customers:write');
 
   const [statusFilter, setStatusFilter] = React.useState<'active' | 'archived'>(
     'active'
@@ -71,9 +72,13 @@ export default function CustomerDirectoryPage() {
   const [phoneInput, setPhoneInput] = React.useState('');
   const [appliedPhone, setAppliedPhone] = React.useState('');
   const [cursorStack, setCursorStack] = React.useState<string[]>([]);
-  const [createOpen, setCreateOpen] = React.useState(
-    searchParams.get('new') === '1'
-  );
+  const [createOpen, setCreateOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    if (searchParams.get('new') === '1' && canWriteCustomers) {
+      setCreateOpen(true);
+    }
+  }, [searchParams, canWriteCustomers]);
   const [idempotencyKey, setIdempotencyKey] = React.useState(() =>
     createIdempotencyKey()
   );
@@ -85,17 +90,7 @@ export default function CustomerDirectoryPage() {
     setCursorStack([]);
   }, [selectedBranchId, statusFilter, appliedPhone]);
 
-  const branchesQuery = useQuery({
-    queryKey: keys.branches(),
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/branches', {
-          params: { path: { tenantId }, query: { status: 'active', limit: 50 } },
-        })
-      ),
-  });
-
-  const branches = branchesQuery.data?.data ?? [];
+  const branches = authorizedBranches;
   const branchNameById = React.useMemo(
     () => new Map(branches.map((b) => [b.branchId, b.name])),
     [branches]
@@ -217,22 +212,23 @@ export default function CustomerDirectoryPage() {
           </p>
         </div>
 
-        <Dialog
-          open={createOpen}
-          onOpenChange={(next) => {
-            setCreateOpen(next);
-            if (next) {
-              createMutation.reset();
-              setIdempotencyKey(createIdempotencyKey());
-            }
-          }}
-        >
-          <DialogTrigger asChild>
-            <Button size="sm">
-              <Plus className="h-4 w-4" />
-              Add customer
-            </Button>
-          </DialogTrigger>
+        {canWriteCustomers ? (
+          <Dialog
+            open={createOpen}
+            onOpenChange={(next) => {
+              setCreateOpen(next);
+              if (next) {
+                createMutation.reset();
+                setIdempotencyKey(createIdempotencyKey());
+              }
+            }}
+          >
+            <DialogTrigger asChild>
+              <Button size="sm">
+                <Plus className="h-4 w-4" />
+                Add customer
+              </Button>
+            </DialogTrigger>
           <DialogContent
             title="Add new customer"
             description="Creates a branch-scoped customer record using an idempotent request."
@@ -334,7 +330,8 @@ export default function CustomerDirectoryPage() {
               </div>
             </form>
           </DialogContent>
-        </Dialog>
+          </Dialog>
+        ) : null}
       </div>
 
       <Card>

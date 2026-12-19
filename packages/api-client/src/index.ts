@@ -207,6 +207,7 @@ export async function uploadCustomerPhoto(params: {
 export function tenantQueryKeys(tenantId: string) {
   return {
     all: ['tenant', tenantId] as const,
+    context: () => ['tenant', tenantId, 'context'] as const,
     overview: () => ['tenant', tenantId, 'overview'] as const,
     subscription: () => ['tenant', tenantId, 'subscription'] as const,
     branches: (filters?: Record<string, unknown>) =>

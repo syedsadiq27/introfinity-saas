@@ -12,7 +12,9 @@ import {
   type TenantSubscriptionRecord,
 } from '../src/foundation/tenants/tenant.types';
 import {
+  computeCallerEnabledProducts,
   computeCanonicalRequestHash,
+  computeEffectivePermissions,
   evaluateTenantAccess,
   hashInvitationToken,
   isTenantRoutePath,
@@ -447,6 +449,77 @@ test('evaluateTenantAccess enforces 4-layer product entitlements, fail-closed un
     permissionLookup,
   });
   assert.equal(platformDecision.allowed, false);
+});
+
+test('workspace context policy filters effective permissions and caller-relevant products while enforcing lifecycle and membership checks', () => {
+  const permissionLookup = {
+    isRegistered: (p: string) =>
+      p === 'tenant:customers:read' ||
+      p === 'gym:plans:read' ||
+      p === 'spa:bookings:read',
+    getProductKey: (p: string) => {
+      if (p.startsWith('gym:')) {
+        return 'gym';
+      }
+      if (p.startsWith('spa:')) {
+        return 'spa';
+      }
+      return null;
+    },
+    getOwnerEffectivePermissions: (enabled: readonly string[]) => [
+      'tenant:customers:read',
+      ...(enabled.includes('gym') ? ['gym:plans:read'] : []),
+      ...(enabled.includes('spa') ? ['spa:bookings:read'] : []),
+    ],
+  };
+
+  const frontDeskRole: TenantRoleRecord = {
+    roleId: 'role-fd',
+    tenantId: 'ten-1',
+    name: 'Front Desk',
+    isSystem: false,
+    permissions: [
+      'tenant:customers:read',
+      'gym:plans:read',
+      'spa:bookings:read',
+      'unknown:perm:read',
+    ],
+    catalogVersion: 1,
+    status: 'active',
+  };
+
+  const allowed = evaluateTenantAccess({
+    tenant: BASE_TENANT,
+    subscription: { ...BASE_SUB, enabledProducts: ['gym'] },
+    membership: { ...BASE_MEMBERSHIP, roleId: 'role-fd' },
+    role: frontDeskRole,
+    permissionLookup,
+  });
+  assert.deepEqual(allowed, { allowed: true, subscriptionWarning: false });
+
+  const deniedSuspended = evaluateTenantAccess({
+    tenant: { ...BASE_TENANT, status: 'suspended' },
+    subscription: { ...BASE_SUB, enabledProducts: ['gym'] },
+    membership: { ...BASE_MEMBERSHIP, roleId: 'role-fd' },
+    role: frontDeskRole,
+    permissionLookup,
+  });
+  assert.equal(deniedSuspended.allowed, false);
+
+  const effective = computeEffectivePermissions({
+    role: frontDeskRole,
+    enabledProducts: ['gym'],
+    permissionLookup,
+  });
+  assert.deepEqual(effective, ['tenant:customers:read', 'gym:plans:read']);
+
+  const callerProducts = computeCallerEnabledProducts({
+    role: frontDeskRole,
+    enabledProducts: ['gym', 'spa'],
+    effectivePermissions: effective,
+    permissionLookup,
+  });
+  assert.deepEqual(callerProducts, ['gym']);
 });
 
 test('LocalNotificationAdapter fails closed in staging and production', async () => {

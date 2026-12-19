@@ -7,6 +7,12 @@ const TENANT_ID = 'ten-alpha';
 const API_BASE_URL = process.env.API_BASE_URL ?? 'http://localhost:3001';
 const AUTH_EMULATOR_URL =
   process.env.AUTH_EMULATOR_URL ?? 'http://127.0.0.1:9099';
+const FIRESTORE_EMULATOR_URL =
+  process.env.FIRESTORE_EMULATOR_URL ?? 'http://127.0.0.1:8080';
+const FIREBASE_PROJECT_ID =
+  process.env.FIREBASE_PROJECT_ID ?? 'demo-fast-and-fit';
+const DUAL_EMAIL = 'dual@synthetic.example';
+const DUAL_UID = 'syn-dual-user';
 
 async function enableGymProductForTenant() {
   const signInRes = await fetch(
@@ -73,8 +79,10 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     ).toBeVisible();
 
     await page.getByRole('link', { name: 'Branches' }).click();
-    await expect(page.getByRole('heading', { name: 'Branches' })).toBeVisible();
-    await page.getByRole('button', { name: /add branch/i }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Branches', exact: true })
+    ).toBeVisible();
+    await page.getByRole('button', { name: /add branch/i }).first().click();
     await page.getByLabel('Branch Name').fill(branchName);
     await page.getByLabel(/Code/).fill(`marina-${uniqueSuffix}`);
     await page.getByLabel('Location / Address').fill('Dubai Marina Walk 12');
@@ -88,7 +96,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(
       page.getByRole('heading', { name: 'Membership Plans' })
     ).toBeVisible();
-    await page.getByRole('button', { name: /new plan/i }).click();
+    await page.getByRole('button', { name: /new plan/i }).first().click();
     const planBranchSelect = page.getByLabel('Branch Scope');
     const branchOption = planBranchSelect.locator('option', {
       hasText: branchName,
@@ -106,7 +114,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(
       page.getByRole('heading', { name: 'Customer Directory' })
     ).toBeVisible();
-    await page.getByRole('button', { name: /add customer/i }).click();
+    await page.getByRole('button', { name: /add customer/i }).first().click();
     await page.getByLabel('Branch', { exact: true }).selectOption(branchValue!);
     await page.getByLabel('Full name').fill(customerName);
     await page.getByLabel('Phone (E.164)').fill(customerPhone);
@@ -225,7 +233,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.locator(`a[href="/t/${TENANT_ID}"]`).first().click();
 
     await page.getByRole('link', { name: 'Branches' }).click();
-    await page.getByRole('button', { name: /add branch/i }).click();
+    await page.getByRole('button', { name: /add branch/i }).first().click();
     await page.getByLabel('Branch Name').fill(branchName);
     await page.getByLabel(/Code/).fill(`jlt-${uniqueSuffix}`);
     await page.getByLabel('Location / Address').fill('JLT Cluster D');
@@ -236,7 +244,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(page.locator('table').getByText(branchName)).toBeVisible();
 
     await page.getByRole('link', { name: 'Plans' }).click();
-    await page.getByRole('button', { name: /new plan/i }).click();
+    await page.getByRole('button', { name: /new plan/i }).first().click();
     const planBranchSelect = page.getByLabel('Branch Scope');
     const branchValue = await planBranchSelect
       .locator('option', { hasText: branchName })
@@ -249,7 +257,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(page.locator('table').getByText(planName)).toBeVisible();
 
     await page.getByRole('link', { name: 'Customers' }).click();
-    await page.getByRole('button', { name: /add customer/i }).click();
+    await page.getByRole('button', { name: /add customer/i }).first().click();
     await page.getByLabel('Branch', { exact: true }).selectOption(branchValue!);
     await page.getByLabel('Full name').fill(customerName);
     await page.getByLabel('Phone (E.164)').fill(customerPhone);
@@ -305,5 +313,289 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
 
     await page.getByRole('link', { name: 'Reconciliation' }).click();
     await expect(page.getByText('Healthy')).toBeVisible();
+  });
+
+  test('minimally privileged front-desk employee initializes workspace with branch-scoped read-only access and no admin exposure', async ({
+    page,
+  }) => {
+    const uniqueSuffix = String(Date.now()).slice(-6);
+    const signInToken = async (email: string) => {
+      const res = await fetch(
+        `${AUTH_EMULATOR_URL}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-api-key`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email,
+            password: SYNTHETIC_PASSWORD,
+            returnSecureToken: true,
+          }),
+        }
+      );
+      expect(res.ok).toBeTruthy();
+      const body = (await res.json()) as { idToken: string };
+      return body.idToken;
+    };
+
+    const ownerToken = await signInToken(OWNER_EMAIL);
+    const apiPost = async <T>(
+      path: string,
+      body: Record<string, unknown>,
+      key: string
+    ): Promise<T> => {
+      const res = await fetch(`${API_BASE_URL}${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerToken}`,
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(body),
+      });
+      expect(res.ok).toBeTruthy();
+      return (await res.json()) as T;
+    };
+
+    const allowedBranchName = `FD Allowed ${uniqueSuffix}`;
+    const hiddenBranchName = `FD Hidden ${uniqueSuffix}`;
+    const visiblePlanName = `FD Plan ${uniqueSuffix}`;
+    const visibleCustomerName = `FD Visible Member ${uniqueSuffix}`;
+    const hiddenCustomerName = `FD Hidden Member ${uniqueSuffix}`;
+
+    const allowedBranch = await apiPost<{ branch: { branchId: string } }>(
+      `/v1/tenants/${TENANT_ID}/branches`,
+      {
+        name: allowedBranchName,
+        code: `fda-${uniqueSuffix}`,
+        location: 'Front Desk Wing A',
+        timezone: 'Asia/Dubai',
+        currency: 'AED',
+        locale: 'en-AE',
+      },
+      `fd-br-a-${uniqueSuffix}`
+    );
+    const hiddenBranch = await apiPost<{ branch: { branchId: string } }>(
+      `/v1/tenants/${TENANT_ID}/branches`,
+      {
+        name: hiddenBranchName,
+        code: `fdh-${uniqueSuffix}`,
+        location: 'Hidden Wing B',
+        timezone: 'Asia/Dubai',
+        currency: 'AED',
+        locale: 'en-AE',
+      },
+      `fd-br-b-${uniqueSuffix}`
+    );
+
+    await apiPost(
+      `/v1/tenants/${TENANT_ID}/gym/plans`,
+      {
+        branchId: allowedBranch.branch.branchId,
+        name: visiblePlanName,
+        durationMonths: 1,
+        priceMinor: 15000,
+      },
+      `fd-plan-${uniqueSuffix}`
+    );
+
+    await apiPost(
+      `/v1/tenants/${TENANT_ID}/customers`,
+      {
+        branchId: allowedBranch.branch.branchId,
+        fullName: visibleCustomerName,
+        phone: `+97152${uniqueSuffix}1`,
+      },
+      `fd-cust-a-${uniqueSuffix}`
+    );
+    const hiddenCustomer = await apiPost<{ customer: { customerId: string } }>(
+      `/v1/tenants/${TENANT_ID}/customers`,
+      {
+        branchId: hiddenBranch.branch.branchId,
+        fullName: hiddenCustomerName,
+        phone: `+97152${uniqueSuffix}2`,
+      },
+      `fd-cust-b-${uniqueSuffix}`
+    );
+
+    const minimalRole = await apiPost<{ role: { roleId: string } }>(
+      `/v1/tenants/${TENANT_ID}/roles`,
+      {
+        name: `Minimal Front Desk ${uniqueSuffix}`,
+        permissions: ['tenant:customers:read', 'gym:plans:read'],
+      },
+      `fd-role-${uniqueSuffix}`
+    );
+
+    const nowIso = new Date().toISOString();
+    const fsBase = `${FIRESTORE_EMULATOR_URL}/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+    const membershipDocRes = await fetch(
+      `${fsBase}/tenants/${TENANT_ID}/memberships/${DUAL_UID}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer owner',
+        },
+        body: JSON.stringify({
+          fields: {
+            uid: { stringValue: DUAL_UID },
+            tenantId: { stringValue: TENANT_ID },
+            roleId: { stringValue: minimalRole.role.roleId },
+            status: { stringValue: 'active' },
+            scope: {
+              mapValue: {
+                fields: {
+                  type: { stringValue: 'branches' },
+                  branchIds: {
+                    arrayValue: {
+                      values: [{ stringValue: allowedBranch.branch.branchId }],
+                    },
+                  },
+                },
+              },
+            },
+            invitedByUid: { stringValue: 'syn-tenant-a-owner' },
+            createdAt: { timestampValue: nowIso },
+            updatedAt: { timestampValue: nowIso },
+          },
+        }),
+      }
+    );
+    expect(membershipDocRes.ok).toBeTruthy();
+
+    const discoveryDocRes = await fetch(
+      `${fsBase}/users/${DUAL_UID}/tenantMemberships/${TENANT_ID}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer owner',
+        },
+        body: JSON.stringify({
+          fields: {
+            tenantId: { stringValue: TENANT_ID },
+            staff: {
+              mapValue: {
+                fields: {
+                  status: { stringValue: 'active' },
+                  roleId: { stringValue: minimalRole.role.roleId },
+                },
+              },
+            },
+            customer: { nullValue: null },
+            updatedAt: { timestampValue: nowIso },
+          },
+        }),
+      }
+    );
+    expect(discoveryDocRes.ok).toBeTruthy();
+
+    const dualToken = await signInToken(DUAL_EMAIL);
+    const ctxRes = await fetch(`${API_BASE_URL}/v1/tenants/${TENANT_ID}/context`, {
+      headers: { Authorization: `Bearer ${dualToken}` },
+    });
+    expect(ctxRes.status).toBe(200);
+    const ctxJson = (await ctxRes.json()) as {
+      tenant: Record<string, unknown>;
+      enabledProducts: string[];
+      membership: {
+        roleId: string;
+        isOwner: boolean;
+        scope: { type: string; branchIds?: string[] };
+        effectivePermissions: string[];
+      };
+      authorizedBranches: Array<{ branchId: string; name: string; currency: string }>;
+      subscriptionWarning: boolean;
+    };
+    expect(ctxJson.membership.isOwner).toBe(false);
+    expect([...ctxJson.membership.effectivePermissions].sort()).toEqual([
+      'gym:plans:read',
+      'tenant:customers:read',
+    ]);
+    expect(ctxJson.enabledProducts).toEqual(['gym']);
+    expect(ctxJson.authorizedBranches.map((b) => b.branchId)).toEqual([
+      allowedBranch.branch.branchId,
+    ]);
+    expect('settings' in ctxJson).toBe(false);
+    expect('subscription' in ctxJson).toBe(false);
+    expect('activeOwnerCount' in ctxJson.tenant).toBe(false);
+
+    await page.goto('/sign-in');
+    await page.getByLabel(/email/i).fill(DUAL_EMAIL);
+    await page.getByLabel(/password/i).fill(SYNTHETIC_PASSWORD);
+    await page.getByRole('button', { name: /sign in/i }).click();
+
+    await expect(page).toHaveURL(/\/workspaces/);
+    await page.locator(`a[href="/t/${TENANT_ID}"]`).first().click();
+    await expect(page).toHaveURL(new RegExp(`/t/${TENANT_ID}$`));
+    await expect(
+      page.getByRole('heading', { name: 'Operations Overview' })
+    ).toBeVisible();
+
+    const nav = page.locator('aside, nav').first();
+    await expect(nav.getByRole('link', { name: 'Dashboard' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Customers' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Plans' })).toBeVisible();
+    for (const forbidden of [
+      'Memberships',
+      'Invoices',
+      'Payments & Ledger',
+      'Reconciliation',
+      'Branches',
+      'Team & Roles',
+      'Settings',
+      'Audit History',
+    ]) {
+      await expect(
+        nav.getByRole('link', { name: forbidden, exact: true })
+      ).toHaveCount(0);
+    }
+
+    await expect(
+      page.getByRole('link', { name: /add customer/i })
+    ).toHaveCount(0);
+    await expect(page.getByText('Open Receivables')).toHaveCount(0);
+    await expect(page.getByText('Ledger Integrity')).toHaveCount(0);
+
+    const branchSelect = page.locator('header select').first();
+    const branchOptions = await branchSelect.locator('option').allTextContents();
+    expect(branchOptions.some((o) => o.includes(allowedBranchName))).toBeTruthy();
+    expect(branchOptions.some((o) => o.includes(hiddenBranchName))).toBeFalsy();
+
+    await page.goto(`/t/${TENANT_ID}/customers?new=1`);
+    await expect(
+      page.locator('table').getByText(visibleCustomerName)
+    ).toBeVisible();
+    await expect(page.getByText(hiddenCustomerName)).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: /add customer/i })
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Archive', exact: true })
+    ).toHaveCount(0);
+    await expect(page.getByText('Add new customer')).toHaveCount(0);
+
+    await nav.getByRole('link', { name: 'Plans' }).click();
+    await expect(
+      page.locator('table').getByText(visiblePlanName)
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: /new plan/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Edit' })).toHaveCount(0);
+
+    await page.goto(
+      `/t/${TENANT_ID}/customers/${hiddenCustomer.customer.customerId}`
+    );
+    await expect(page.getByRole('alert').first()).toBeVisible();
+    await expect(page.getByText(hiddenCustomerName)).toHaveCount(0);
+
+    for (const restrictedPath of [
+      `/t/${TENANT_ID}/billing/invoices`,
+      `/t/${TENANT_ID}/team`,
+      `/t/${TENANT_ID}/settings`,
+      `/t/${TENANT_ID}/audit`,
+    ]) {
+      await page.goto(restrictedPath);
+      await expect(page.getByRole('alert').first()).toBeVisible();
+    }
   });
 });

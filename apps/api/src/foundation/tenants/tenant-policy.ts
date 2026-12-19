@@ -76,12 +76,59 @@ export type TenantPermissionLookup = {
   ) => readonly string[];
 };
 
+export function computeEffectivePermissions(params: {
+  role: TenantRoleRecord;
+  enabledProducts: readonly string[];
+  permissionLookup?: TenantPermissionLookup;
+}): string[] {
+  const { role, enabledProducts, permissionLookup } = params;
+  if (isSystemOwnerRole(role)) {
+    return permissionLookup
+      ? [...permissionLookup.getOwnerEffectivePermissions(enabledProducts)]
+      : [...role.permissions];
+  }
+  if (!permissionLookup) {
+    return [...role.permissions];
+  }
+  return role.permissions.filter((permission) => {
+    if (!permissionLookup.isRegistered(permission)) {
+      return false;
+    }
+    const productKey = permissionLookup.getProductKey(permission);
+    if (productKey === null || productKey === undefined) {
+      return true;
+    }
+    return enabledProducts.includes(productKey);
+  });
+}
+
+export function computeCallerEnabledProducts(params: {
+  role: TenantRoleRecord;
+  enabledProducts: readonly string[];
+  effectivePermissions: readonly string[];
+  permissionLookup: TenantPermissionLookup;
+}): string[] {
+  const { role, enabledProducts, effectivePermissions, permissionLookup } =
+    params;
+  if (isSystemOwnerRole(role)) {
+    return [...enabledProducts];
+  }
+  const relevantProducts = new Set<string>();
+  for (const permission of effectivePermissions) {
+    const productKey = permissionLookup.getProductKey(permission);
+    if (productKey && enabledProducts.includes(productKey)) {
+      relevantProducts.add(productKey);
+    }
+  }
+  return enabledProducts.filter((product) => relevantProducts.has(product));
+}
+
 export function evaluateTenantAccess(params: {
   tenant: TenantRecord | null;
   subscription: TenantSubscriptionRecord | null;
   membership: TenantMembershipRecord | null;
   role: TenantRoleRecord | null;
-  requiredPermission: TenantPermission;
+  requiredPermission?: TenantPermission;
   permissionLookup?: TenantPermissionLookup;
   allowOwnerWhenSuspendedOrCanceled?: boolean;
 }): TenantAccessDecision {
@@ -95,8 +142,7 @@ export function evaluateTenantAccess(params: {
     allowOwnerWhenSuspendedOrCanceled = false,
   } = params;
 
-  // Platform permissions can never be satisfied via tenant roles, even system owners.
-  if (requiredPermission.startsWith('platform:')) {
+  if (requiredPermission && requiredPermission.startsWith('platform:')) {
     return {
       allowed: false,
       code: 'FORBIDDEN',
@@ -104,7 +150,6 @@ export function evaluateTenantAccess(params: {
     };
   }
 
-  // Anti-enumeration: unauthorized or non-existent tenant context always returns 403 FORBIDDEN.
   if (
     !tenant ||
     !membership ||
@@ -122,7 +167,6 @@ export function evaluateTenantAccess(params: {
   const ownerExceptionAllowed =
     allowOwnerWhenSuspendedOrCanceled && isSystemOwnerRole(role);
 
-  // Precedence step 1: evaluate tenant lifecycle status before subscription status.
   if (tenant.status === 'pending' || tenant.status === 'archived') {
     return {
       allowed: false,
@@ -138,7 +182,6 @@ export function evaluateTenantAccess(params: {
     };
   }
 
-  // Precedence step 2: evaluate manual SaaS subscription status.
   const subStatus: SubscriptionStatus | null = subscription?.status ?? null;
   let subscriptionWarning = false;
 
@@ -154,7 +197,10 @@ export function evaluateTenantAccess(params: {
     subscriptionWarning = true;
   }
 
-  // Precedence step 3: evaluate tenant product entitlements (unknown/disabled products fail closed).
+  if (!requiredPermission) {
+    return { allowed: true, subscriptionWarning };
+  }
+
   const enabledProducts = subscription?.enabledProducts ?? [];
   if (permissionLookup) {
     if (!permissionLookup.isRegistered(requiredPermission)) {
@@ -178,12 +224,11 @@ export function evaluateTenantAccess(params: {
     }
   }
 
-  // Precedence step 4: evaluate effective user permissions.
-  const effectivePermissions = isSystemOwnerRole(role)
-    ? permissionLookup
-      ? permissionLookup.getOwnerEffectivePermissions(enabledProducts)
-      : role.permissions
-    : role.permissions;
+  const effectivePermissions = computeEffectivePermissions({
+    role,
+    enabledProducts,
+    permissionLookup,
+  });
 
   if (!effectivePermissions.includes(requiredPermission)) {
     return {
