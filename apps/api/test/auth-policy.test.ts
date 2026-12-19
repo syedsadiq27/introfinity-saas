@@ -5,6 +5,10 @@ import type { ExecutionContext } from '@nestjs/common';
 import { ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import {
+  RequireFreshAuth,
+  RequirePlatformPermission,
+} from '../src/foundation/identity/auth.decorators';
+import {
   ALLOWED_FUTURE_CLOCK_SKEW_SECONDS,
   evaluatePlatformAccess,
   extractBearerToken,
@@ -18,7 +22,12 @@ import type {
   VerifiedIdentity,
 } from '../src/foundation/identity/identity.types';
 import { PlatformAuthGuard } from '../src/foundation/identity/platform-auth.guard';
+import {
+  RequireTenantPermission,
+  TenantContextGuard,
+} from '../src/foundation/tenants/tenant-context.guard';
 import type { IdentityRepository } from '../src/infrastructure/firebase/identity.repository';
+import type { TenantRepository } from '../src/infrastructure/firebase/tenant.repository';
 
 const NOW = 1_760_000_000;
 
@@ -168,6 +177,147 @@ test('PlatformAuthGuard fails closed on /v1/platform/* routes missing authorizat
     (err: unknown) =>
       err instanceof ForbiddenException &&
       (err.getResponse() as { code?: string }).code === 'FORBIDDEN'
+  );
+});
+
+test('PlatformAuthGuard and TenantContextGuard enforce FRESH_AUTH_REQUIRED and fail-closed tenant routing', async () => {
+  const staleIdentity: VerifiedIdentity = {
+    ...BASE_IDENTITY,
+    authTime: Math.floor(Date.now() / 1000) - FRESH_AUTH_WINDOW_SECONDS - 60,
+  };
+
+  const platformGuard = new PlatformAuthGuard(
+    new Reflector(),
+    {
+      appEnv: 'test',
+      port: 3001,
+      corsOrigins: [],
+      firebaseProjectId: 'demo-fast-and-fit',
+      firestoreEmulatorHost: '127.0.0.1:8080',
+      firebaseAuthEmulatorHost: '127.0.0.1:9099',
+      firebaseStorageEmulatorHost: '127.0.0.1:9199',
+    },
+    {
+      getPlatformAdmin: async () => BASE_ADMIN,
+    } as unknown as IdentityRepository
+  );
+
+  class FreshPlatformController {
+    @RequirePlatformPermission('platform:admins:manage')
+    @RequireFreshAuth()
+    mutate() {}
+  }
+
+  const platformCtx = {
+    getHandler: () => FreshPlatformController.prototype.mutate,
+    getClass: () => FreshPlatformController,
+    switchToHttp: () => ({
+      getRequest: () => ({
+        baseUrl: '',
+        path: '/v1/platform/admins',
+        identity: staleIdentity,
+      }),
+    }),
+  } as unknown as ExecutionContext;
+
+  await assert.rejects(
+    () => platformGuard.canActivate(platformCtx),
+    (err: unknown) =>
+      err instanceof ForbiddenException &&
+      (err.getResponse() as { code?: string }).code === 'FRESH_AUTH_REQUIRED'
+  );
+
+  const tenantGuard = new TenantContextGuard(new Reflector(), {
+    loadTenantContext: async () => ({
+      tenant: {
+        tenantId: 'ten-1',
+        slug: 'ten-1',
+        name: 'Ten 1',
+        status: 'active',
+        activeOwnerCount: 1,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        createdByUid: 'syn-admin',
+      },
+      subscription: {
+        planCode: 'standard',
+        status: 'active',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        updatedByUid: 'syn-admin',
+      },
+      membership: {
+        uid: staleIdentity.uid,
+        tenantId: 'ten-1',
+        roleId: 'owner',
+        status: 'active',
+        scope: { type: 'tenant', branchIds: [] },
+        invitedByUid: 'syn-admin',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      role: {
+        roleId: 'owner',
+        tenantId: 'ten-1',
+        name: 'Owner',
+        description: 'Owner',
+        permissions: ['tenant:ownership:transfer'],
+        isSystem: true,
+        status: 'active',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        createdByUid: 'system',
+      },
+    }),
+  } as unknown as TenantRepository);
+
+  class UnannotatedTenantController {
+    handle() {}
+  }
+
+  const unannotatedTenantCtx = {
+    getHandler: () => UnannotatedTenantController.prototype.handle,
+    getClass: () => UnannotatedTenantController,
+    switchToHttp: () => ({
+      getRequest: () => ({
+        baseUrl: '',
+        path: '/v1/tenants/ten-1/unannotated',
+        params: { tenantId: 'ten-1' },
+        identity: BASE_IDENTITY,
+      }),
+    }),
+  } as unknown as ExecutionContext;
+
+  await assert.rejects(
+    () => tenantGuard.canActivate(unannotatedTenantCtx),
+    (err: unknown) =>
+      err instanceof ForbiddenException &&
+      (err.getResponse() as { code?: string }).code === 'FORBIDDEN'
+  );
+
+  class FreshTenantOwnerController {
+    @RequireTenantPermission('tenant:ownership:transfer')
+    @RequireFreshAuth()
+    transfer() {}
+  }
+
+  const freshTenantCtx = {
+    getHandler: () => FreshTenantOwnerController.prototype.transfer,
+    getClass: () => FreshTenantOwnerController,
+    switchToHttp: () => ({
+      getRequest: () => ({
+        baseUrl: '',
+        path: '/v1/tenants/ten-1/ownership/transfer',
+        params: { tenantId: 'ten-1' },
+        identity: staleIdentity,
+      }),
+    }),
+  } as unknown as ExecutionContext;
+
+  await assert.rejects(
+    () => tenantGuard.canActivate(freshTenantCtx),
+    (err: unknown) =>
+      err instanceof ForbiddenException &&
+      (err.getResponse() as { code?: string }).code === 'FRESH_AUTH_REQUIRED'
   );
 });
 

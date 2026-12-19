@@ -28,6 +28,7 @@ import {
   ApiZodResponse,
 } from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
+import { InvitationRepository } from '../../infrastructure/firebase/invitation.repository';
 import {
   type ProvisionTenantResponse,
   TenantRepository,
@@ -69,6 +70,8 @@ export class PlatformTenantsController {
   constructor(
     @Inject(TenantRepository)
     private readonly tenantRepository: TenantRepository,
+    @Inject(InvitationRepository)
+    private readonly invitationRepository: InvitationRepository,
     @Inject(NOTIFICATION_PORT)
     private readonly notifications: NotificationPort
   ) {}
@@ -280,7 +283,7 @@ export class PlatformTenantsController {
       }
     }
 
-    const result = await this.tenantRepository.issueOwnerInvitation({
+    const result = await this.invitationRepository.issueOwnerInvitation({
       tenantId,
       kind: input.kind,
       recipientEmail: input.recipientEmail,

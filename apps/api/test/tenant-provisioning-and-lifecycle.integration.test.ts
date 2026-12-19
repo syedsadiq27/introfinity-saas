@@ -21,6 +21,7 @@ import {
   tenantSubscriptionOverviewResponseSchema,
 } from '../src/foundation/tenants/tenant.schemas';
 import { computeIdempotencyScopeHash } from '../src/foundation/tenants/tenant-policy';
+import { InvitationRepository } from '../src/infrastructure/firebase/invitation.repository';
 import { TenantRepository } from '../src/infrastructure/firebase/tenant.repository';
 import { LocalNotificationAdapter } from '../src/infrastructure/notifications/notification.adapter';
 import { seedSyntheticEmulator, SYNTHETIC_PASSWORD } from './seed';
@@ -730,9 +731,10 @@ test('Phase 3 tenant provisioning, idempotency, owner invite acceptance, lifecyc
     );
 
     await t.test(
-      'platform tenant mutations revalidate actor status inside transactions, enforce idempotency expiration, check token revocation, and enforce multi-instance invitation rate limits',
+      'platform tenant mutations revalidate actor status inside transactions, enforce idempotency expiration and conflicts, check token revocation, paginate cursors, and enforce multi-instance invitation rate limits',
       async () => {
         const tenantRepo = app.get(TenantRepository);
+        const invitationRepo = app.get(InvitationRepository);
 
         const assertForbidden = async (fn: () => Promise<unknown>) => {
           await assert.rejects(
@@ -779,7 +781,7 @@ test('Phase 3 tenant provisioning, idempotency, owner invite acceptance, lifecyc
           })
         );
         await assertForbidden(() =>
-          tenantRepo.issueOwnerInvitation({
+          invitationRepo.issueOwnerInvitation({
             tenantId: provisionedTenantId,
             kind: 'owner_recovery',
             recipientEmail: 'recover@synthetic.example',
@@ -887,6 +889,119 @@ test('Phase 3 tenant provisioning, idempotency, owner invite acceptance, lifecyc
         } finally {
           await secondApp.close();
         }
+
+        // 409 IDEMPOTENCY_CONFLICT on /invitations/owner and /invitations/accept.
+        const pendingConflictTenantId = secondExpRes.body.tenant
+          .tenantId as string;
+        await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/${pendingConflictTenantId}/invitations/owner`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'reissue-conflict-key')
+          .send({
+            kind: 'owner_bootstrap',
+            recipientEmail: 'owner-conflict-a@synthetic.example',
+          })
+          .expect(201);
+        const reissueConflict = await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/${pendingConflictTenantId}/invitations/owner`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'reissue-conflict-key')
+          .send({
+            kind: 'owner_bootstrap',
+            recipientEmail: 'owner-conflict-b@synthetic.example',
+          })
+          .expect(409);
+        assert.equal(reissueConflict.body.error.code, 'IDEMPOTENCY_CONFLICT');
+
+        await adminAuth.createUser({
+          uid: 'syn-accept-conflict-owner',
+          email: 'owner-conflict-a@synthetic.example',
+          emailVerified: true,
+          password: SYNTHETIC_PASSWORD,
+        });
+        const conflictOwnerToken = await signIn(
+          'owner-conflict-a@synthetic.example'
+        );
+        const conflictInvite = notifications.getSentInvitations().at(-1);
+        assert.ok(conflictInvite);
+        await request(app.getHttpServer())
+          .post('/v1/invitations/accept')
+          .set('Authorization', `Bearer ${conflictOwnerToken}`)
+          .set('Idempotency-Key', 'accept-conflict-key')
+          .send({ token: conflictInvite.rawToken })
+          .expect(200);
+        const acceptConflict = await request(app.getHttpServer())
+          .post('/v1/invitations/accept')
+          .set('Authorization', `Bearer ${conflictOwnerToken}`)
+          .set('Idempotency-Key', 'accept-conflict-key')
+          .send({ token: 'fedcba9876543210fedcba9876543210' })
+          .expect(409);
+        assert.equal(acceptConflict.body.error.code, 'IDEMPOTENCY_CONFLICT');
+
+        // Cursor pagination across platform tenants, platform audit, and tenant audit.
+        const tenantPage1 = await request(app.getHttpServer())
+          .get('/v1/platform/tenants?limit=1')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        assert.equal(tenantPage1.body.data.length, 1);
+        assert.ok(typeof tenantPage1.body.page.nextCursor === 'string');
+        const tenantPage2 = await request(app.getHttpServer())
+          .get(
+            `/v1/platform/tenants?limit=1&cursor=${tenantPage1.body.page.nextCursor}`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        assert.equal(tenantPage2.body.data.length, 1);
+        assert.notEqual(
+          tenantPage2.body.data[0].tenantId,
+          tenantPage1.body.data[0].tenantId
+        );
+        await request(app.getHttpServer())
+          .get('/v1/platform/tenants?limit=1&cursor=missing-tenant-cursor')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(400);
+
+        const pAuditPage1 = await request(app.getHttpServer())
+          .get('/v1/platform/audit?limit=1')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        assert.equal(pAuditPage1.body.data.length, 1);
+        assert.ok(typeof pAuditPage1.body.page.nextCursor === 'string');
+        const pAuditPage2 = await request(app.getHttpServer())
+          .get(
+            `/v1/platform/audit?limit=1&cursor=${pAuditPage1.body.page.nextCursor}`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        assert.notEqual(
+          pAuditPage2.body.data[0].eventId,
+          pAuditPage1.body.data[0].eventId
+        );
+
+        const tAuditPage1 = await request(app.getHttpServer())
+          .get(`/v1/tenants/${provisionedTenantId}/audit?limit=1`)
+          .set('Authorization', `Bearer ${recoveryOwnerToken}`)
+          .expect(200);
+        assert.equal(tAuditPage1.body.data.length, 1);
+        assert.ok(typeof tAuditPage1.body.page.nextCursor === 'string');
+        const tAuditPage2 = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/${provisionedTenantId}/audit?limit=1&cursor=${tAuditPage1.body.page.nextCursor}`
+          )
+          .set('Authorization', `Bearer ${recoveryOwnerToken}`)
+          .expect(200);
+        assert.notEqual(
+          tAuditPage2.body.data[0].eventId,
+          tAuditPage1.body.data[0].eventId
+        );
+        await request(app.getHttpServer())
+          .get(`/v1/tenants/${provisionedTenantId}/audit?limit=101`)
+          .set('Authorization', `Bearer ${recoveryOwnerToken}`)
+          .expect(400);
       }
     );
   } finally {

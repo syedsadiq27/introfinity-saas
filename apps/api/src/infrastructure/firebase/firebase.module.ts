@@ -5,6 +5,7 @@ import { LocalNotificationAdapter } from '../notifications/notification.adapter'
 import { AccessControlRepository } from './access-control.repository';
 import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
 import { IdentityRepository } from './identity.repository';
+import { InvitationRepository } from './invitation.repository';
 import { TenantRepository } from './tenant.repository';
 
 @Global()
@@ -19,6 +20,7 @@ export class FirebaseModule {
         IdentityRepository,
         TenantRepository,
         AccessControlRepository,
+        InvitationRepository,
         LocalNotificationAdapter,
         {
           provide: NOTIFICATION_PORT,
@@ -31,6 +33,7 @@ export class FirebaseModule {
         IdentityRepository,
         TenantRepository,
         AccessControlRepository,
+        InvitationRepository,
         LocalNotificationAdapter,
         NOTIFICATION_PORT,
       ],

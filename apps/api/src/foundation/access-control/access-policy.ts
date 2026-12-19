@@ -1,5 +1,4 @@
 import {
-  FOUNDATION_TENANT_PERMISSIONS,
   OWNER_ROLE_ID,
   PERMISSION_CATALOG_VERSION,
   type TenantPermission,
@@ -14,10 +13,6 @@ export type PermissionCatalogEntry = {
   delegable: boolean;
   description: string;
 };
-
-export const PROTECTED_OWNER_ONLY_PERMISSIONS = new Set<string>([
-  'tenant:ownership:transfer',
-]);
 
 export const PERMISSION_CATALOG: readonly PermissionCatalogEntry[] = [
   {
@@ -88,10 +83,6 @@ const DELEGABLE_PERMISSION_SET = new Set<string>(
   )
 );
 
-const ALL_TENANT_PERMISSION_SET = new Set<string>(
-  FOUNDATION_TENANT_PERMISSIONS
-);
-
 export function getPermissionCatalogResponse(): {
   catalogVersion: number;
   permissions: readonly PermissionCatalogEntry[];
@@ -121,10 +112,6 @@ export function validateCustomRolePermissions(permissions: string[]): {
     normalized: [...validSet].sort(),
     invalidKeys,
   };
-}
-
-export function isKnownTenantPermission(key: string): key is TenantPermission {
-  return ALL_TENANT_PERMISSION_SET.has(key);
 }
 
 export function normalizeScope(scope: TenantScope): TenantScope {

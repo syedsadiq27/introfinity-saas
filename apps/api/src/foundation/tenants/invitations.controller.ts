@@ -19,8 +19,8 @@ import {
 import { parseOrThrow } from '../../common/validation';
 import {
   type AcceptInvitationResponse,
-  TenantRepository,
-} from '../../infrastructure/firebase/tenant.repository';
+  InvitationRepository,
+} from '../../infrastructure/firebase/invitation.repository';
 import {
   CurrentIdentity,
   RequireRevocationCheck,
@@ -36,8 +36,8 @@ import { acceptInvitationBodySchema } from './tenant.schemas';
 @Controller('invitations')
 export class InvitationsController {
   constructor(
-    @Inject(TenantRepository)
-    private readonly tenantRepository: TenantRepository
+    @Inject(InvitationRepository)
+    private readonly invitationRepository: InvitationRepository
   ) {}
 
   @Post('accept')
@@ -60,14 +60,16 @@ export class InvitationsController {
     @Headers('idempotency-key') rawIdempotencyKey: string | undefined,
     @Body() rawBody: unknown
   ): Promise<AcceptInvitationResponse> {
-    await this.tenantRepository.enforceInvitationAcceptRateLimit(identity.uid);
+    await this.invitationRepository.enforceInvitationAcceptRateLimit(
+      identity.uid
+    );
     const idempotencyKey = parseOrThrow(
       idempotencyKeySchema,
       rawIdempotencyKey,
       'Idempotency-Key header is required'
     );
     const input = parseOrThrow(acceptInvitationBodySchema, rawBody);
-    const result = await this.tenantRepository.acceptInvitation({
+    const result = await this.invitationRepository.acceptInvitation({
       rawToken: input.token,
       identity,
       requestId: request.requestId ?? 'unknown',

@@ -29,6 +29,7 @@ import {
 } from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
 import { AccessControlRepository } from '../../infrastructure/firebase/access-control.repository';
+import { InvitationRepository } from '../../infrastructure/firebase/invitation.repository';
 import {
   CurrentIdentity,
   RequireFreshAuth,
@@ -64,6 +65,8 @@ export class MembershipsController {
   constructor(
     @Inject(AccessControlRepository)
     private readonly accessControl: AccessControlRepository,
+    @Inject(InvitationRepository)
+    private readonly invitations: InvitationRepository,
     @Inject(NOTIFICATION_PORT)
     private readonly notifications: NotificationPort
   ) {}
@@ -207,7 +210,7 @@ export class MembershipsController {
       'Idempotency-Key header is required'
     );
     const input = parseOrThrow(transferOwnershipBodySchema, rawBody);
-    const result = await this.accessControl.initiateOwnershipTransfer({
+    const result = await this.invitations.initiateOwnershipTransfer({
       ctx,
       fromUid: identity.uid,
       toUid: input.toUid,
@@ -245,7 +248,7 @@ export class MembershipsController {
     subscriptionWarning: boolean;
   }> {
     const query = parseOrThrow(listInvitationsQuerySchema, rawQuery);
-    const result = await this.accessControl.listInvitations({
+    const result = await this.invitations.listInvitations({
       ctx,
       status: query.status,
       limit: query.limit,
@@ -286,7 +289,7 @@ export class MembershipsController {
       'Idempotency-Key header is required'
     );
     const input = parseOrThrow(createStaffInvitationBodySchema, rawBody);
-    const result = await this.accessControl.createStaffInvitation({
+    const result = await this.invitations.createStaffInvitation({
       ctx,
       recipientEmail: input.recipientEmail,
       roleId: input.roleId,
@@ -323,7 +326,7 @@ export class MembershipsController {
       rawInvitationId,
       'Invalid invitationId'
     );
-    const invitation = await this.accessControl.revokeStaffInvitation({
+    const invitation = await this.invitations.revokeStaffInvitation({
       ctx,
       invitationId,
       actorUid: identity.uid,

@@ -19,6 +19,7 @@ import {
 import { acceptInvitationResponseSchema } from '../src/foundation/tenants/tenant.schemas';
 import type { TenantRequestContext } from '../src/foundation/tenants/tenant.types';
 import { AccessControlRepository } from '../src/infrastructure/firebase/access-control.repository';
+import { InvitationRepository } from '../src/infrastructure/firebase/invitation.repository';
 import { TenantRepository } from '../src/infrastructure/firebase/tenant.repository';
 import { LocalNotificationAdapter } from '../src/infrastructure/notifications/notification.adapter';
 import { seedSyntheticEmulator, SYNTHETIC_PASSWORD } from './seed';
@@ -615,6 +616,7 @@ test('Phase 4 custom RBAC, paired permission-to-scope delegation, staff invitati
       'transactional authorization revalidates live authoritative state against stale guard context',
       async () => {
         const accessControlRepo = app.get(AccessControlRepository);
+        const invitationRepo = app.get(InvitationRepository);
         const tenantRepo = app.get(TenantRepository);
 
         // Reactivate mgr-a briefly to capture a valid pre-transaction TenantRequestContext.
@@ -660,7 +662,7 @@ test('Phase 4 custom RBAC, paired permission-to-scope delegation, staff invitati
 
         await assert.rejects(
           () =>
-            accessControlRepo.createStaffInvitation({
+            invitationRepo.createStaffInvitation({
               ctx: staleCtx,
               recipientEmail: 'stale-check@synthetic.example',
               roleId: cashierRoleId,
@@ -1184,6 +1186,174 @@ test('Phase 4 custom RBAC, paired permission-to-scope delegation, staff invitati
           .send({ status: 'suspended' })
           .expect(200);
         membershipResponseSchema.parse(patchMembershipRes.body);
+
+        // Cursor pagination on GET /v1/tenants/:tenantId/roles.
+        const rolePage1 = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/roles?limit=1')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .expect(200);
+        assert.equal(rolePage1.body.data.length, 1);
+        assert.ok(typeof rolePage1.body.page.nextCursor === 'string');
+        const rolePage2 = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/roles?limit=1&cursor=${rolePage1.body.page.nextCursor}`
+          )
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .expect(200);
+        assert.notEqual(
+          rolePage2.body.data[0].roleId,
+          rolePage1.body.data[0].roleId
+        );
+        await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/roles?limit=5&cursor=missing-role-cursor')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .expect(400);
+
+        // 409 IDEMPOTENCY_CONFLICT on staff invitation and ownership transfer.
+        const staffInvRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/invitations')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .set('Idempotency-Key', 'staff-inv-conflict-key')
+          .send({
+            recipientEmail: 'lazy-expiry-staff@synthetic.example',
+            roleId: cashierRoleId,
+            scope: { type: 'branches', branchIds: ['branch-a'] },
+          })
+          .expect(201);
+        const staffInvConflict = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/invitations')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .set('Idempotency-Key', 'staff-inv-conflict-key')
+          .send({
+            recipientEmail: 'other-email@synthetic.example',
+            roleId: cashierRoleId,
+            scope: { type: 'branches', branchIds: ['branch-a'] },
+          })
+          .expect(409);
+        assert.equal(staffInvConflict.body.error.code, 'IDEMPOTENCY_CONFLICT');
+
+        // Expired pending staff invitation lazy-expiry allows clean re-issuance.
+        const firstLazyId = staffInvRes.body.invitation.invitationId as string;
+        await adminDb
+          .doc(`tenants/ten-alpha/invitations/${firstLazyId}`)
+          .update({ expiresAt: Timestamp.fromMillis(Date.now() - 60_000) });
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/invitations')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .set('Idempotency-Key', 'staff-inv-reissue-after-expiry')
+          .send({
+            recipientEmail: 'lazy-expiry-staff@synthetic.example',
+            roleId: cashierRoleId,
+            scope: { type: 'branches', branchIds: ['branch-a'] },
+          })
+          .expect(201);
+        const expiredOldSnap = await adminDb
+          .doc(`tenants/ten-alpha/invitations/${firstLazyId}`)
+          .get();
+        assert.equal(expiredOldSnap.get('status'), 'expired');
+
+        // Re-inviting a previously removed staff member reactivates staff while preserving customer discovery.
+        await adminAuth.createUser({
+          uid: 'syn-reinvite-removed',
+          email: 'reinvite-removed@synthetic.example',
+          emailVerified: true,
+          password: SYNTHETIC_PASSWORD,
+        });
+        await adminDb
+          .doc('tenants/ten-alpha/memberships/syn-reinvite-removed')
+          .set({
+            uid: 'syn-reinvite-removed',
+            tenantId: 'ten-alpha',
+            roleId: cashierRoleId,
+            status: 'removed',
+            scope: { type: 'branches', branchIds: ['branch-a'] },
+            invitedByUid: 'syn-staff-branch-a',
+            createdAt: Timestamp.now(),
+            updatedAt: Timestamp.now(),
+          });
+        await adminDb
+          .doc('users/syn-reinvite-removed/tenantMemberships/ten-alpha')
+          .set({
+            tenantId: 'ten-alpha',
+            staff: { status: 'removed', roleId: cashierRoleId },
+            customer: { customerId: 'cust-reinvite-1', status: 'active' },
+            updatedAt: Timestamp.now(),
+          });
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/invitations')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .set('Idempotency-Key', 'reinvite-removed-key')
+          .send({
+            recipientEmail: 'reinvite-removed@synthetic.example',
+            roleId: cashierRoleId,
+            scope: { type: 'branches', branchIds: ['branch-a'] },
+          })
+          .expect(201);
+        const reinviteSent = notifications.getSentInvitations().at(-1);
+        assert.ok(reinviteSent);
+        const reinviteToken = await signIn(
+          'reinvite-removed@synthetic.example'
+        );
+        const reinviteAccept = await request(app.getHttpServer())
+          .post('/v1/invitations/accept')
+          .set('Authorization', `Bearer ${reinviteToken}`)
+          .set('Idempotency-Key', 'reinvite-removed-accept')
+          .send({ token: reinviteSent.rawToken })
+          .expect(200);
+        assert.equal(reinviteAccept.body.membership.status, 'active');
+        const reinviteDiscovery = await adminDb
+          .doc('users/syn-reinvite-removed/tenantMemberships/ten-alpha')
+          .get();
+        assert.deepEqual(reinviteDiscovery.get('customer'), {
+          customerId: 'cust-reinvite-1',
+          status: 'active',
+        });
+
+        // Ownership transfer: IDEMPOTENCY_CONFLICT and fallback-role archival rejection at acceptance.
+        const fallbackRoleRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/roles')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .send({
+            name: 'Temporary Fallback Role',
+            permissions: ['tenant:settings:read'],
+          })
+          .expect(201);
+        const fallbackRoleId = fallbackRoleRes.body.role.roleId as string;
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/ownership/transfer')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .set('Idempotency-Key', 'transfer-conflict-key')
+          .send({
+            toUid: 'syn-staff-branch-b',
+            demoteCurrentOwnerToRoleId: fallbackRoleId,
+          })
+          .expect(201);
+        const transferToken = notifications
+          .getSentInvitations()
+          .at(-1)?.rawToken;
+        assert.ok(transferToken);
+
+        const transferConflict = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/ownership/transfer')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .set('Idempotency-Key', 'transfer-conflict-key')
+          .send({ toUid: 'syn-reinvite-removed' })
+          .expect(409);
+        assert.equal(transferConflict.body.error.code, 'IDEMPOTENCY_CONFLICT');
+
+        // Archive the fallback role before acceptance -> acceptance must fail closed (403).
+        await request(app.getHttpServer())
+          .delete(`/v1/tenants/ten-alpha/roles/${fallbackRoleId}`)
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .expect(200);
+        await request(app.getHttpServer())
+          .post('/v1/invitations/accept')
+          .set('Authorization', `Bearer ${staffBToken}`)
+          .set('Idempotency-Key', 'accept-archived-fallback')
+          .send({ token: transferToken })
+          .expect(403);
       }
     );
   } finally {

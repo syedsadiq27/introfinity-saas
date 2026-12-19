@@ -55,6 +55,14 @@ test('enforces backend module boundaries across apps/api/src', () => {
       );
     }
 
+    if (rel.endsWith('-policy.ts')) {
+      assert.doesNotMatch(
+        content,
+        /from\s+['"](?:@nestjs\/|express)/,
+        `Domain policy ${rel} must remain independent of HTTP transport frameworks`
+      );
+    }
+
     if (/@Controller\(\s*['"]platform(?:\/[^'"]*)?['"]\s*\)/.test(content)) {
       assert.match(
         content,

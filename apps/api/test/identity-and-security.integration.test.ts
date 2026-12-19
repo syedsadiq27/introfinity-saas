@@ -489,6 +489,36 @@ test('Phase 2 global identity, profile allowlist, platform authorization, revoca
           .set('Authorization', `Bearer ${adminToken}`)
           .expect(200);
         platformAdminResponseSchema.parse(revokeRes.body);
+
+        // End-to-end cursor pagination on GET /v1/platform/admins.
+        const adminPage1 = await request(app.getHttpServer())
+          .get('/v1/platform/admins?limit=1')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        assert.equal(adminPage1.body.data.length, 1);
+        assert.ok(typeof adminPage1.body.page.nextCursor === 'string');
+
+        const adminPage2 = await request(app.getHttpServer())
+          .get(
+            `/v1/platform/admins?limit=1&cursor=${adminPage1.body.page.nextCursor}`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        assert.equal(adminPage2.body.data.length, 1);
+        assert.notEqual(
+          adminPage2.body.data[0].uid,
+          adminPage1.body.data[0].uid
+        );
+
+        await request(app.getHttpServer())
+          .get('/v1/platform/admins?limit=5&cursor=nonexistent-cursor-id')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(400);
+
+        await request(app.getHttpServer())
+          .get('/v1/platform/admins?limit=101')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(400);
       }
     );
   } finally {

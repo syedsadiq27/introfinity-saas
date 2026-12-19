@@ -15,56 +15,14 @@ import type {
   UserProfileRecord,
   VerifiedIdentity,
 } from '../../foundation/identity/identity.types';
-import { PLATFORM_PERMISSIONS } from '../../foundation/identity/identity.types';
 import { FirebaseService } from './firebase.service';
-
-const PLATFORM_PERMISSION_SET = new Set<string>(PLATFORM_PERMISSIONS);
-
-function toIsoString(value: unknown): string {
-  if (value instanceof Timestamp) {
-    return value.toDate().toISOString();
-  }
-  if (typeof value === 'string') {
-    return value;
-  }
-  return new Date(0).toISOString();
-}
-
-function mapUserProfile(
-  uid: string,
-  data: Record<string, unknown>
-): UserProfileRecord {
-  return {
-    uid,
-    email: typeof data.email === 'string' ? data.email : null,
-    displayName: typeof data.displayName === 'string' ? data.displayName : null,
-    status: data.status === 'disabled' ? 'disabled' : 'active',
-    createdAt: toIsoString(data.createdAt),
-    updatedAt: toIsoString(data.updatedAt),
-  };
-}
-
-function mapPlatformAdmin(
-  uid: string,
-  data: Record<string, unknown>
-): PlatformAdminRecord {
-  const rawPermissions = Array.isArray(data.permissions)
-    ? data.permissions
-    : [];
-  const permissions = rawPermissions.filter(
-    (entry): entry is PlatformPermission =>
-      typeof entry === 'string' && PLATFORM_PERMISSION_SET.has(entry)
-  );
-  return {
-    uid,
-    permissions,
-    status: data.status === 'active' ? 'active' : 'revoked',
-    grantedByUid:
-      typeof data.grantedByUid === 'string' ? data.grantedByUid : 'unknown',
-    createdAt: toIsoString(data.createdAt),
-    updatedAt: toIsoString(data.updatedAt),
-  };
-}
+import {
+  mapPlatformAdmin,
+  mapUserProfile,
+  paginateFirestoreQuery,
+  revalidatePlatformActorInTransaction,
+  toIsoString,
+} from './firestore-helpers';
 
 @Injectable()
 export class IdentityRepository {
@@ -151,7 +109,7 @@ export class IdentityRepository {
     displayName: string | null
   ): Promise<UserProfileRecord> {
     const ref = this.firebase.firestore.doc(`users/${identity.uid}`);
-    const updated = await this.firebase.firestore.runTransaction(async (tx) => {
+    return this.firebase.firestore.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       const now = Timestamp.now();
       if (!snap.exists) {
@@ -183,15 +141,12 @@ export class IdentityRepository {
         updatedAt: now.toDate().toISOString(),
       };
     });
-
-    return updated;
   }
 
   async listUserTenantDiscoveries(
     uid: string,
     limit = 100
   ): Promise<TenantDiscoveryRecord[]> {
-    // Reverse discovery index is bounded and used for tenant listing only, never authorization.
     const snap = await this.firebase.firestore
       .collection(`users/${uid}/tenantMemberships`)
       .orderBy('updatedAt', 'desc')
@@ -244,66 +199,17 @@ export class IdentityRepository {
     limit: number,
     cursor?: string
   ): Promise<{ items: PlatformAdminRecord[]; nextCursor: string | null }> {
-    const cappedLimit = Math.min(Math.max(limit, 1), 100);
-    let query = this.firebase.firestore
+    const query = this.firebase.firestore
       .collection('platformAdmins')
-      .orderBy('__name__', 'asc')
-      .limit(cappedLimit + 1);
-
-    if (cursor) {
-      query = query.startAfter(cursor);
-    }
-
-    const snap = await query.get();
-    const hasMore = snap.docs.length > cappedLimit;
-    const pageDocs = hasMore ? snap.docs.slice(0, cappedLimit) : snap.docs;
-    const items = pageDocs.map((doc) =>
-      mapPlatformAdmin(doc.id, doc.data() as Record<string, unknown>)
-    );
-    const lastDoc = pageDocs[pageDocs.length - 1];
-    return {
-      items,
-      nextCursor: hasMore && lastDoc ? lastDoc.id : null,
-    };
-  }
-
-  private async revalidatePlatformActorInTransaction(
-    tx: FirebaseFirestore.Transaction,
-    actorUid: string,
-    requiredPermission: PlatformPermission
-  ): Promise<void> {
-    const [actorUserSnap, actorAdminSnap] = await Promise.all([
-      tx.get(this.firebase.firestore.doc(`users/${actorUid}`)),
-      tx.get(this.firebase.firestore.doc(`platformAdmins/${actorUid}`)),
-    ]);
-
-    if (actorUserSnap.exists && actorUserSnap.get('status') === 'disabled') {
-      throw new ForbiddenException({
-        code: 'ACCOUNT_DISABLED',
-        message: 'User account is disabled',
-      });
-    }
-
-    if (!actorAdminSnap.exists) {
-      throw new ForbiddenException({
-        code: 'FORBIDDEN',
-        message: 'Platform operator access is required',
-      });
-    }
-
-    const actorAdmin = mapPlatformAdmin(
-      actorUid,
-      actorAdminSnap.data() as Record<string, unknown>
-    );
-    if (
-      actorAdmin.status !== 'active' ||
-      !actorAdmin.permissions.includes(requiredPermission)
-    ) {
-      throw new ForbiddenException({
-        code: 'FORBIDDEN',
-        message: 'Insufficient platform permissions',
-      });
-    }
+      .orderBy('__name__', 'asc');
+    return paginateFirestoreQuery({
+      firestore: this.firebase.firestore,
+      query,
+      collectionPath: 'platformAdmins',
+      limit,
+      cursor,
+      mapDoc: mapPlatformAdmin,
+    });
   }
 
   async upsertPlatformAdmin(input: {
@@ -327,7 +233,8 @@ export class IdentityRepository {
     );
 
     return this.firebase.firestore.runTransaction(async (tx) => {
-      await this.revalidatePlatformActorInTransaction(
+      await revalidatePlatformActorInTransaction(
+        this.firebase.firestore,
         tx,
         input.actorUid,
         'platform:admins:manage'
@@ -423,7 +330,8 @@ export class IdentityRepository {
     );
 
     return this.firebase.firestore.runTransaction(async (tx) => {
-      await this.revalidatePlatformActorInTransaction(
+      await revalidatePlatformActorInTransaction(
+        this.firebase.firestore,
         tx,
         input.actorUid,
         'platform:admins:manage'
