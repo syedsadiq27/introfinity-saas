@@ -3,6 +3,7 @@ import type { AppEnv } from '../../config/env';
 import { NOTIFICATION_PORT } from '../../foundation/notifications/notification.port';
 import { LocalNotificationAdapter } from '../notifications/notification.adapter';
 import { AccessControlRepository } from './access-control.repository';
+import { BillingCorrectionRepository } from './billing-correction.repository';
 import { BillingInvoiceRepository } from './billing-invoice.repository';
 import { BillingPaymentRepository } from './billing-payment.repository';
 import { BranchRepository } from './branch.repository';
@@ -37,6 +38,7 @@ export class FirebaseModule {
         CustomerRepository,
         BillingInvoiceRepository,
         BillingPaymentRepository,
+        BillingCorrectionRepository,
         GymRepository,
         GymCustomerProfileRepository,
         GymPlanRepository,
@@ -60,6 +62,7 @@ export class FirebaseModule {
         CustomerRepository,
         BillingInvoiceRepository,
         BillingPaymentRepository,
+        BillingCorrectionRepository,
         GymRepository,
         GymCustomerProfileRepository,
         GymPlanRepository,

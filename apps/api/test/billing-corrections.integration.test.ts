@@ -1,0 +1,445 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { deleteApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import request from 'supertest';
+import {
+  creditNoteResponseSchema,
+  listCreditNotesResponseSchema,
+  listRefundsResponseSchema,
+  refundResponseSchema,
+} from '../src/business/billing/billing.schemas';
+import { parseEnv } from '../src/config/env';
+import { createApp } from '../src/create-app';
+import { seedSyntheticEmulator, SYNTHETIC_PASSWORD } from './seed';
+
+const PROJECT_ID = 'demo-fast-and-fit';
+const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
+
+async function signIn(
+  email: string,
+  password = SYNTHETIC_PASSWORD
+): Promise<string> {
+  const res = await fetch(
+    `http://${AUTH_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true }),
+    }
+  );
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { idToken: string };
+  return body.idToken;
+}
+
+test('Phase 6D.3 invoice voids, 24h clerical payment reversals, credit notes with proportional tax reversal, and non-double-counted refunds', async (t) => {
+  process.env.FIRESTORE_EMULATOR_HOST =
+    process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
+  process.env.FIREBASE_AUTH_EMULATOR_HOST = AUTH_HOST;
+  process.env.FIREBASE_STORAGE_EMULATOR_HOST =
+    process.env.FIREBASE_STORAGE_EMULATOR_HOST || '127.0.0.1:9199';
+
+  await seedSyntheticEmulator();
+
+  const helperAppName = 'phase6d3-test-helper';
+  const helperApp =
+    getApps().find((candidate) => candidate.name === helperAppName) ??
+    initializeApp({ projectId: PROJECT_ID }, helperAppName);
+  const adminDb = getFirestore(helperApp);
+
+  const env = parseEnv({
+    APP_ENV: 'test',
+    PORT: '3001',
+    CORS_ORIGINS: 'http://localhost:3000',
+    FIREBASE_PROJECT_ID: PROJECT_ID,
+    FIRESTORE_EMULATOR_HOST: process.env.FIRESTORE_EMULATOR_HOST,
+    FIREBASE_AUTH_EMULATOR_HOST: process.env.FIREBASE_AUTH_EMULATOR_HOST,
+    FIREBASE_STORAGE_EMULATOR_HOST: process.env.FIREBASE_STORAGE_EMULATOR_HOST,
+  });
+
+  const app = await createApp(env);
+  await app.init();
+
+  try {
+    const ownerAToken = await signIn('owner-a@synthetic.example');
+
+    const branchRes = await request(app.getHttpServer())
+      .post('/v1/tenants/ten-alpha/branches')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Idempotency-Key', 'p6d3-br-hyd')
+      .send({
+        name: 'Hyderabad Jubilee Hills',
+        code: 'hyd',
+        location: 'Road No 36',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+      })
+      .expect(201);
+    const branchId = branchRes.body.branch.branchId as string;
+
+    const custRes = await request(app.getHttpServer())
+      .post('/v1/tenants/ten-alpha/customers')
+      .set('Authorization', `Bearer ${ownerAToken}`)
+      .set('Idempotency-Key', 'p6d3-cust-1')
+      .send({
+        branchId,
+        fullName: 'Divya Reddy',
+        phone: '+91 98480 55667',
+      })
+      .expect(201);
+    const customerId = custRes.body.customer.customerId as string;
+
+    await t.test(
+      'voids unpaid invoice and releases source lock; enforces 24h clerical reversal & gateway refund gate',
+      async () => {
+        const unpaidInvRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/invoices')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-inv-voidable')
+          .send({
+            customerId,
+            sourceRef: {
+              productKey: 'gym',
+              resourceType: 'membership_event',
+              resourceId: 'cycle-void-1',
+            },
+            lineItems: [
+              {
+                description: 'Mistaken Bill',
+                quantity: 1,
+                unitPriceMinor: 50000,
+                taxMode: 'exclusive',
+                taxComponents: [
+                  { code: 'CGST', name: 'Central GST', rateBps: 900 },
+                  { code: 'SGST', name: 'State GST', rateBps: 900 },
+                ],
+              },
+            ],
+          })
+          .expect(201);
+        const unpaidId = unpaidInvRes.body.invoice.invoiceId as string;
+
+        const voidRes = await request(app.getHttpServer())
+          .post(`/v1/tenants/ten-alpha/billing/invoices/${unpaidId}/void`)
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-void-1')
+          .send({ reason: 'Issued to wrong plan' })
+          .expect(200);
+        assert.equal(voidRes.body.invoice.status, 'void');
+        assert.equal(voidRes.body.invoice.balanceDueMinor, 0);
+
+        const reissued = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/invoices')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-inv-reissue')
+          .send({
+            customerId,
+            sourceRef: {
+              productKey: 'gym',
+              resourceType: 'membership_event',
+              resourceId: 'cycle-void-1',
+            },
+            lineItems: [
+              {
+                description: 'Corrected Plan',
+                quantity: 1,
+                unitPriceMinor: 100000,
+                taxMode: 'exclusive',
+                taxComponents: [
+                  { code: 'CGST', name: 'Central GST', rateBps: 900 },
+                  { code: 'SGST', name: 'State GST', rateBps: 900 },
+                ],
+              },
+            ],
+          })
+          .expect(201);
+        const correctedInvoiceId = reissued.body.invoice.invoiceId as string;
+
+        const cashPayRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/payments')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-pay-cash-mistake')
+          .send({
+            customerId,
+            amountMinor: 50000,
+            method: 'cash',
+            gatewayConfirmed: false,
+            allocations: [
+              { invoiceId: correctedInvoiceId, amountMinor: 50000 },
+            ],
+          })
+          .expect(201);
+        const cashPaymentId = cashPayRes.body.payment.paymentId as string;
+
+        await request(app.getHttpServer())
+          .post(
+            `/v1/tenants/ten-alpha/billing/invoices/${correctedInvoiceId}/void`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-void-paid-denied')
+          .send({ reason: 'Cannot void partially paid invoice' })
+          .expect(409);
+
+        const revRes = await request(app.getHttpServer())
+          .post(
+            `/v1/tenants/ten-alpha/billing/payments/${cashPaymentId}/reverse`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-rev-cash')
+          .send({ reason: 'Entered wrong tender amount at desk' })
+          .expect(200);
+        assert.equal(revRes.body.payment.status, 'reversed');
+
+        const reopened = await request(app.getHttpServer())
+          .get(`/v1/tenants/ten-alpha/billing/invoices/${correctedInvoiceId}`)
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(reopened.body.invoice.status, 'issued');
+        assert.equal(reopened.body.invoice.balanceDueMinor, 118000);
+
+        const oldPayRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/payments')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-pay-stale')
+          .send({
+            customerId,
+            amountMinor: 10000,
+            method: 'cash',
+            gatewayConfirmed: false,
+            allocations: [
+              { invoiceId: correctedInvoiceId, amountMinor: 10000 },
+            ],
+          })
+          .expect(201);
+        const stalePaymentId = oldPayRes.body.payment.paymentId as string;
+        await adminDb
+          .doc(`tenants/ten-alpha/payments/${stalePaymentId}`)
+          .update({
+            postedAt: Timestamp.fromMillis(Date.now() - 25 * 60 * 60 * 1000),
+          });
+        const staleRev = await request(app.getHttpServer())
+          .post(
+            `/v1/tenants/ten-alpha/billing/payments/${stalePaymentId}/reverse`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-rev-stale-denied')
+          .send({ reason: 'Too late for clerical reversal' })
+          .expect(409);
+        assert.equal(staleRev.body.error.code, 'REVERSAL_WINDOW_EXCEEDED');
+
+        const gwPayRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/payments')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-pay-gateway')
+          .send({
+            customerId,
+            amountMinor: 108000,
+            method: 'upi',
+            providerScope: 'razorpay',
+            externalTransactionId: 'RZP-778899',
+            gatewayConfirmed: true,
+            allocations: [
+              { invoiceId: correctedInvoiceId, amountMinor: 108000 },
+            ],
+          })
+          .expect(201);
+        const gwPaymentId = gwPayRes.body.payment.paymentId as string;
+
+        const gwRev = await request(app.getHttpServer())
+          .post(`/v1/tenants/ten-alpha/billing/payments/${gwPaymentId}/reverse`)
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-rev-gw-denied')
+          .send({ reason: 'Cannot reverse gateway payment' })
+          .expect(409);
+        assert.equal(gwRev.body.error.code, 'REQUIRES_REFUND');
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/refunds')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-refund-without-credit-denied')
+          .send({
+            paymentId: gwPaymentId,
+            amountMinor: 50000,
+            method: 'upi',
+            reason: 'Must issue credit note first',
+          })
+          .expect(409);
+
+        const cn1Res = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/credit-notes')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-cn-1')
+          .send({
+            invoiceId: correctedInvoiceId,
+            amountMinor: 59000,
+            reason: 'Half-cycle goodwill credit',
+          })
+          .expect(201);
+        creditNoteResponseSchema.parse(cn1Res.body);
+        assert.equal(cn1Res.body.creditNote.netMinor, 50000);
+        assert.equal(cn1Res.body.creditNote.taxMinor, 9000);
+        assert.equal(cn1Res.body.creditNote.creditCreatedMinor, 59000);
+        assert.equal(cn1Res.body.customerCreditBalanceMinor, 59000);
+
+        const refundRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/refunds')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-refund-1')
+          .send({
+            paymentId: gwPaymentId,
+            creditNoteId: cn1Res.body.creditNote.creditNoteId,
+            amountMinor: 59000,
+            method: 'upi',
+            providerScope: 'razorpay',
+            externalRefundRef: 'RZP-RFND-001',
+            reason: 'Processed half-cycle refund to UPI',
+          })
+          .expect(201);
+        refundResponseSchema.parse(refundRes.body);
+        assert.equal(
+          refundRes.body.refund.originalExternalTransactionId,
+          'RZP-778899'
+        );
+        assert.equal(refundRes.body.remainingCreditMinor, 0);
+
+        const doubleRefund = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/refunds')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-refund-double-denied')
+          .send({
+            paymentId: gwPaymentId,
+            creditNoteId: cn1Res.body.creditNote.creditNoteId,
+            amountMinor: 1000,
+            method: 'upi',
+            reason: 'Double refund must fail',
+          })
+          .expect(409);
+        assert.equal(
+          doubleRefund.body.error.code,
+          'INSUFFICIENT_REFUNDABLE_CREDIT'
+        );
+
+        const cnList = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/credit-notes?invoiceId=${correctedInvoiceId}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        listCreditNotesResponseSchema.parse(cnList.body);
+        assert.equal(cnList.body.data.length, 1);
+
+        const refList = await request(app.getHttpServer())
+          .get(`/v1/tenants/ten-alpha/billing/refunds?paymentId=${gwPaymentId}`)
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        listRefundsResponseSchema.parse(refList.body);
+        assert.equal(refList.body.data.length, 1);
+
+        const finalBalance = await request(app.getHttpServer())
+          .get(`/v1/tenants/ten-alpha/billing/accounts/${customerId}/balance`)
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(finalBalance.body.balance.receivableMinor, 0);
+        assert.equal(finalBalance.body.balance.creditBalanceMinor, 0);
+        assert.equal(finalBalance.body.balance.deferredRevenueMinor, 50000);
+        assert.equal(finalBalance.body.balance.taxLiabilityMinor, 9000);
+        assert.equal(finalBalance.body.balance.netCashMinor, 59000);
+        assert.equal(finalBalance.body.balance.balanced, true);
+
+        const cn2Res = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/credit-notes')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-cn-2')
+          .send({
+            invoiceId: correctedInvoiceId,
+            amountMinor: 59000,
+            reason: 'Remaining half-cycle credit (100% total)',
+          })
+          .expect(201);
+        assert.equal(cn2Res.body.creditNote.taxMinor, 9000);
+        assert.equal(cn2Res.body.creditNote.netMinor, 50000);
+        assert.equal(cn2Res.body.invoiceBalanceDueMinor, 0);
+        const creditedInv = await request(app.getHttpServer())
+          .get(`/v1/tenants/ten-alpha/billing/invoices/${correctedInvoiceId}`)
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(creditedInv.body.invoice.creditedMinor, 118000);
+        assert.equal(creditedInv.body.invoice.balanceDueMinor, 0);
+
+        const overCredit = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/credit-notes')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-cn-over-denied')
+          .send({
+            invoiceId: correctedInvoiceId,
+            amountMinor: 1,
+            reason: 'Exceeds original invoice total',
+          })
+          .expect(409);
+        assert.equal(overCredit.body.error.code, 'OVER_CREDIT');
+
+        const dupRef = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/refunds')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-refund-dup-ext')
+          .send({
+            paymentId: gwPaymentId,
+            creditNoteId: cn2Res.body.creditNote.creditNoteId,
+            amountMinor: 1000,
+            method: 'upi',
+            providerScope: 'razorpay',
+            externalRefundRef: 'RZP-RFND-001',
+            reason: 'Duplicate provider refund reference',
+          })
+          .expect(409);
+        assert.equal(dupRef.body.error.code, 'DUPLICATE_EXTERNAL_REFERENCE');
+
+        const [race1, race2] = await Promise.all([
+          request(app.getHttpServer())
+            .post('/v1/tenants/ten-alpha/billing/refunds')
+            .set('Authorization', `Bearer ${ownerAToken}`)
+            .set('Idempotency-Key', 'p6d3-refund-race-1')
+            .send({
+              paymentId: gwPaymentId,
+              creditNoteId: cn2Res.body.creditNote.creditNoteId,
+              amountMinor: 49000,
+              method: 'upi',
+              providerScope: 'razorpay',
+              externalRefundRef: 'RZP-RFND-RACE-1',
+              reason: 'Concurrent refund race A',
+            }),
+          request(app.getHttpServer())
+            .post('/v1/tenants/ten-alpha/billing/refunds')
+            .set('Authorization', `Bearer ${ownerAToken}`)
+            .set('Idempotency-Key', 'p6d3-refund-race-2')
+            .send({
+              paymentId: gwPaymentId,
+              creditNoteId: cn2Res.body.creditNote.creditNoteId,
+              amountMinor: 49000,
+              method: 'upi',
+              providerScope: 'razorpay',
+              externalRefundRef: 'RZP-RFND-RACE-2',
+              reason: 'Concurrent refund race B',
+            }),
+        ]);
+        assert.deepEqual([race1.status, race2.status].sort(), [201, 409]);
+
+        const zeroBalance = await request(app.getHttpServer())
+          .get(`/v1/tenants/ten-alpha/billing/accounts/${customerId}/balance`)
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(zeroBalance.body.balance.receivableMinor, 0);
+        assert.equal(zeroBalance.body.balance.deferredRevenueMinor, 0);
+        assert.equal(zeroBalance.body.balance.taxLiabilityMinor, 0);
+        assert.equal(zeroBalance.body.balance.creditBalanceMinor, 10000);
+        assert.equal(zeroBalance.body.balance.netCashMinor, 10000);
+        assert.equal(zeroBalance.body.balance.balanced, true);
+      }
+    );
+  } finally {
+    await app.close();
+    await deleteApp(helperApp);
+  }
+});

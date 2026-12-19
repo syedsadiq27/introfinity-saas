@@ -8,7 +8,7 @@
     "start": "node dist/main.js",
     "dev": "tsx watch src/main.ts",
     "test": "tsx --test test/env-and-safety.test.ts test/architecture-and-security.test.ts test/auth-policy.test.ts test/tenant-policy.test.ts test/access-policy.test.ts test/branch-policy.test.ts test/customer-policy.test.ts test/gym-membership-policy.test.ts test/billing-policy.test.ts",
-    "test:integration": "tsx --test --test-concurrency=1 test/health-and-errors.integration.test.ts test/emulator-rules.integration.test.ts test/identity-and-security.integration.test.ts test/tenant-provisioning-and-lifecycle.integration.test.ts test/rbac-and-isolation.integration.test.ts test/branches-and-gym-settings.integration.test.ts test/customers-and-portal.integration.test.ts test/gym-memberships.integration.test.ts test/billing-invoices.integration.test.ts test/billing-payments.integration.test.ts",
+    "test:integration": "tsx --test --test-concurrency=1 test/health-and-errors.integration.test.ts test/emulator-rules.integration.test.ts test/identity-and-security.integration.test.ts test/tenant-provisioning-and-lifecycle.integration.test.ts test/rbac-and-isolation.integration.test.ts test/branches-and-gym-settings.integration.test.ts test/customers-and-portal.integration.test.ts test/gym-memberships.integration.test.ts test/billing-invoices.integration.test.ts test/billing-payments.integration.test.ts test/billing-corrections.integration.test.ts",
     "openapi:export": "tsx src/export-openapi.ts",
     "seed:local": "tsx test/seed.ts"
   },

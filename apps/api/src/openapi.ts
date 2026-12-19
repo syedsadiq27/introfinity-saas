@@ -17,18 +17,28 @@ import {
   applyCustomerCreditBodySchema,
   applyCustomerCreditResponseSchema,
   createInvoiceBodySchema,
+  creditNoteRecordSchema,
+  creditNoteResponseSchema,
   invoiceRecordSchema,
   invoiceResponseSchema,
+  issueCreditNoteBodySchema,
+  issueRefundBodySchema,
   ledgerEntryRecordSchema,
   listAllocationsResponseSchema,
+  listCreditNotesResponseSchema,
   listInvoicesResponseSchema,
   listLedgerResponseSchema,
   listPaymentsResponseSchema,
+  listRefundsResponseSchema,
   paymentAllocationRecordSchema,
   paymentRecordSchema,
   paymentResponseSchema,
   reconstructedAccountBalanceSchema,
   recordPaymentBodySchema,
+  refundRecordSchema,
+  refundResponseSchema,
+  reversePaymentBodySchema,
+  voidInvoiceBodySchema,
 } from './business/billing/billing.schemas';
 import {
   branchRecordSchema,
@@ -575,6 +585,56 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     schema: listAllocationsResponseSchema,
     io: 'output',
   },
+  {
+    name: 'VoidInvoiceRequest',
+    schema: voidInvoiceBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'ReversePaymentRequest',
+    schema: reversePaymentBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'CreditNoteRecord',
+    schema: creditNoteRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'IssueCreditNoteRequest',
+    schema: issueCreditNoteBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'CreditNoteResponse',
+    schema: creditNoteResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListCreditNotesResponse',
+    schema: listCreditNotesResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'RefundRecord',
+    schema: refundRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'IssueRefundRequest',
+    schema: issueRefundBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'RefundResponse',
+    schema: refundResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListRefundsResponse',
+    schema: listRefundsResponseSchema,
+    io: 'output',
+  },
 ];
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
@@ -996,6 +1056,44 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     method: 'get',
     path: '/v1/tenants/{tenantId}/billing/invoices/{invoiceId}/allocations',
     successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/billing/invoices/{invoiceId}/void',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/billing/payments/{paymentId}/reverse',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/credit-notes',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/billing/credit-notes',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/refunds',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/billing/refunds',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
   },
 ];
 

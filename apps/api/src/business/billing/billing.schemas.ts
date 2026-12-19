@@ -349,3 +349,125 @@ export const listAllocationsResponseSchema = z.object({
   data: z.array(paymentAllocationRecordSchema),
   subscriptionWarning: z.boolean(),
 });
+
+export const voidInvoiceBodySchema = z
+  .object({
+    reason: z.string().trim().min(1).max(300),
+  })
+  .strict();
+
+export const reversePaymentBodySchema = z
+  .object({
+    reason: z.string().trim().min(1).max(300),
+  })
+  .strict();
+
+export const issueCreditNoteBodySchema = z
+  .object({
+    invoiceId: resourceIdSchema,
+    amountMinor: z.number().int().min(1),
+    effectiveDate: calendarDateSchema.optional(),
+    backdateReason: z.string().trim().min(1).max(300).optional(),
+    reason: z.string().trim().min(1).max(300),
+  })
+  .strict();
+
+export const creditNoteRecordSchema = z.object({
+  creditNoteId: z.string(),
+  creditNoteNumber: z.string(),
+  tenantId: z.string(),
+  branchId: z.string(),
+  branchTimeZone: z.string(),
+  customerId: z.string(),
+  accountKey: z.string(),
+  currency: z.string(),
+  originalInvoiceId: z.string(),
+  originalInvoiceNumber: z.string(),
+  effectiveDate: z.string(),
+  netMinor: z.number().int().min(0),
+  taxMinor: z.number().int().min(0),
+  taxComponents: z.array(taxComponentSnapshotSchema),
+  totalMinor: z.number().int().min(1),
+  unpaidReductionMinor: z.number().int().min(0),
+  creditCreatedMinor: z.number().int().min(0),
+  reason: z.string(),
+  issuedByUid: z.string(),
+  issuedAt: z.string(),
+});
+
+export const creditNoteResponseSchema = z.object({
+  creditNote: creditNoteRecordSchema,
+  invoiceBalanceDueMinor: z.number().int().min(0),
+  customerCreditBalanceMinor: z.number().int().min(0),
+  subscriptionWarning: z.boolean(),
+});
+
+export const listCreditNotesQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+  customerId: resourceIdSchema.optional(),
+  invoiceId: resourceIdSchema.optional(),
+  ...cursorPaginationQueryShape,
+});
+
+export const listCreditNotesResponseSchema = z.object({
+  data: z.array(creditNoteRecordSchema),
+  page: pageMetadataSchema,
+  subscriptionWarning: z.boolean(),
+});
+
+export const issueRefundBodySchema = z
+  .object({
+    paymentId: resourceIdSchema,
+    creditNoteId: resourceIdSchema.nullable().optional(),
+    amountMinor: z.number().int().min(1),
+    method: z.enum(PAYMENT_METHODS),
+    providerScope: z.string().trim().min(1).max(64).optional(),
+    externalRefundRef: z.string().trim().min(1).max(128).nullable().optional(),
+    effectiveDate: calendarDateSchema.optional(),
+    backdateReason: z.string().trim().min(1).max(300).optional(),
+    reason: z.string().trim().min(1).max(300),
+  })
+  .strict();
+
+export const refundRecordSchema = z.object({
+  refundId: z.string(),
+  tenantId: z.string(),
+  branchId: z.string(),
+  branchTimeZone: z.string(),
+  customerId: z.string(),
+  accountKey: z.string(),
+  currency: z.string(),
+  paymentId: z.string(),
+  originalExternalTransactionId: z.string().nullable(),
+  creditNoteId: z.string().nullable(),
+  amountMinor: z.number().int().min(1),
+  method: z.enum(PAYMENT_METHODS),
+  providerScope: z.string().nullable(),
+  externalRefundRef: z.string().nullable(),
+  effectiveDate: z.string(),
+  backdated: z.boolean(),
+  backdateReason: z.string().nullable(),
+  reason: z.string(),
+  issuedByUid: z.string(),
+  postedAt: z.string(),
+});
+
+export const refundResponseSchema = z.object({
+  refund: refundRecordSchema,
+  paymentRefundedMinor: z.number().int().min(0),
+  remainingCreditMinor: z.number().int().min(0),
+  subscriptionWarning: z.boolean(),
+});
+
+export const listRefundsQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+  customerId: resourceIdSchema.optional(),
+  paymentId: resourceIdSchema.optional(),
+  ...cursorPaginationQueryShape,
+});
+
+export const listRefundsResponseSchema = z.object({
+  data: z.array(refundRecordSchema),
+  page: pageMetadataSchema,
+  subscriptionWarning: z.boolean(),
+});

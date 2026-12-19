@@ -111,6 +111,52 @@ export type PaymentAllocationRecord = {
   actorUid: string;
 };
 
+export type CreditNoteRecord = {
+  creditNoteId: string;
+  creditNoteNumber: string;
+  tenantId: string;
+  branchId: string;
+  branchTimeZone: string;
+  customerId: string;
+  accountKey: string;
+  currency: string;
+  originalInvoiceId: string;
+  originalInvoiceNumber: string;
+  effectiveDate: string;
+  netMinor: number;
+  taxMinor: number;
+  taxComponents: TaxComponentSnapshot[];
+  totalMinor: number;
+  unpaidReductionMinor: number;
+  creditCreatedMinor: number;
+  reason: string;
+  issuedByUid: string;
+  issuedAt: string;
+};
+
+export type RefundRecord = {
+  refundId: string;
+  tenantId: string;
+  branchId: string;
+  branchTimeZone: string;
+  customerId: string;
+  accountKey: string;
+  currency: string;
+  paymentId: string;
+  originalExternalTransactionId: string | null;
+  creditNoteId: string | null;
+  amountMinor: number;
+  method: PaymentMethod;
+  providerScope: string | null;
+  externalRefundRef: string | null;
+  effectiveDate: string;
+  backdated: boolean;
+  backdateReason: string | null;
+  reason: string;
+  issuedByUid: string;
+  postedAt: string;
+};
+
 export type TaxComponentInput = {
   code: string;
   name: string;

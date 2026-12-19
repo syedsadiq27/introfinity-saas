@@ -132,6 +132,7 @@ test('enforces backend module boundaries across apps/api/src', () => {
     'business/customers/customer-links.controller.ts',
     'business/billing/billing-invoices.controller.ts',
     'business/billing/billing-payments.controller.ts',
+    'business/billing/billing-corrections.controller.ts',
     'products/gym/gym-settings.controller.ts',
     'products/gym/gym-customers.controller.ts',
     'products/gym/gym-plans.controller.ts',
@@ -270,6 +271,12 @@ test('.env.example contains placeholders only and deny-all emulator rules are co
     'paymentProjections:branchId:ASCENDING,customerId:ASCENDING,status:ASCENDING,postedAt:DESCENDING',
     'paymentAllocations:paymentId:ASCENDING,postedAt:ASCENDING',
     'paymentAllocations:invoiceId:ASCENDING,postedAt:ASCENDING',
+    'creditNotes:branchId:ASCENDING,issuedAt:DESCENDING',
+    'creditNotes:customerId:ASCENDING,issuedAt:DESCENDING',
+    'creditNotes:originalInvoiceId:ASCENDING,issuedAt:DESCENDING',
+    'refunds:branchId:ASCENDING,postedAt:DESCENDING',
+    'refunds:customerId:ASCENDING,postedAt:DESCENDING',
+    'refunds:paymentId:ASCENDING,postedAt:DESCENDING',
   ]) {
     assert.ok(
       configured.has(required),
