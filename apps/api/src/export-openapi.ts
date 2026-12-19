@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { parseEnv } from './config/env';
 import { createApp } from './create-app';
-import { buildOpenApiDocument } from './openapi';
+import { buildOpenApiDocument, validateOpenApiDocument } from './openapi';
 
 async function exportOpenApi(): Promise<void> {
   const env = parseEnv({
@@ -19,24 +19,7 @@ async function exportOpenApi(): Promise<void> {
   try {
     await app.init();
     const document = buildOpenApiDocument(app);
-    if (
-      !document.paths['/v1/health'] ||
-      !document.paths['/v1/ready'] ||
-      !document.paths['/v1/me'] ||
-      !document.paths['/v1/platform/admins'] ||
-      !document.paths['/v1/platform/tenants'] ||
-      !document.paths['/v1/invitations/accept'] ||
-      !document.paths['/v1/tenants/{tenantId}'] ||
-      !document.paths['/v1/tenants/{tenantId}/permissions'] ||
-      !document.paths['/v1/tenants/{tenantId}/roles'] ||
-      !document.paths['/v1/tenants/{tenantId}/memberships'] ||
-      !document.paths['/v1/tenants/{tenantId}/ownership/transfer'] ||
-      !document.paths['/v1/tenants/{tenantId}/invitations']
-    ) {
-      throw new Error(
-        'OpenAPI validation failed: missing expected foundation paths.'
-      );
-    }
+    validateOpenApiDocument(document);
     const outputPath = resolve(__dirname, '../dist/openapi.json');
     await mkdir(dirname(outputPath), { recursive: true });
     await writeFile(

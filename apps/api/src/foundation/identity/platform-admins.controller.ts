@@ -9,13 +9,15 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { resourceIdSchema } from '../../common/api-schemas';
 import {
-  ApiBearerAuth,
-  ApiOkResponse,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
-import { z } from 'zod';
+  ApiIdParam,
+  ApiStandardErrors,
+  ApiZodBody,
+  ApiZodQuery,
+  ApiZodResponse,
+} from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
 import { IdentityRepository } from '../../infrastructure/firebase/identity.repository';
 import {
@@ -24,35 +26,14 @@ import {
   RequirePlatformPermission,
 } from './auth.decorators';
 import {
-  type AuthenticatedRequest,
-  PLATFORM_PERMISSIONS,
-  type PlatformAdminRecord,
-  type VerifiedIdentity,
+  grantAdminBodySchema,
+  listAdminsQuerySchema,
+} from './identity.schemas';
+import type {
+  AuthenticatedRequest,
+  PlatformAdminRecord,
+  VerifiedIdentity,
 } from './identity.types';
-
-const listAdminsQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(25),
-  cursor: z.string().trim().min(1).optional(),
-});
-
-const grantAdminBodySchema = z
-  .object({
-    uid: z
-      .string()
-      .trim()
-      .min(1)
-      .max(128)
-      .regex(/^[A-Za-z0-9._-]+$/),
-    permissions: z.array(z.enum(PLATFORM_PERMISSIONS)).min(1),
-  })
-  .strict();
-
-const uidParamSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9._-]+$/);
 
 @ApiTags('platform-admins')
 @ApiBearerAuth('FirebaseBearerAuth')
@@ -66,7 +47,13 @@ export class PlatformAdminsController {
 
   @Get()
   @ApiOperation({ summary: 'List platform operators (cursor-paginated)' })
-  @ApiOkResponse({ description: 'Paginated platform operators' })
+  @ApiZodQuery(listAdminsQuerySchema)
+  @ApiZodResponse(
+    200,
+    'ListPlatformAdminsResponse',
+    'Paginated platform operators'
+  )
+  @ApiStandardErrors([400, 401, 403])
   async listAdmins(@Query() rawQuery: unknown): Promise<{
     data: PlatformAdminRecord[];
     page: { nextCursor: string | null; limit: number };
@@ -88,7 +75,9 @@ export class PlatformAdminsController {
   @Post()
   @RequireFreshAuth()
   @ApiOperation({ summary: 'Grant or update platform operator permissions' })
-  @ApiOkResponse({ description: 'Platform operator record' })
+  @ApiZodBody('GrantPlatformAdminRequest')
+  @ApiZodResponse(201, 'PlatformAdminResponse', 'Platform operator record')
+  @ApiStandardErrors([400, 401, 403, 409])
   async grantAdmin(
     @CurrentIdentity() identity: VerifiedIdentity,
     @Req() request: AuthenticatedRequest,
@@ -107,13 +96,19 @@ export class PlatformAdminsController {
   @Delete(':uid')
   @RequireFreshAuth()
   @ApiOperation({ summary: 'Revoke platform operator permissions' })
-  @ApiOkResponse({ description: 'Revoked platform operator record' })
+  @ApiIdParam('uid', 'Firebase Auth UID of the platform operator')
+  @ApiZodResponse(
+    200,
+    'PlatformAdminResponse',
+    'Revoked platform operator record'
+  )
+  @ApiStandardErrors([400, 401, 403, 404, 409])
   async revokeAdmin(
     @CurrentIdentity() identity: VerifiedIdentity,
     @Req() request: AuthenticatedRequest,
     @Param('uid') rawUid: string
   ): Promise<{ admin: PlatformAdminRecord }> {
-    const uid = parseOrThrow(uidParamSchema, rawUid, 'Invalid operator UID');
+    const uid = parseOrThrow(resourceIdSchema, rawUid, 'Invalid operator UID');
     const admin = await this.identityRepository.revokePlatformAdmin({
       uid,
       actorUid: identity.uid,

@@ -232,29 +232,29 @@ Prefix: `/v1`. OpenAPI specification generated and validated from Phase 1 onward
 | `GET` | `/v1/platform/tenants` | Paginated tenant list | `platform:tenants:read`, MFA (staging/prod) |
 | `POST` | `/v1/platform/tenants` | Provision `pending` tenant + owner bootstrap invite | `platform:tenants:create`, MFA, `now - auth_time <= 300s`, `Idempotency-Key` |
 | `GET` | `/v1/platform/tenants/:tenantId` | View tenant metadata & subscription summary | `platform:tenants:read`, MFA |
-| `POST` | `/v1/platform/tenants/:tenantId/lifecycle` | Transition tenant (`suspend`, `reactivate`, `archive`) | `platform:tenants:lifecycle`, MFA, `now - auth_time <= 300s` |
-| `PUT` | `/v1/platform/tenants/:tenantId/subscription` | Set manual v1 SaaS subscription status | `platform:subscriptions:write`, MFA, `now - auth_time <= 300s` |
+| `POST` | `/v1/platform/tenants/:tenantId/lifecycle` | Transition tenant (`suspend`, `reactivate`, `archive`; returns `200 OK`) | `platform:tenants:lifecycle`, MFA, `now - auth_time <= 300s`, live token revocation check |
+| `PUT` | `/v1/platform/tenants/:tenantId/subscription` | Set manual v1 SaaS subscription status | `platform:subscriptions:write`, MFA, `now - auth_time <= 300s`, live token revocation check |
 | `POST` | `/v1/platform/tenants/:tenantId/invitations/owner` | Re-issue owner bootstrap or audited owner recovery invite | `platform:tenants:create` or `platform:tenants:recover_owner`, MFA, `now - auth_time <= 300s`, `Idempotency-Key` |
 | `GET` | `/v1/platform/admins` | Paginated list of platform admins | `platform:admins:manage`, MFA |
-| `POST` | `/v1/platform/admins` | Grant platform admin permissions | `platform:admins:manage`, MFA, `now - auth_time <= 300s` |
+| `POST` | `/v1/platform/admins` | Grant or update platform admin permissions (`201 Created`) | `platform:admins:manage`, MFA, `now - auth_time <= 300s` |
 | `DELETE` | `/v1/platform/admins/:uid` | Revoke platform admin | `platform:admins:manage`, MFA, `now - auth_time <= 300s` |
 | `GET` | `/v1/platform/audit` | Paginated platform audit logs | `platform:audit:read`, MFA |
-| `POST` | `/v1/invitations/accept` | Accept expiring single-use invite (raw token in body) | Authenticated verified recipient, `Idempotency-Key`, rate-limited |
+| `POST` | `/v1/invitations/accept` | Accept expiring single-use invite (`owner_bootstrap`, `owner_recovery`, `staff`, `ownership_transfer`; raw token in body) | Authenticated verified recipient, live token revocation check, `Idempotency-Key`, Firestore-backed multi-instance rate limit |
 | `GET` | `/v1/tenants/:tenantId` | Read tenant settings | `tenant:settings:read`, active tenant + subscription |
 | `PATCH` | `/v1/tenants/:tenantId` | Update allowlisted tenant settings | `tenant:settings:write`, active tenant + subscription |
 | `GET` | `/v1/tenants/:tenantId/subscription` | Read manual SaaS subscription status | `tenant:subscription:read` (owner allowed when suspended/canceled) |
 | `GET` | `/v1/tenants/:tenantId/permissions` | Read versioned backend permission catalog | `tenant:roles:read`, active tenant + subscription |
 | `GET` | `/v1/tenants/:tenantId/roles` | Paginated tenant roles | `tenant:roles:read`, active tenant + subscription |
-| `POST` | `/v1/tenants/:tenantId/roles` | Create custom role | `tenant:roles:write`, permission + scope delegation invariant |
-| `PATCH` | `/v1/tenants/:tenantId/roles/:roleId` | Update custom role (system `owner` immutable) | `tenant:roles:write`, permission + scope delegation invariant, no self-escalation |
-| `DELETE` | `/v1/tenants/:tenantId/roles/:roleId` | Archive unused custom role | `tenant:roles:write` |
-| `GET` | `/v1/tenants/:tenantId/memberships` | Paginated staff memberships | `tenant:memberships:read`, respects resource/branch scope |
-| `PATCH` | `/v1/tenants/:tenantId/memberships/:uid` | Update role, scope, or suspend/reactivate staff | `tenant:memberships:write`, delegation & last-owner invariants |
-| `DELETE` | `/v1/tenants/:tenantId/memberships/:uid` | Remove staff membership | `tenant:memberships:write`, last-owner invariant |
-| `POST` | `/v1/tenants/:tenantId/ownership/transfer` | Atomically transfer owner role | System `owner` only (`tenant:ownership:transfer`), `now - auth_time <= 300s` |
-| `GET` | `/v1/tenants/:tenantId/invitations` | Paginated tenant staff invitations | `tenant:memberships:invite` |
-| `POST` | `/v1/tenants/:tenantId/invitations` | Create & dispatch staff invitation via `NotificationPort` | `tenant:memberships:invite`, delegation invariant, `Idempotency-Key` |
-| `POST` | `/v1/tenants/:tenantId/invitations/:invitationId/revoke` | Revoke pending staff invitation | `tenant:memberships:invite` |
+| `POST` | `/v1/tenants/:tenantId/roles` | Create custom role | `tenant:roles:write`, permission + scope delegation invariant, live token revocation check |
+| `PATCH` | `/v1/tenants/:tenantId/roles/:roleId` | Update custom role (system `owner` immutable) | `tenant:roles:write`, permission + scope delegation invariant, no self-escalation, live token revocation check |
+| `DELETE` | `/v1/tenants/:tenantId/roles/:roleId` | Archive unused custom role | `tenant:roles:write`, delegation check, live token revocation check |
+| `GET` | `/v1/tenants/:tenantId/memberships` | Paginated staff memberships | `tenant:memberships:read`, scope-aware cursor pagination |
+| `PATCH` | `/v1/tenants/:tenantId/memberships/:uid` | Update role, scope, or suspend/reactivate staff | `tenant:memberships:write`, delegation & last-owner invariants, live token revocation check |
+| `DELETE` | `/v1/tenants/:tenantId/memberships/:uid` | Remove staff membership | `tenant:memberships:write`, last-owner invariant, live token revocation check |
+| `POST` | `/v1/tenants/:tenantId/ownership/transfer` | Initiate expiring single-use ownership transfer invitation requiring explicit recipient acceptance (`POST /v1/invitations/accept`); preserves existing owner until acceptance | System `owner` only (`tenant:ownership:transfer`), `now - auth_time <= 300s`, live token revocation check, `Idempotency-Key` |
+| `GET` | `/v1/tenants/:tenantId/invitations` | Paginated tenant invitations (non-owners restricted to `staff` invitations within scope) | `tenant:memberships:invite`, scope-aware cursor pagination |
+| `POST` | `/v1/tenants/:tenantId/invitations` | Create & dispatch staff invitation via `NotificationPort` | `tenant:memberships:invite`, delegation invariant, live token revocation check, `Idempotency-Key` |
+| `POST` | `/v1/tenants/:tenantId/invitations/:invitationId/revoke` | Revoke pending tenant invitation (owner-only for `ownership_transfer`) | `tenant:memberships:invite`, live token revocation check |
 | `GET` | `/v1/tenants/:tenantId/audit` | Paginated tenant audit logs | `tenant:audit:read` |
 | *(Phase 6)* | `/v1/tenants/:tenantId/{branches,customers,membership-plans,gym-memberships,payments,reports,receipts}` | Fast & Fit product APIs (contracts finalized per Phase 6 increment) | Tenant + product permission + branch/customer ownership |
 

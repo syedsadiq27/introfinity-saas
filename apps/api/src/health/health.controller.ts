@@ -4,7 +4,8 @@ import {
   Inject,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiStandardErrors, ApiZodResponse } from '../common/openapi-schemas';
 import type { AppEnv } from '../config/env';
 import { Public } from '../foundation/identity/auth.decorators';
 import {
@@ -42,7 +43,8 @@ export class HealthController {
   @ApiOperation({
     summary: 'Process liveness check without external dependencies',
   })
-  @ApiOkResponse({ description: 'API process is alive' })
+  @ApiZodResponse(200, 'LivenessResponse', 'API process is alive')
+  @ApiStandardErrors([500])
   getHealth(): LivenessResponse {
     return {
       status: 'ok',
@@ -54,7 +56,12 @@ export class HealthController {
 
   @Get('ready')
   @ApiOperation({ summary: 'Dependency readiness check with bounded timeout' })
-  @ApiOkResponse({ description: 'API and Firestore dependency are ready' })
+  @ApiZodResponse(
+    200,
+    'ReadinessResponse',
+    'API and Firestore dependency are ready'
+  )
+  @ApiStandardErrors([503])
   async getReady(): Promise<ReadinessResponse> {
     const firestoreOk = await this.firebase.isFirestoreReachable();
     if (!firestoreOk) {

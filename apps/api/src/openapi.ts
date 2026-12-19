@@ -4,6 +4,411 @@ import {
   type OpenAPIObject,
   SwaggerModule,
 } from '@nestjs/swagger';
+import type {
+  OperationObject,
+  ParameterObject,
+  ReferenceObject,
+  ResponseObject,
+  SchemaObject,
+} from '@nestjs/swagger/dist/interfaces/open-api-spec.interface';
+import type { z } from 'zod';
+import {
+  apiErrorEnvelopeSchema,
+  pageMetadataSchema,
+} from './common/api-schemas';
+import { zodToOpenApiSchema } from './common/openapi-schemas';
+import {
+  createRoleBodySchema,
+  createStaffInvitationBodySchema,
+  listInvitationsResponseSchema,
+  listMembershipsResponseSchema,
+  listRolesResponseSchema,
+  membershipResponseSchema,
+  permissionCatalogEntrySchema,
+  permissionCatalogResponseSchema,
+  roleResponseSchema,
+  transferOwnershipBodySchema,
+  updateMembershipBodySchema,
+  updateRoleBodySchema,
+} from './foundation/access-control/access-control.schemas';
+import {
+  grantAdminBodySchema,
+  listAdminsResponseSchema,
+  meResponseSchema,
+  platformAdminResponseSchema,
+  platformAdminSchema,
+  tenantDiscoverySchema,
+  updateMeBodySchema,
+  updateMeResponseSchema,
+  userProfileSchema,
+} from './foundation/identity/identity.schemas';
+import {
+  acceptInvitationBodySchema,
+  acceptInvitationResponseSchema,
+  auditLogRecordSchema,
+  invitationResponseSchema,
+  lifecycleBodySchema,
+  listAuditLogsResponseSchema,
+  listTenantAuditResponseSchema,
+  listTenantsResponseSchema,
+  ownerInvitationBodySchema,
+  ownerInvitationSummarySchema,
+  patchTenantSettingsBodySchema,
+  platformTenantSummaryResponseSchema,
+  provisionTenantBodySchema,
+  provisionTenantResponseSchema,
+  subscriptionBodySchema,
+  subscriptionResponseSchema,
+  tenantMembershipSchema,
+  tenantOverviewResponseSchema,
+  tenantRecordResponseSchema,
+  tenantRecordSchema,
+  tenantRoleSchema,
+  tenantScopeSchema,
+  tenantSettingsSchema,
+  tenantSubscriptionOverviewResponseSchema,
+  tenantSubscriptionSchema,
+  updateTenantSettingsResponseSchema,
+} from './foundation/tenants/tenant.schemas';
+import {
+  livenessResponseSchema,
+  readinessResponseSchema,
+} from './health/health.schemas';
+
+const COMPONENT_SCHEMAS: ReadonlyArray<{
+  name: string;
+  schema: z.ZodType;
+  io: 'input' | 'output';
+}> = [
+  { name: 'ApiErrorEnvelope', schema: apiErrorEnvelopeSchema, io: 'output' },
+  { name: 'PageMetadata', schema: pageMetadataSchema, io: 'output' },
+  { name: 'LivenessResponse', schema: livenessResponseSchema, io: 'output' },
+  { name: 'ReadinessResponse', schema: readinessResponseSchema, io: 'output' },
+  { name: 'UserProfileRecord', schema: userProfileSchema, io: 'output' },
+  {
+    name: 'TenantDiscoveryRecord',
+    schema: tenantDiscoverySchema,
+    io: 'output',
+  },
+  { name: 'PlatformAdminRecord', schema: platformAdminSchema, io: 'output' },
+  { name: 'MeResponse', schema: meResponseSchema, io: 'output' },
+  { name: 'UpdateMeRequest', schema: updateMeBodySchema, io: 'input' },
+  { name: 'UpdateMeResponse', schema: updateMeResponseSchema, io: 'output' },
+  {
+    name: 'ListPlatformAdminsResponse',
+    schema: listAdminsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'GrantPlatformAdminRequest',
+    schema: grantAdminBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'PlatformAdminResponse',
+    schema: platformAdminResponseSchema,
+    io: 'output',
+  },
+  { name: 'TenantScope', schema: tenantScopeSchema, io: 'output' },
+  { name: 'TenantRecord', schema: tenantRecordSchema, io: 'output' },
+  { name: 'TenantSettingsRecord', schema: tenantSettingsSchema, io: 'output' },
+  {
+    name: 'TenantSubscriptionRecord',
+    schema: tenantSubscriptionSchema,
+    io: 'output',
+  },
+  { name: 'TenantRoleRecord', schema: tenantRoleSchema, io: 'output' },
+  {
+    name: 'TenantMembershipRecord',
+    schema: tenantMembershipSchema,
+    io: 'output',
+  },
+  {
+    name: 'OwnerInvitationSummary',
+    schema: ownerInvitationSummarySchema,
+    io: 'output',
+  },
+  { name: 'AuditLogRecord', schema: auditLogRecordSchema, io: 'output' },
+  {
+    name: 'ListTenantsResponse',
+    schema: listTenantsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ProvisionTenantRequest',
+    schema: provisionTenantBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'ProvisionTenantResponse',
+    schema: provisionTenantResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'PlatformTenantSummaryResponse',
+    schema: platformTenantSummaryResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'TransitionTenantLifecycleRequest',
+    schema: lifecycleBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'TenantRecordResponse',
+    schema: tenantRecordResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'SetTenantSubscriptionRequest',
+    schema: subscriptionBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'TenantSubscriptionResponse',
+    schema: subscriptionResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'IssueOwnerInvitationRequest',
+    schema: ownerInvitationBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'InvitationResponse',
+    schema: invitationResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListAuditLogsResponse',
+    schema: listAuditLogsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'AcceptInvitationRequest',
+    schema: acceptInvitationBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'AcceptInvitationResponse',
+    schema: acceptInvitationResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'TenantOverviewResponse',
+    schema: tenantOverviewResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'UpdateTenantSettingsRequest',
+    schema: patchTenantSettingsBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'UpdateTenantSettingsResponse',
+    schema: updateTenantSettingsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'TenantSubscriptionOverviewResponse',
+    schema: tenantSubscriptionOverviewResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListTenantAuditResponse',
+    schema: listTenantAuditResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'PermissionCatalogEntry',
+    schema: permissionCatalogEntrySchema,
+    io: 'output',
+  },
+  {
+    name: 'PermissionCatalogResponse',
+    schema: permissionCatalogResponseSchema,
+    io: 'output',
+  },
+  { name: 'ListRolesResponse', schema: listRolesResponseSchema, io: 'output' },
+  { name: 'CreateRoleRequest', schema: createRoleBodySchema, io: 'input' },
+  { name: 'UpdateRoleRequest', schema: updateRoleBodySchema, io: 'input' },
+  { name: 'RoleResponse', schema: roleResponseSchema, io: 'output' },
+  {
+    name: 'ListMembershipsResponse',
+    schema: listMembershipsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'UpdateMembershipRequest',
+    schema: updateMembershipBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'MembershipResponse',
+    schema: membershipResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'TransferOwnershipRequest',
+    schema: transferOwnershipBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'ListInvitationsResponse',
+    schema: listInvitationsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'CreateStaffInvitationRequest',
+    schema: createStaffInvitationBodySchema,
+    io: 'input',
+  },
+];
+
+const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
+
+export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
+  method: (typeof HTTP_METHODS)[number];
+  path: string;
+  public?: boolean;
+  expectsBody?: boolean;
+  expectsIdempotencyKey?: boolean;
+  successStatus: string;
+}> = [
+  { method: 'get', path: '/v1/health', public: true, successStatus: '200' },
+  { method: 'get', path: '/v1/ready', public: true, successStatus: '200' },
+  { method: 'get', path: '/v1/me', successStatus: '200' },
+  {
+    method: 'patch',
+    path: '/v1/me',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  { method: 'get', path: '/v1/platform/admins', successStatus: '200' },
+  {
+    method: 'post',
+    path: '/v1/platform/admins',
+    expectsBody: true,
+    successStatus: '201',
+  },
+  { method: 'delete', path: '/v1/platform/admins/{uid}', successStatus: '200' },
+  { method: 'get', path: '/v1/platform/tenants', successStatus: '200' },
+  {
+    method: 'post',
+    path: '/v1/platform/tenants',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/platform/tenants/{tenantId}',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/platform/tenants/{tenantId}/lifecycle',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'put',
+    path: '/v1/platform/tenants/{tenantId}/subscription',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/platform/tenants/{tenantId}/invitations/owner',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  { method: 'get', path: '/v1/platform/audit', successStatus: '200' },
+  {
+    method: 'post',
+    path: '/v1/invitations/accept',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '200',
+  },
+  { method: 'get', path: '/v1/tenants/{tenantId}', successStatus: '200' },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/subscription',
+    successStatus: '200',
+  },
+  { method: 'get', path: '/v1/tenants/{tenantId}/audit', successStatus: '200' },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/permissions',
+    successStatus: '200',
+  },
+  { method: 'get', path: '/v1/tenants/{tenantId}/roles', successStatus: '200' },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/roles',
+    expectsBody: true,
+    successStatus: '201',
+  },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}/roles/{roleId}',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'delete',
+    path: '/v1/tenants/{tenantId}/roles/{roleId}',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/memberships',
+    successStatus: '200',
+  },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}/memberships/{uid}',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'delete',
+    path: '/v1/tenants/{tenantId}/memberships/{uid}',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/ownership/transfer',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/invitations',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/invitations',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/invitations/{invitationId}/revoke',
+    successStatus: '200',
+  },
+];
 
 export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
   const config = new DocumentBuilder()
@@ -23,5 +428,243 @@ export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
     )
     .build();
 
-  return SwaggerModule.createDocument(app, config);
+  const document = SwaggerModule.createDocument(app, config);
+
+  document.components = document.components ?? {};
+  const schemas: Record<string, SchemaObject | ReferenceObject> = {
+    ...(document.components.schemas ?? {}),
+  };
+  for (const entry of COMPONENT_SCHEMAS) {
+    schemas[entry.name] = zodToOpenApiSchema(entry.schema, entry.io);
+  }
+  document.components.schemas = schemas;
+
+  document.components.headers = {
+    ...(document.components.headers ?? {}),
+    'X-Request-Id': {
+      description:
+        'Correlation ID echoed from request or generated per request',
+      required: true,
+      schema: { type: 'string' },
+    },
+  };
+
+  for (const pathItem of Object.values(document.paths ?? {})) {
+    if (!pathItem) {
+      continue;
+    }
+    for (const method of HTTP_METHODS) {
+      const op = pathItem[method] as OperationObject | undefined;
+      if (!op?.responses) {
+        continue;
+      }
+      for (const response of Object.values(op.responses)) {
+        if (response && !('$ref' in response)) {
+          const respObj = response as ResponseObject;
+          respObj.headers = {
+            ...(respObj.headers ?? {}),
+            'X-Request-Id': { $ref: '#/components/headers/X-Request-Id' },
+          };
+        }
+      }
+    }
+  }
+
+  return document;
+}
+
+function collectRefs(node: unknown, refs: Set<string>, issues: string[]): void {
+  if (!node || typeof node !== 'object') {
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      collectRefs(item, refs, issues);
+    }
+    return;
+  }
+  const record = node as Record<string, unknown>;
+  if ('$schema' in record) {
+    issues.push(
+      'Found forbidden JSON Schema $schema keyword in OpenAPI document'
+    );
+  }
+  if (typeof record.$ref === 'string') {
+    refs.add(record.$ref);
+  }
+  for (const value of Object.values(record)) {
+    collectRefs(value, refs, issues);
+  }
+}
+
+export function validateOpenApiDocument(document: OpenAPIObject): void {
+  const issues: string[] = [];
+
+  if (!document.openapi?.startsWith('3.0.')) {
+    issues.push(`Expected OpenAPI 3.0.x version, got ${document.openapi}`);
+  }
+  if (!document.components?.securitySchemes?.FirebaseBearerAuth) {
+    issues.push('Missing FirebaseBearerAuth security scheme');
+  }
+
+  const schemas = document.components?.schemas ?? {};
+  const headers = document.components?.headers ?? {};
+  if (Object.keys(schemas).length === 0) {
+    issues.push('components.schemas must not be empty');
+  }
+  if (!schemas.ApiErrorEnvelope) {
+    issues.push('Missing ApiErrorEnvelope schema in components.schemas');
+  }
+  if (!headers['X-Request-Id']) {
+    issues.push('Missing X-Request-Id header in components.headers');
+  }
+
+  const actualOperations = new Set<string>();
+  for (const [path, pathItem] of Object.entries(document.paths ?? {})) {
+    if (!pathItem) {
+      continue;
+    }
+    for (const method of HTTP_METHODS) {
+      if (pathItem[method]) {
+        actualOperations.add(`${method.toUpperCase()} ${path}`);
+      }
+    }
+  }
+
+  for (const expected of EXPECTED_FOUNDATION_OPERATIONS) {
+    const key = `${expected.method.toUpperCase()} ${expected.path}`;
+    const op = document.paths?.[expected.path]?.[expected.method] as
+      OperationObject | undefined;
+    if (!op) {
+      issues.push(`Missing expected operation: ${key}`);
+      continue;
+    }
+
+    const params = (op.parameters ?? []).filter(
+      (param): param is ParameterObject => !('$ref' in param)
+    );
+
+    const templateParams = [...expected.path.matchAll(/\{([^}]+)\}/g)].map(
+      (match) => match[1]
+    );
+    for (const paramName of templateParams) {
+      const declared = params.find(
+        (param) => param.in === 'path' && param.name === paramName
+      );
+      if (!declared || !declared.required || !declared.schema) {
+        issues.push(
+          `${key} is missing required path parameter definition for {${paramName}}`
+        );
+      }
+    }
+
+    if (expected.expectsIdempotencyKey) {
+      const idemHeader = params.find(
+        (param) =>
+          param.in === 'header' &&
+          param.name.toLowerCase() === 'idempotency-key'
+      );
+      if (!idemHeader || !idemHeader.required) {
+        issues.push(`${key} is missing required Idempotency-Key header`);
+      }
+    }
+
+    const hasBearerSecurity = Boolean(
+      op.security?.some((entry) => 'FirebaseBearerAuth' in entry)
+    );
+    if (expected.public && hasBearerSecurity) {
+      issues.push(`Public operation ${key} must not require Bearer auth`);
+    }
+    if (!expected.public && !hasBearerSecurity) {
+      issues.push(`Protected operation ${key} must require FirebaseBearerAuth`);
+    }
+
+    if (expected.expectsBody) {
+      const body =
+        op.requestBody && !('$ref' in op.requestBody) ? op.requestBody : null;
+      const jsonSchema = body?.content?.['application/json']?.schema;
+      if (!jsonSchema) {
+        issues.push(`${key} is missing application/json requestBody schema`);
+      }
+    }
+
+    const successResp = op.responses?.[expected.successStatus];
+    if (!successResp || '$ref' in successResp) {
+      issues.push(
+        `${key} is missing success response ${expected.successStatus}`
+      );
+    } else {
+      const respObj = successResp as ResponseObject;
+      if (!respObj.content?.['application/json']?.schema) {
+        issues.push(
+          `${key} response ${expected.successStatus} is missing application/json schema`
+        );
+      }
+      if (!respObj.headers?.['X-Request-Id']) {
+        issues.push(
+          `${key} response ${expected.successStatus} is missing X-Request-Id header`
+        );
+      }
+    }
+
+    const errorCodes = Object.keys(op.responses ?? {}).filter((code) =>
+      /^[45]\d\d$/.test(code)
+    );
+    if (errorCodes.length === 0) {
+      issues.push(`${key} must document error responses`);
+    }
+    for (const errorCode of errorCodes) {
+      const errResp = op.responses?.[errorCode];
+      if (!errResp || '$ref' in errResp) {
+        continue;
+      }
+      const errSchema = (errResp as ResponseObject).content?.[
+        'application/json'
+      ]?.schema;
+      if (
+        !errSchema ||
+        !('$ref' in errSchema) ||
+        errSchema.$ref !== '#/components/schemas/ApiErrorEnvelope'
+      ) {
+        issues.push(
+          `${key} error response ${errorCode} must reference ApiErrorEnvelope`
+        );
+      }
+    }
+  }
+
+  const expectedSet = new Set(
+    EXPECTED_FOUNDATION_OPERATIONS.map(
+      (entry) => `${entry.method.toUpperCase()} ${entry.path}`
+    )
+  );
+  for (const actual of actualOperations) {
+    if (!expectedSet.has(actual)) {
+      issues.push(`Undocumented operation present in OpenAPI: ${actual}`);
+    }
+  }
+
+  const refs = new Set<string>();
+  collectRefs(document, refs, issues);
+  for (const ref of refs) {
+    if (ref.startsWith('#/components/schemas/')) {
+      const name = ref.slice('#/components/schemas/'.length);
+      if (!schemas[name]) {
+        issues.push(`Unresolved schema $ref: ${ref}`);
+      }
+    } else if (ref.startsWith('#/components/headers/')) {
+      const name = ref.slice('#/components/headers/'.length);
+      if (!headers[name]) {
+        issues.push(`Unresolved header $ref: ${ref}`);
+      }
+    } else {
+      issues.push(`Unsupported $ref target: ${ref}`);
+    }
+  }
+
+  if (issues.length > 0) {
+    throw new Error(
+      `OpenAPI structural validation failed (${issues.length} issue(s)):\n- ${issues.join('\n- ')}`
+    );
+  }
 }

@@ -8,13 +8,14 @@ import {
   Post,
   Req,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { idempotencyKeySchema } from '../../common/api-schemas';
 import {
-  ApiBearerAuth,
-  ApiHeader,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
-import { z } from 'zod';
+  ApiIdempotencyHeader,
+  ApiStandardErrors,
+  ApiZodBody,
+  ApiZodResponse,
+} from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
 import {
   type AcceptInvitationResponse,
@@ -28,18 +29,7 @@ import type {
   AuthenticatedRequest,
   VerifiedIdentity,
 } from '../identity/identity.types';
-
-const idempotencyKeySchema = z
-  .string()
-  .trim()
-  .min(1, 'Idempotency-Key header is required')
-  .max(128);
-
-const acceptInvitationBodySchema = z
-  .object({
-    token: z.string().trim().min(16).max(512),
-  })
-  .strict();
+import { acceptInvitationBodySchema } from './tenant.schemas';
 
 @ApiTags('invitations')
 @ApiBearerAuth('FirebaseBearerAuth')
@@ -53,10 +43,17 @@ export class InvitationsController {
   @Post('accept')
   @HttpCode(HttpStatus.OK)
   @RequireRevocationCheck()
-  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiIdempotencyHeader()
   @ApiOperation({
     summary: 'Accept an expiring single-use invitation using its raw token',
   })
+  @ApiZodBody('AcceptInvitationRequest')
+  @ApiZodResponse(
+    200,
+    'AcceptInvitationResponse',
+    'Accepted invitation membership and resulting tenant status'
+  )
+  @ApiStandardErrors([400, 401, 403, 409, 429])
   async acceptInvitation(
     @CurrentIdentity() identity: VerifiedIdentity,
     @Req() request: AuthenticatedRequest,

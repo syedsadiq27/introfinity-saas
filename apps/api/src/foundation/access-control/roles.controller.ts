@@ -12,7 +12,14 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { z } from 'zod';
+import { resourceIdSchema } from '../../common/api-schemas';
+import {
+  ApiIdParam,
+  ApiStandardErrors,
+  ApiZodBody,
+  ApiZodQuery,
+  ApiZodResponse,
+} from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
 import { AccessControlRepository } from '../../infrastructure/firebase/access-control.repository';
 import {
@@ -30,36 +37,14 @@ import {
   RequireTenantPermission,
 } from '../tenants/tenant-context.guard';
 import {
+  createRoleBodySchema,
+  listRolesQuerySchema,
+  updateRoleBodySchema,
+} from './access-control.schemas';
+import {
   getPermissionCatalogResponse,
   type PermissionCatalogEntry,
 } from './access-policy';
-
-const roleIdParamSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9._-]+$/);
-
-const listRolesQuerySchema = z.object({
-  status: z.enum(['active', 'archived']).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(25),
-  cursor: z.string().trim().min(1).optional(),
-});
-
-const createRoleBodySchema = z
-  .object({
-    name: z.string().trim().min(2).max(80),
-    permissions: z.array(z.string().trim().min(1)).min(1).max(50),
-  })
-  .strict();
-
-const updateRoleBodySchema = z
-  .object({
-    name: z.string().trim().min(2).max(80).optional(),
-    permissions: z.array(z.string().trim().min(1)).min(1).max(50).optional(),
-  })
-  .strict();
 
 @ApiTags('tenant-rbac')
 @ApiBearerAuth('FirebaseBearerAuth')
@@ -72,7 +57,14 @@ export class RolesController {
 
   @Get('permissions')
   @RequireTenantPermission('tenant:roles:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({ summary: 'Read versioned backend permission catalog' })
+  @ApiZodResponse(
+    200,
+    'PermissionCatalogResponse',
+    'Versioned backend tenant permission catalog'
+  )
+  @ApiStandardErrors([401, 403])
   getPermissionCatalog(): {
     catalogVersion: number;
     permissions: readonly PermissionCatalogEntry[];
@@ -82,7 +74,11 @@ export class RolesController {
 
   @Get('roles')
   @RequireTenantPermission('tenant:roles:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({ summary: 'List tenant roles (cursor-paginated)' })
+  @ApiZodQuery(listRolesQuerySchema)
+  @ApiZodResponse(200, 'ListRolesResponse', 'Paginated tenant roles')
+  @ApiStandardErrors([400, 401, 403])
   async listRoles(
     @CurrentTenantContext() ctx: TenantRequestContext,
     @Query() rawQuery: unknown
@@ -108,7 +104,11 @@ export class RolesController {
   @Post('roles')
   @RequireTenantPermission('tenant:roles:write')
   @RequireRevocationCheck()
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({ summary: 'Create a custom tenant role' })
+  @ApiZodBody('CreateRoleRequest')
+  @ApiZodResponse(201, 'RoleResponse', 'Created custom tenant role')
+  @ApiStandardErrors([400, 401, 403])
   async createRole(
     @CurrentIdentity() identity: VerifiedIdentity,
     @CurrentTenantContext() ctx: TenantRequestContext,
@@ -129,9 +129,14 @@ export class RolesController {
   @Patch('roles/:roleId')
   @RequireTenantPermission('tenant:roles:write')
   @RequireRevocationCheck()
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiIdParam('roleId', 'Custom role identifier')
   @ApiOperation({
     summary: 'Update a custom tenant role (system owner role is immutable)',
   })
+  @ApiZodBody('UpdateRoleRequest')
+  @ApiZodResponse(200, 'RoleResponse', 'Updated custom tenant role')
+  @ApiStandardErrors([400, 401, 403, 404])
   async updateRole(
     @CurrentIdentity() identity: VerifiedIdentity,
     @CurrentTenantContext() ctx: TenantRequestContext,
@@ -139,7 +144,7 @@ export class RolesController {
     @Param('roleId') rawRoleId: string,
     @Body() rawBody: unknown
   ): Promise<{ role: TenantRoleRecord }> {
-    const roleId = parseOrThrow(roleIdParamSchema, rawRoleId, 'Invalid roleId');
+    const roleId = parseOrThrow(resourceIdSchema, rawRoleId, 'Invalid roleId');
     const input = parseOrThrow(updateRoleBodySchema, rawBody);
     if (input.name === undefined && input.permissions === undefined) {
       throw new BadRequestException({
@@ -161,14 +166,18 @@ export class RolesController {
   @Delete('roles/:roleId')
   @RequireTenantPermission('tenant:roles:write')
   @RequireRevocationCheck()
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiIdParam('roleId', 'Custom role identifier')
   @ApiOperation({ summary: 'Archive an unused custom tenant role' })
+  @ApiZodResponse(200, 'RoleResponse', 'Archived custom tenant role')
+  @ApiStandardErrors([400, 401, 403, 404, 409])
   async archiveRole(
     @CurrentIdentity() identity: VerifiedIdentity,
     @CurrentTenantContext() ctx: TenantRequestContext,
     @Req() request: TenantAuthenticatedRequest,
     @Param('roleId') rawRoleId: string
   ): Promise<{ role: TenantRoleRecord }> {
-    const roleId = parseOrThrow(roleIdParamSchema, rawRoleId, 'Invalid roleId');
+    const roleId = parseOrThrow(resourceIdSchema, rawRoleId, 'Invalid roleId');
     const role = await this.accessControl.archiveCustomRole({
       ctx,
       roleId,

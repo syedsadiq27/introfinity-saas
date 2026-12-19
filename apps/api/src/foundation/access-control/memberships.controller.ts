@@ -14,13 +14,19 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  ApiBearerAuth,
-  ApiHeader,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
-import { z } from 'zod';
+  idempotencyKeySchema,
+  resourceIdSchema,
+} from '../../common/api-schemas';
+import {
+  ApiIdempotencyHeader,
+  ApiIdParam,
+  ApiStandardErrors,
+  ApiZodBody,
+  ApiZodQuery,
+  ApiZodResponse,
+} from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
 import { AccessControlRepository } from '../../infrastructure/firebase/access-control.repository';
 import {
@@ -43,74 +49,13 @@ import {
   CurrentTenantContext,
   RequireTenantPermission,
 } from '../tenants/tenant-context.guard';
-
-const idParamSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9._-]+$/);
-
-const idempotencyKeySchema = z
-  .string()
-  .trim()
-  .min(1, 'Idempotency-Key header is required')
-  .max(128);
-
-const scopeSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('tenant') }).strict(),
-  z
-    .object({
-      type: z.literal('branches'),
-      branchIds: z
-        .array(
-          z
-            .string()
-            .trim()
-            .min(1)
-            .max(128)
-            .regex(/^[A-Za-z0-9._-]+$/)
-        )
-        .min(1)
-        .max(50),
-    })
-    .strict(),
-]);
-
-const listMembershipsQuerySchema = z.object({
-  status: z.enum(['active', 'suspended', 'removed']).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(25),
-  cursor: z.string().trim().min(1).optional(),
-});
-
-const updateMembershipBodySchema = z
-  .object({
-    roleId: idParamSchema.optional(),
-    scope: scopeSchema.optional(),
-    status: z.enum(['active', 'suspended']).optional(),
-  })
-  .strict();
-
-const transferOwnershipBodySchema = z
-  .object({
-    toUid: idParamSchema,
-    demoteCurrentOwnerToRoleId: idParamSchema.optional(),
-  })
-  .strict();
-
-const listInvitationsQuerySchema = z.object({
-  status: z.enum(['pending', 'accepted', 'revoked', 'expired']).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(25),
-  cursor: z.string().trim().min(1).optional(),
-});
-
-const createStaffInvitationBodySchema = z
-  .object({
-    recipientEmail: z.string().trim().email().max(254),
-    roleId: idParamSchema,
-    scope: scopeSchema,
-  })
-  .strict();
+import {
+  createStaffInvitationBodySchema,
+  listInvitationsQuerySchema,
+  listMembershipsQuerySchema,
+  transferOwnershipBodySchema,
+  updateMembershipBodySchema,
+} from './access-control.schemas';
 
 @ApiTags('tenant-memberships')
 @ApiBearerAuth('FirebaseBearerAuth')
@@ -125,9 +70,17 @@ export class MembershipsController {
 
   @Get('memberships')
   @RequireTenantPermission('tenant:memberships:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({
     summary: 'List tenant staff memberships within authorized scope',
   })
+  @ApiZodQuery(listMembershipsQuerySchema)
+  @ApiZodResponse(
+    200,
+    'ListMembershipsResponse',
+    'Paginated tenant staff memberships within authorized scope'
+  )
+  @ApiStandardErrors([400, 401, 403])
   async listMemberships(
     @CurrentTenantContext() ctx: TenantRequestContext,
     @Query() rawQuery: unknown
@@ -153,9 +106,14 @@ export class MembershipsController {
   @Patch('memberships/:uid')
   @RequireTenantPermission('tenant:memberships:write')
   @RequireRevocationCheck()
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiIdParam('uid', 'Firebase Auth UID of the staff member')
   @ApiOperation({
     summary: 'Update staff role, scope, or suspend/reactivate membership',
   })
+  @ApiZodBody('UpdateMembershipRequest')
+  @ApiZodResponse(200, 'MembershipResponse', 'Updated staff membership')
+  @ApiStandardErrors([400, 401, 403, 404, 409])
   async updateMembership(
     @CurrentIdentity() identity: VerifiedIdentity,
     @CurrentTenantContext() ctx: TenantRequestContext,
@@ -163,7 +121,11 @@ export class MembershipsController {
     @Param('uid') rawUid: string,
     @Body() rawBody: unknown
   ): Promise<{ membership: TenantMembershipRecord }> {
-    const targetUid = parseOrThrow(idParamSchema, rawUid, 'Invalid member UID');
+    const targetUid = parseOrThrow(
+      resourceIdSchema,
+      rawUid,
+      'Invalid member UID'
+    );
     const input = parseOrThrow(updateMembershipBodySchema, rawBody);
     if (
       input.roleId === undefined &&
@@ -190,14 +152,22 @@ export class MembershipsController {
   @Delete('memberships/:uid')
   @RequireTenantPermission('tenant:memberships:write')
   @RequireRevocationCheck()
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiIdParam('uid', 'Firebase Auth UID of the staff member')
   @ApiOperation({ summary: 'Remove a staff membership from the tenant' })
+  @ApiZodResponse(200, 'MembershipResponse', 'Removed staff membership')
+  @ApiStandardErrors([400, 401, 403, 404, 409])
   async removeMembership(
     @CurrentIdentity() identity: VerifiedIdentity,
     @CurrentTenantContext() ctx: TenantRequestContext,
     @Req() request: TenantAuthenticatedRequest,
     @Param('uid') rawUid: string
   ): Promise<{ membership: TenantMembershipRecord }> {
-    const targetUid = parseOrThrow(idParamSchema, rawUid, 'Invalid member UID');
+    const targetUid = parseOrThrow(
+      resourceIdSchema,
+      rawUid,
+      'Invalid member UID'
+    );
     const membership = await this.accessControl.removeMembership({
       ctx,
       targetUid,
@@ -211,11 +181,19 @@ export class MembershipsController {
   @RequireTenantPermission('tenant:ownership:transfer')
   @RequireFreshAuth()
   @RequireRevocationCheck()
-  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiIdempotencyHeader()
   @ApiOperation({
     summary:
       'Initiate ownership transfer requiring explicit recipient acceptance',
   })
+  @ApiZodBody('TransferOwnershipRequest')
+  @ApiZodResponse(
+    201,
+    'InvitationResponse',
+    'Created pending ownership transfer invitation summary'
+  )
+  @ApiStandardErrors([400, 401, 403, 404, 409])
   async transferOwnership(
     @CurrentIdentity() identity: VerifiedIdentity,
     @CurrentTenantContext() ctx: TenantRequestContext,
@@ -247,9 +225,17 @@ export class MembershipsController {
 
   @Get('invitations')
   @RequireTenantPermission('tenant:memberships:invite')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({
     summary: 'List tenant staff invitations within authorized scope',
   })
+  @ApiZodQuery(listInvitationsQuerySchema)
+  @ApiZodResponse(
+    200,
+    'ListInvitationsResponse',
+    'Paginated tenant invitations within authorized scope'
+  )
+  @ApiStandardErrors([400, 401, 403])
   async listInvitations(
     @CurrentTenantContext() ctx: TenantRequestContext,
     @Query() rawQuery: unknown
@@ -275,10 +261,18 @@ export class MembershipsController {
   @Post('invitations')
   @RequireTenantPermission('tenant:memberships:invite')
   @RequireRevocationCheck()
-  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiIdempotencyHeader()
   @ApiOperation({
     summary: 'Create and dispatch a staff invitation via NotificationPort',
   })
+  @ApiZodBody('CreateStaffInvitationRequest')
+  @ApiZodResponse(
+    201,
+    'InvitationResponse',
+    'Created pending staff invitation summary'
+  )
+  @ApiStandardErrors([400, 401, 403, 409])
   async createStaffInvitation(
     @CurrentIdentity() identity: VerifiedIdentity,
     @CurrentTenantContext() ctx: TenantRequestContext,
@@ -313,7 +307,11 @@ export class MembershipsController {
   @HttpCode(HttpStatus.OK)
   @RequireTenantPermission('tenant:memberships:invite')
   @RequireRevocationCheck()
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiIdParam('invitationId', 'Invitation identifier')
   @ApiOperation({ summary: 'Revoke a pending tenant staff invitation' })
+  @ApiZodResponse(200, 'InvitationResponse', 'Revoked invitation summary')
+  @ApiStandardErrors([400, 401, 403, 404, 409])
   async revokeStaffInvitation(
     @CurrentIdentity() identity: VerifiedIdentity,
     @CurrentTenantContext() ctx: TenantRequestContext,
@@ -321,7 +319,7 @@ export class MembershipsController {
     @Param('invitationId') rawInvitationId: string
   ): Promise<{ invitation: OwnerInvitationSummary }> {
     const invitationId = parseOrThrow(
-      idParamSchema,
+      resourceIdSchema,
       rawInvitationId,
       'Invalid invitationId'
     );

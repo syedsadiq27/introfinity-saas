@@ -5,6 +5,8 @@ import {
   ForbiddenException,
   Get,
   Headers,
+  HttpCode,
+  HttpStatus,
   Inject,
   Param,
   Post,
@@ -12,14 +14,19 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  ApiBearerAuth,
-  ApiHeader,
-  ApiOkResponse,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
-import { z } from 'zod';
+  idempotencyKeySchema,
+  resourceIdSchema,
+} from '../../common/api-schemas';
+import {
+  ApiIdempotencyHeader,
+  ApiIdParam,
+  ApiStandardErrors,
+  ApiZodBody,
+  ApiZodQuery,
+  ApiZodResponse,
+} from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
 import {
   type ProvisionTenantResponse,
@@ -39,86 +46,20 @@ import {
   type NotificationPort,
 } from '../notifications/notification.port';
 import {
-  type AuditLogRecord,
-  type OwnerInvitationSummary,
-  SUBSCRIPTION_STATUSES,
-  TENANT_STATUSES,
-  type TenantRecord,
-  type TenantSettingsRecord,
-  type TenantSubscriptionRecord,
+  lifecycleBodySchema,
+  listPlatformAuditQuerySchema,
+  listTenantsQuerySchema,
+  ownerInvitationBodySchema,
+  provisionTenantBodySchema,
+  subscriptionBodySchema,
+} from './tenant.schemas';
+import type {
+  AuditLogRecord,
+  OwnerInvitationSummary,
+  TenantRecord,
+  TenantSettingsRecord,
+  TenantSubscriptionRecord,
 } from './tenant.types';
-
-const idempotencyKeySchema = z
-  .string()
-  .trim()
-  .min(1, 'Idempotency-Key header is required')
-  .max(128);
-
-const tenantIdParamSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9._-]+$/);
-
-const listTenantsQuerySchema = z.object({
-  status: z.enum(TENANT_STATUSES).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(25),
-  cursor: z.string().trim().min(1).optional(),
-});
-
-const provisionTenantBodySchema = z
-  .object({
-    name: z.string().trim().min(2).max(120),
-    slug: z
-      .string()
-      .trim()
-      .toLowerCase()
-      .min(2)
-      .max(64)
-      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-    ownerEmail: z.string().trim().email().max(254),
-    timezone: z.string().trim().min(2).max(64).default('UTC'),
-    currency: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[A-Z]{3}$/)
-      .default('USD'),
-    locale: z.string().trim().min(2).max(32).default('en-US'),
-    planCode: z.string().trim().min(1).max(64).default('starter'),
-    subscriptionStatus: z.enum(['trial', 'active']).default('trial'),
-  })
-  .strict();
-
-const lifecycleBodySchema = z
-  .object({
-    status: z.enum(['active', 'suspended', 'archived']),
-    reason: z.string().trim().min(1).max(240).optional(),
-  })
-  .strict();
-
-const subscriptionBodySchema = z
-  .object({
-    planCode: z.string().trim().min(1).max(64),
-    status: z.enum(SUBSCRIPTION_STATUSES),
-    effectiveUntil: z.string().datetime().nullable().optional(),
-  })
-  .strict();
-
-const ownerInvitationBodySchema = z
-  .object({
-    kind: z.enum(['owner_bootstrap', 'owner_recovery']),
-    recipientEmail: z.string().trim().email().max(254),
-    verificationNote: z.string().trim().min(1).max(240).nullable().optional(),
-  })
-  .strict();
-
-const listAuditQuerySchema = z.object({
-  tenantId: z.string().trim().min(1).max(128).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(25),
-  cursor: z.string().trim().min(1).optional(),
-});
 
 @ApiTags('platform-tenants')
 @ApiBearerAuth('FirebaseBearerAuth')
@@ -135,7 +76,9 @@ export class PlatformTenantsController {
   @Get()
   @RequirePlatformPermission('platform:tenants:read')
   @ApiOperation({ summary: 'List tenants (cursor-paginated)' })
-  @ApiOkResponse({ description: 'Paginated tenants' })
+  @ApiZodQuery(listTenantsQuerySchema)
+  @ApiZodResponse(200, 'ListTenantsResponse', 'Paginated tenants')
+  @ApiStandardErrors([400, 401, 403])
   async listTenants(@Query() rawQuery: unknown): Promise<{
     data: TenantRecord[];
     page: { nextCursor: string | null; limit: number };
@@ -151,10 +94,17 @@ export class PlatformTenantsController {
   @Post()
   @RequirePlatformPermission('platform:tenants:create')
   @RequireFreshAuth()
-  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiIdempotencyHeader()
   @ApiOperation({
     summary: 'Provision a pending tenant and initial owner bootstrap invite',
   })
+  @ApiZodBody('ProvisionTenantRequest')
+  @ApiZodResponse(
+    201,
+    'ProvisionTenantResponse',
+    'Provisioned pending tenant, settings, subscription, and owner bootstrap invitation summary'
+  )
+  @ApiStandardErrors([400, 401, 403, 409])
   async provisionTenant(
     @CurrentIdentity() identity: VerifiedIdentity,
     @Req() request: AuthenticatedRequest,
@@ -183,14 +133,21 @@ export class PlatformTenantsController {
 
   @Get(':tenantId')
   @RequirePlatformPermission('platform:tenants:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({ summary: 'View tenant metadata, settings, and subscription' })
+  @ApiZodResponse(
+    200,
+    'PlatformTenantSummaryResponse',
+    'Tenant metadata, settings, and subscription'
+  )
+  @ApiStandardErrors([400, 401, 403, 404])
   async getTenant(@Param('tenantId') rawTenantId: string): Promise<{
     tenant: TenantRecord;
     settings: TenantSettingsRecord | null;
     subscription: TenantSubscriptionRecord | null;
   }> {
     const tenantId = parseOrThrow(
-      tenantIdParamSchema,
+      resourceIdSchema,
       rawTenantId,
       'Invalid tenant ID'
     );
@@ -198,9 +155,14 @@ export class PlatformTenantsController {
   }
 
   @Post(':tenantId/lifecycle')
+  @HttpCode(HttpStatus.OK)
   @RequirePlatformPermission('platform:tenants:lifecycle')
   @RequireFreshAuth()
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({ summary: 'Transition tenant lifecycle state' })
+  @ApiZodBody('TransitionTenantLifecycleRequest')
+  @ApiZodResponse(200, 'TenantRecordResponse', 'Updated tenant record')
+  @ApiStandardErrors([400, 401, 403, 404, 409])
   async transitionLifecycle(
     @CurrentIdentity() identity: VerifiedIdentity,
     @Req() request: AuthenticatedRequest,
@@ -208,7 +170,7 @@ export class PlatformTenantsController {
     @Body() rawBody: unknown
   ): Promise<{ tenant: TenantRecord }> {
     const tenantId = parseOrThrow(
-      tenantIdParamSchema,
+      resourceIdSchema,
       rawTenantId,
       'Invalid tenant ID'
     );
@@ -226,7 +188,15 @@ export class PlatformTenantsController {
   @Put(':tenantId/subscription')
   @RequirePlatformPermission('platform:subscriptions:write')
   @RequireFreshAuth()
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({ summary: 'Set manual v1 SaaS subscription status' })
+  @ApiZodBody('SetTenantSubscriptionRequest')
+  @ApiZodResponse(
+    200,
+    'TenantSubscriptionResponse',
+    'Updated tenant subscription record'
+  )
+  @ApiStandardErrors([400, 401, 403, 404])
   async setSubscription(
     @CurrentIdentity() identity: VerifiedIdentity,
     @Req() request: AuthenticatedRequest,
@@ -234,7 +204,7 @@ export class PlatformTenantsController {
     @Body() rawBody: unknown
   ): Promise<{ subscription: TenantSubscriptionRecord }> {
     const tenantId = parseOrThrow(
-      tenantIdParamSchema,
+      resourceIdSchema,
       rawTenantId,
       'Invalid tenant ID'
     );
@@ -256,10 +226,14 @@ export class PlatformTenantsController {
     'platform:tenants:recover_owner'
   )
   @RequireFreshAuth()
-  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiIdempotencyHeader()
   @ApiOperation({
     summary: 'Re-issue owner bootstrap or audited owner recovery invitation',
   })
+  @ApiZodBody('IssueOwnerInvitationRequest')
+  @ApiZodResponse(201, 'InvitationResponse', 'Issued owner invitation summary')
+  @ApiStandardErrors([400, 401, 403, 404, 409])
   async issueOwnerInvitation(
     @CurrentIdentity() identity: VerifiedIdentity,
     @Req() request: AuthenticatedRequest,
@@ -268,7 +242,7 @@ export class PlatformTenantsController {
     @Body() rawBody: unknown
   ): Promise<{ invitation: OwnerInvitationSummary }> {
     const tenantId = parseOrThrow(
-      tenantIdParamSchema,
+      resourceIdSchema,
       rawTenantId,
       'Invalid tenant ID'
     );
@@ -336,11 +310,18 @@ export class PlatformAuditController {
 
   @Get()
   @ApiOperation({ summary: 'List platform audit logs (cursor-paginated)' })
+  @ApiZodQuery(listPlatformAuditQuerySchema)
+  @ApiZodResponse(
+    200,
+    'ListAuditLogsResponse',
+    'Paginated platform audit log entries'
+  )
+  @ApiStandardErrors([400, 401, 403])
   async listAuditLogs(@Query() rawQuery: unknown): Promise<{
     data: AuditLogRecord[];
     page: { nextCursor: string | null; limit: number };
   }> {
-    const query = parseOrThrow(listAuditQuerySchema, rawQuery);
+    const query = parseOrThrow(listPlatformAuditQuerySchema, rawQuery);
     const result = await this.tenantRepository.listPlatformAuditLogs(query);
     return {
       data: result.items,

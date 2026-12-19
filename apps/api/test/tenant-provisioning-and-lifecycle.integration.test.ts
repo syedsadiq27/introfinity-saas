@@ -5,8 +5,21 @@ import { deleteApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import request from 'supertest';
+import { apiErrorEnvelopeSchema } from '../src/common/api-schemas';
 import { parseEnv } from '../src/config/env';
 import { createApp } from '../src/create-app';
+import {
+  acceptInvitationResponseSchema,
+  listAuditLogsResponseSchema,
+  listTenantAuditResponseSchema,
+  listTenantsResponseSchema,
+  platformTenantSummaryResponseSchema,
+  provisionTenantResponseSchema,
+  subscriptionResponseSchema,
+  tenantOverviewResponseSchema,
+  tenantRecordResponseSchema,
+  tenantSubscriptionOverviewResponseSchema,
+} from '../src/foundation/tenants/tenant.schemas';
 import { computeIdempotencyScopeHash } from '../src/foundation/tenants/tenant-policy';
 import { TenantRepository } from '../src/infrastructure/firebase/tenant.repository';
 import { LocalNotificationAdapter } from '../src/infrastructure/notifications/notification.adapter';
@@ -369,34 +382,37 @@ test('Phase 3 tenant provisioning, idempotency, owner invite acceptance, lifecyc
         assert.equal(ownerSubRead.body.subscription.status, 'suspended');
 
         // Restore active subscription, then suspend tenant lifecycle.
-        await request(app.getHttpServer())
+        const subUpdateRes = await request(app.getHttpServer())
           .put(`/v1/platform/tenants/${provisionedTenantId}/subscription`)
           .set('Authorization', `Bearer ${adminToken}`)
           .send({ planCode: 'pro', status: 'active' })
           .expect(200);
+        subscriptionResponseSchema.parse(subUpdateRes.body);
 
-        await request(app.getHttpServer())
+        const suspendRes = await request(app.getHttpServer())
           .post(`/v1/platform/tenants/${provisionedTenantId}/lifecycle`)
           .set('Authorization', `Bearer ${adminToken}`)
           .send({ status: 'suspended', reason: 'Manual review' })
-          .expect(201);
+          .expect(200);
+        tenantRecordResponseSchema.parse(suspendRes.body);
 
         await request(app.getHttpServer())
           .get(`/v1/tenants/${provisionedTenantId}`)
           .set('Authorization', `Bearer ${newOwnerToken}`)
           .expect(403);
 
-        await request(app.getHttpServer())
+        const suspendedSubRes = await request(app.getHttpServer())
           .get(`/v1/tenants/${provisionedTenantId}/subscription`)
           .set('Authorization', `Bearer ${newOwnerToken}`)
           .expect(200);
+        tenantSubscriptionOverviewResponseSchema.parse(suspendedSubRes.body);
 
         // Archive tenant: denies ALL tenant routes including subscription read.
         await request(app.getHttpServer())
           .post(`/v1/platform/tenants/${provisionedTenantId}/lifecycle`)
           .set('Authorization', `Bearer ${adminToken}`)
           .send({ status: 'archived', reason: 'Tenant offboarded' })
-          .expect(201);
+          .expect(200);
 
         await request(app.getHttpServer())
           .get(`/v1/tenants/${provisionedTenantId}/subscription`)
@@ -404,22 +420,24 @@ test('Phase 3 tenant provisioning, idempotency, owner invite acceptance, lifecyc
           .expect(403);
 
         // Reactivating archived tenant requires an explicit reason.
-        await request(app.getHttpServer())
+        const reactivateErr = await request(app.getHttpServer())
           .post(`/v1/platform/tenants/${provisionedTenantId}/lifecycle`)
           .set('Authorization', `Bearer ${adminToken}`)
           .send({ status: 'active' })
           .expect(409);
+        apiErrorEnvelopeSchema.parse(reactivateErr.body);
 
         await request(app.getHttpServer())
           .post(`/v1/platform/tenants/${provisionedTenantId}/lifecycle`)
           .set('Authorization', `Bearer ${adminToken}`)
           .send({ status: 'active', reason: 'Owner confirmed reactivation' })
-          .expect(201);
+          .expect(200);
 
-        await request(app.getHttpServer())
+        const overviewRes = await request(app.getHttpServer())
           .get(`/v1/tenants/${provisionedTenantId}`)
           .set('Authorization', `Bearer ${newOwnerToken}`)
           .expect(200);
+        tenantOverviewResponseSchema.parse(overviewRes.body);
       }
     );
 
@@ -446,7 +464,7 @@ test('Phase 3 tenant provisioning, idempotency, owner invite acceptance, lifecyc
           .post(`/v1/platform/tenants/${cancelledTenantId}/lifecycle`)
           .set('Authorization', `Bearer ${adminToken}`)
           .send({ status: 'archived', reason: 'Cancelled before activation' })
-          .expect(201);
+          .expect(200);
 
         await request(app.getHttpServer())
           .post('/v1/invitations/accept')
@@ -658,6 +676,9 @@ test('Phase 3 tenant provisioning, idempotency, owner invite acceptance, lifecyc
           [recAcceptA.status, recAcceptB.status].sort(),
           [200, 403]
         );
+        const winningRecovery =
+          recAcceptA.status === 200 ? recAcceptA : recAcceptB;
+        acceptInvitationResponseSchema.parse(winningRecovery.body);
 
         const tenantAfterRecovery = await adminDb
           .doc(`tenants/${provisionedTenantId}`)
@@ -678,23 +699,32 @@ test('Phase 3 tenant provisioning, idempotency, owner invite acceptance, lifecyc
           status: 'active',
         });
 
-        // Platform list and audit endpoints return bounded results.
+        // Platform list and audit endpoints return bounded results matching OpenAPI response schemas.
         const tenantList = await request(app.getHttpServer())
           .get('/v1/platform/tenants?limit=10')
           .set('Authorization', `Bearer ${adminToken}`)
           .expect(200);
+        listTenantsResponseSchema.parse(tenantList.body);
         assert.ok(tenantList.body.data.length >= 2);
+
+        const tenantSummary = await request(app.getHttpServer())
+          .get(`/v1/platform/tenants/${provisionedTenantId}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        platformTenantSummaryResponseSchema.parse(tenantSummary.body);
 
         const platformAudit = await request(app.getHttpServer())
           .get(`/v1/platform/audit?tenantId=${provisionedTenantId}&limit=20`)
           .set('Authorization', `Bearer ${adminToken}`)
           .expect(200);
+        listAuditLogsResponseSchema.parse(platformAudit.body);
         assert.ok(platformAudit.body.data.length >= 4);
 
         const tenantAudit = await request(app.getHttpServer())
           .get(`/v1/tenants/${provisionedTenantId}/audit?limit=20`)
           .set('Authorization', `Bearer ${recoveryOwnerToken}`)
           .expect(200);
+        listTenantAuditResponseSchema.parse(tenantAudit.body);
         assert.ok(tenantAudit.body.data.length >= 4);
       }
     );
@@ -793,6 +823,7 @@ test('Phase 3 tenant provisioning, idempotency, owner invite acceptance, lifecyc
             ownerEmail: 'exp2@synthetic.example',
           })
           .expect(201);
+        provisionTenantResponseSchema.parse(secondExpRes.body);
         assert.notEqual(
           secondExpRes.body.tenant.tenantId,
           firstExpRes.body.tenant.tenantId

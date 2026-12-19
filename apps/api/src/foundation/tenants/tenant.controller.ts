@@ -9,11 +9,21 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { z } from 'zod';
+import {
+  ApiIdParam,
+  ApiStandardErrors,
+  ApiZodBody,
+  ApiZodQuery,
+  ApiZodResponse,
+} from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
 import { TenantRepository } from '../../infrastructure/firebase/tenant.repository';
 import { CurrentIdentity } from '../identity/auth.decorators';
 import type { VerifiedIdentity } from '../identity/identity.types';
+import {
+  listTenantAuditQuerySchema,
+  patchTenantSettingsBodySchema,
+} from './tenant.schemas';
 import type {
   AuditLogRecord,
   TenantAuthenticatedRequest,
@@ -27,26 +37,6 @@ import {
   RequireTenantPermission,
 } from './tenant-context.guard';
 
-const patchSettingsBodySchema = z
-  .object({
-    displayName: z.string().trim().min(2).max(120).optional(),
-    timezone: z.string().trim().min(2).max(64).optional(),
-    currency: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[A-Z]{3}$/)
-      .optional(),
-    locale: z.string().trim().min(2).max(32).optional(),
-  })
-  .strict();
-
-const listTenantAuditQuerySchema = z.object({
-  action: z.string().trim().min(1).max(128).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(25),
-  cursor: z.string().trim().min(1).optional(),
-});
-
 @ApiTags('tenants')
 @ApiBearerAuth('FirebaseBearerAuth')
 @Controller('tenants/:tenantId')
@@ -58,7 +48,14 @@ export class TenantController {
 
   @Get()
   @RequireTenantPermission('tenant:settings:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({ summary: 'Read tenant overview and settings' })
+  @ApiZodResponse(
+    200,
+    'TenantOverviewResponse',
+    'Tenant overview, settings, and subscription warning flag'
+  )
+  @ApiStandardErrors([401, 403])
   async getTenant(@CurrentTenantContext() ctx: TenantRequestContext): Promise<{
     tenant: TenantRecord;
     settings: TenantSettingsRecord | null;
@@ -76,7 +73,15 @@ export class TenantController {
 
   @Patch()
   @RequireTenantPermission('tenant:settings:write')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({ summary: 'Update allowlisted tenant settings' })
+  @ApiZodBody('UpdateTenantSettingsRequest')
+  @ApiZodResponse(
+    200,
+    'UpdateTenantSettingsResponse',
+    'Updated tenant settings'
+  )
+  @ApiStandardErrors([400, 401, 403, 404])
   async updateSettings(
     @CurrentIdentity() identity: VerifiedIdentity,
     @CurrentTenantContext() ctx: TenantRequestContext,
@@ -86,7 +91,7 @@ export class TenantController {
     settings: TenantSettingsRecord;
     subscriptionWarning: boolean;
   }> {
-    const patch = parseOrThrow(patchSettingsBodySchema, rawBody);
+    const patch = parseOrThrow(patchTenantSettingsBodySchema, rawBody);
     if (Object.keys(patch).length === 0) {
       throw new BadRequestException({
         code: 'VALIDATION_ERROR',
@@ -109,7 +114,14 @@ export class TenantController {
   @RequireTenantPermission('tenant:subscription:read', {
     allowOwnerWhenSuspendedOrCanceled: true,
   })
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({ summary: 'Read tenant manual SaaS subscription status' })
+  @ApiZodResponse(
+    200,
+    'TenantSubscriptionOverviewResponse',
+    'Tenant lifecycle and subscription status'
+  )
+  @ApiStandardErrors([401, 403])
   async getSubscription(
     @CurrentTenantContext() ctx: TenantRequestContext
   ): Promise<{
@@ -126,7 +138,15 @@ export class TenantController {
 
   @Get('audit')
   @RequireTenantPermission('tenant:audit:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({ summary: 'List tenant audit logs (cursor-paginated)' })
+  @ApiZodQuery(listTenantAuditQuerySchema)
+  @ApiZodResponse(
+    200,
+    'ListTenantAuditResponse',
+    'Paginated tenant audit log entries'
+  )
+  @ApiStandardErrors([400, 401, 403])
   async listAuditLogs(
     @CurrentTenantContext() ctx: TenantRequestContext,
     @Query() rawQuery: unknown

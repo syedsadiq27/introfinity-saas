@@ -5,8 +5,15 @@ import { deleteApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import request from 'supertest';
+import { apiErrorEnvelopeSchema } from '../src/common/api-schemas';
 import { parseEnv } from '../src/config/env';
 import { createApp } from '../src/create-app';
+import {
+  listAdminsResponseSchema,
+  meResponseSchema,
+  platformAdminResponseSchema,
+  updateMeResponseSchema,
+} from '../src/foundation/identity/identity.schemas';
 import { IdentityRepository } from '../src/infrastructure/firebase/identity.repository';
 import { seedSyntheticEmulator, SYNTHETIC_PASSWORD } from './seed';
 
@@ -442,6 +449,46 @@ test('Phase 2 global identity, profile allowlist, platform authorization, revoca
             'getStatus' in err &&
             (err as { getStatus: () => number }).getStatus() === 403
         );
+        const meRes = await request(app.getHttpServer())
+          .get('/v1/me')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        meResponseSchema.parse(meRes.body);
+
+        const patchMeRes = await request(app.getHttpServer())
+          .patch('/v1/me')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ displayName: 'Verified Admin' })
+          .expect(200);
+        updateMeResponseSchema.parse(patchMeRes.body);
+
+        const adminsListRes = await request(app.getHttpServer())
+          .get('/v1/platform/admins?limit=10')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        listAdminsResponseSchema.parse(adminsListRes.body);
+
+        const errRes = await request(app.getHttpServer())
+          .delete('/v1/platform/admins/syn-platform-admin')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(409);
+        apiErrorEnvelopeSchema.parse(errRes.body);
+
+        const grantRes = await request(app.getHttpServer())
+          .post('/v1/platform/admins')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            uid: 'syn-contract-admin-check',
+            permissions: ['platform:tenants:read'],
+          })
+          .expect(201);
+        platformAdminResponseSchema.parse(grantRes.body);
+
+        const revokeRes = await request(app.getHttpServer())
+          .delete('/v1/platform/admins/syn-contract-admin-check')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        platformAdminResponseSchema.parse(revokeRes.body);
       }
     );
   } finally {

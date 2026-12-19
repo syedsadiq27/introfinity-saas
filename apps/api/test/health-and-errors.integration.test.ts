@@ -3,9 +3,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { apiErrorEnvelopeSchema } from '../src/common/api-schemas';
 import { parseEnv } from '../src/config/env';
 import { createApp } from '../src/create-app';
-import { buildOpenApiDocument } from '../src/openapi';
+import {
+  livenessResponseSchema,
+  readinessResponseSchema,
+} from '../src/health/health.schemas';
+import {
+  buildOpenApiDocument,
+  EXPECTED_FOUNDATION_OPERATIONS,
+  validateOpenApiDocument,
+} from '../src/openapi';
 
 test('API liveness, readiness, error envelope, CORS, and OpenAPI', async (t) => {
   process.env.FIRESTORE_EMULATOR_HOST =
@@ -38,6 +47,7 @@ test('API liveness, readiness, error envelope, CORS, and OpenAPI', async (t) => 
           .expect(200);
 
         assert.equal(res.headers['x-request-id'], 'req-phase1-check');
+        livenessResponseSchema.parse(res.body);
         assert.equal(res.body.status, 'ok');
         assert.equal(res.body.apiVersion, 'v1');
         assert.equal(res.body.environment, 'test');
@@ -52,6 +62,7 @@ test('API liveness, readiness, error envelope, CORS, and OpenAPI', async (t) => 
           .get('/v1/ready')
           .expect(200);
 
+        readinessResponseSchema.parse(res.body);
         assert.equal(res.body.status, 'ready');
         assert.equal(res.body.apiVersion, 'v1');
         assert.equal(res.body.dependencies.firestore, 'ok');
@@ -65,6 +76,7 @@ test('API liveness, readiness, error envelope, CORS, and OpenAPI', async (t) => 
           .get('/v1/does-not-exist')
           .expect(404);
 
+        apiErrorEnvelopeSchema.parse(res.body);
         assert.ok(typeof res.headers['x-request-id'] === 'string');
         assert.equal(res.body.error.code, 'NOT_FOUND');
         assert.equal(res.body.error.requestId, res.headers['x-request-id']);
@@ -93,11 +105,12 @@ test('API liveness, readiness, error envelope, CORS, and OpenAPI', async (t) => 
     );
 
     await t.test(
-      'OpenAPI document exposes /v1/health, /v1/ready, and FirebaseBearerAuth scheme',
+      'OpenAPI document is structurally valid across all 31 foundation operations, schemas, params, and error envelopes',
       () => {
         const doc = buildOpenApiDocument(app);
-        assert.ok(doc.paths['/v1/health']);
-        assert.ok(doc.paths['/v1/ready']);
+        validateOpenApiDocument(doc);
+        assert.equal(EXPECTED_FOUNDATION_OPERATIONS.length, 31);
+        assert.ok(Object.keys(doc.components?.schemas ?? {}).length >= 50);
         assert.ok(doc.components?.securitySchemes?.FirebaseBearerAuth);
       }
     );
@@ -139,6 +152,7 @@ test('GET /v1/health stays 200 while GET /v1/ready returns 503 when Firestore is
       .expect(503);
     const elapsedMs = Date.now() - startedAt;
 
+    apiErrorEnvelopeSchema.parse(readyRes.body);
     assert.equal(readyRes.body.error.code, 'DEPENDENCY_UNAVAILABLE');
     assert.equal(
       readyRes.body.error.requestId,

@@ -1,25 +1,19 @@
 import { Body, Controller, Get, Inject, Patch } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  ApiBearerAuth,
-  ApiOkResponse,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
-import { z } from 'zod';
+  ApiStandardErrors,
+  ApiZodBody,
+  ApiZodResponse,
+} from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
 import { IdentityRepository } from '../../infrastructure/firebase/identity.repository';
 import { CurrentIdentity } from './auth.decorators';
+import { updateMeBodySchema } from './identity.schemas';
 import type {
   TenantDiscoveryRecord,
   UserProfileRecord,
   VerifiedIdentity,
 } from './identity.types';
-
-const updateMeSchema = z
-  .object({
-    displayName: z.string().trim().min(1).max(120).nullable(),
-  })
-  .strict();
 
 type MeResponse = {
   profile: UserProfileRecord;
@@ -39,7 +33,8 @@ export class MeController {
   @ApiOperation({
     summary: 'Get verified user profile and tenant discovery list',
   })
-  @ApiOkResponse({ description: 'Verified user profile and discovery list' })
+  @ApiZodResponse(200, 'MeResponse', 'Verified user profile and discovery list')
+  @ApiStandardErrors([401, 403])
   async getMe(
     @CurrentIdentity() identity: VerifiedIdentity
   ): Promise<MeResponse> {
@@ -53,13 +48,15 @@ export class MeController {
 
   @Patch()
   @ApiOperation({ summary: 'Update allowlisted self-profile fields' })
-  @ApiOkResponse({ description: 'Updated user profile' })
+  @ApiZodBody('UpdateMeRequest')
+  @ApiZodResponse(200, 'UpdateMeResponse', 'Updated user profile')
+  @ApiStandardErrors([400, 401, 403])
   async updateMe(
     @CurrentIdentity() identity: VerifiedIdentity,
     @Body() rawBody: unknown
   ): Promise<{ profile: UserProfileRecord }> {
     const input = parseOrThrow(
-      updateMeSchema,
+      updateMeBodySchema,
       rawBody,
       'Only allowlisted profile fields may be updated'
     );

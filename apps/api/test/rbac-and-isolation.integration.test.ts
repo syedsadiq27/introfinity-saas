@@ -5,8 +5,18 @@ import { deleteApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import request from 'supertest';
+import { apiErrorEnvelopeSchema } from '../src/common/api-schemas';
 import { parseEnv } from '../src/config/env';
 import { createApp } from '../src/create-app';
+import {
+  listInvitationsResponseSchema,
+  listMembershipsResponseSchema,
+  listRolesResponseSchema,
+  membershipResponseSchema,
+  permissionCatalogResponseSchema,
+  roleResponseSchema,
+} from '../src/foundation/access-control/access-control.schemas';
+import { acceptInvitationResponseSchema } from '../src/foundation/tenants/tenant.schemas';
 import type { TenantRequestContext } from '../src/foundation/tenants/tenant.types';
 import { AccessControlRepository } from '../src/infrastructure/firebase/access-control.repository';
 import { TenantRepository } from '../src/infrastructure/firebase/tenant.repository';
@@ -885,6 +895,7 @@ test('Phase 4 custom RBAC, paired permission-to-scope delegation, staff invitati
           .set('Idempotency-Key', 'accept-final-transfer-1')
           .send({ token: finalTransferToken })
           .expect(200);
+        acceptInvitationResponseSchema.parse(acceptedRes.body);
         assert.equal(acceptedRes.body.membership.roleId, 'owner');
         assert.deepEqual(acceptedRes.body.membership.scope, { type: 'tenant' });
 
@@ -1143,6 +1154,36 @@ test('Phase 4 custom RBAC, paired permission-to-scope delegation, staff invitati
           .expect(200);
         const reconciledTenant = await adminDb.doc('tenants/ten-alpha').get();
         assert.equal(reconciledTenant.get('activeOwnerCount'), 1);
+
+        // Runtime contract checks against OpenAPI Zod response schemas.
+        const catalogRes = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/permissions')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .expect(200);
+        permissionCatalogResponseSchema.parse(catalogRes.body);
+
+        const rolesListRes = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/roles?limit=10')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .expect(200);
+        listRolesResponseSchema.parse(rolesListRes.body);
+
+        const membershipsListRes = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/memberships?limit=10')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .expect(200);
+        listMembershipsResponseSchema.parse(membershipsListRes.body);
+
+        listInvitationsResponseSchema.parse(ownerInvRes.body);
+        roleResponseSchema.parse(inviteVisRoleRes.body);
+        apiErrorEnvelopeSchema.parse(revokedRoleRes.body);
+
+        const patchMembershipRes = await request(app.getHttpServer())
+          .patch('/v1/tenants/ten-alpha/memberships/syn-vis-staff')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .send({ status: 'suspended' })
+          .expect(200);
+        membershipResponseSchema.parse(patchMembershipRes.body);
       }
     );
   } finally {
