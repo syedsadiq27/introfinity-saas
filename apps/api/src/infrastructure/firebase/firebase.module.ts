@@ -2,6 +2,7 @@ import { type DynamicModule, Global, Module } from '@nestjs/common';
 import type { AppEnv } from '../../config/env';
 import { NOTIFICATION_PORT } from '../../foundation/notifications/notification.port';
 import { LocalNotificationAdapter } from '../notifications/notification.adapter';
+import { AccessControlRepository } from './access-control.repository';
 import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
 import { IdentityRepository } from './identity.repository';
 import { TenantRepository } from './tenant.repository';
@@ -17,6 +18,7 @@ export class FirebaseModule {
         FirebaseService,
         IdentityRepository,
         TenantRepository,
+        AccessControlRepository,
         LocalNotificationAdapter,
         {
           provide: NOTIFICATION_PORT,
@@ -28,6 +30,7 @@ export class FirebaseModule {
         FirebaseService,
         IdentityRepository,
         TenantRepository,
+        AccessControlRepository,
         LocalNotificationAdapter,
         NOTIFICATION_PORT,
       ],

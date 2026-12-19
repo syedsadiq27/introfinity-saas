@@ -298,8 +298,8 @@ Payment-provider selection and automated SaaS charging, tenant-specific branded 
 
 ## 9. Current assignment
 
-**Gate 0 closed (2026-12-19). Gate 1 closed (2026-12-19; GitHub Actions CI execution remains pending first remote push/run). Gate 2 closed (2026-12-19; staging MFA verification, GitHub Actions execution, and slow unreachable-Firestore integration-test teardown remain explicitly pending). Phase 3 implemented — stopped at Gate 3 for owner review and approval.**
+**Gates 0–4 closed (2026-12-19; staging MFA verification, GitHub Actions execution, and slow unreachable-Firestore integration-test teardown remain explicitly pending). Phase 5 stabilization and architectural review authorized; stop at Gate 5 before implementing any gym-specific features.**
 
-Do not proceed to Phase 4 without explicit owner approval of Gate 3. Do not provision cloud resources, enable paid services, scaffold frontends, implement gym features, execute production cloning, or touch production.
+Do not proceed to Phase 6 without explicit owner approval of Gate 5. Do not provision cloud resources, enable paid services, scaffold frontends, implement gym features, execute production cloning, or touch production.
 
 **Protect the investment. Engineer one accepted boundary at a time.**

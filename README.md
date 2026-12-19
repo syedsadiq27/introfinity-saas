@@ -1,6 +1,6 @@
 # Fast & Fit — Multi-Tenant SaaS Platform
 
-Gates 0, 1, and 2 are closed (staging MFA verification, GitHub Actions CI execution, and slow unreachable-Firestore integration-test teardown remain explicitly pending). Phase 3 tenant provisioning and lifecycle are implemented (stopped at Gate 3 for approval). This is a greenfield SaaS platform using the existing Fast & Fit application as a behavioral and domain reference without inheriting legacy architectural constraints.
+Gates 0–4 are closed (staging MFA verification, GitHub Actions CI execution, and slow unreachable-Firestore integration-test teardown remain explicitly pending). Phase 4 custom RBAC, scoped delegation, staff invitations, and explicit ownership transfer are verified and committed; Phase 5 stabilization review is authorized next. This is a greenfield SaaS platform using the existing Fast & Fit application as a behavioral and domain reference without inheriting legacy architectural constraints.
 
 ## Local emulator and API
 

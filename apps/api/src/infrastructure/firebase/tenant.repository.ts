@@ -7,6 +7,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Timestamp } from 'firebase-admin/firestore';
+import {
+  evaluatePairedDelegation,
+  isSystemOwnerRoleId,
+} from '../../foundation/access-control/access-policy';
 import type { VerifiedIdentity } from '../../foundation/identity/identity.types';
 import type { InvitationNotification } from '../../foundation/notifications/notification.port';
 import {
@@ -27,6 +31,7 @@ import {
 import {
   computeCanonicalRequestHash,
   computeIdempotencyScopeHash,
+  evaluateTenantAccess,
   hashInvitationToken,
   validateTenantLifecycleTransition,
 } from '../../foundation/tenants/tenant-policy';
@@ -1058,12 +1063,19 @@ export class TenantRepository {
       const [
         inviteSnap,
         tenantSnap,
+        subSnap,
         existingMembershipSnap,
         discoverySnap,
         activeOwnersSnap,
+        callerUserSnap,
       ] = await Promise.all([
         tx.get(inviteRef),
         tx.get(tenantRef),
+        tx.get(
+          this.firebase.firestore.doc(
+            `tenants/${tenantId}/subscriptions/current`
+          )
+        ),
         tx.get(membershipRef),
         tx.get(discoveryRef),
         tx.get(
@@ -1072,7 +1084,18 @@ export class TenantRepository {
             .where('roleId', '==', OWNER_ROLE_ID)
             .where('status', '==', 'active')
         ),
+        tx.get(this.firebase.firestore.doc(`users/${input.identity.uid}`)),
       ]);
+
+      if (
+        callerUserSnap.exists &&
+        callerUserSnap.get('status') === 'disabled'
+      ) {
+        throw new ForbiddenException({
+          code: 'ACCOUNT_DISABLED',
+          message: 'User account is disabled',
+        });
+      }
 
       if (!inviteSnap.exists || !tenantSnap.exists) {
         throw invalidInvitationError;
@@ -1106,11 +1129,29 @@ export class TenantRepository {
         tenantId,
         tenantSnap.data() as Record<string, unknown>
       );
+      const scope = mapScope(inviteData.scope);
+      const invitedByUid =
+        typeof inviteData.invitedByUid === 'string'
+          ? inviteData.invitedByUid
+          : null;
       const kind = inviteData.kind;
-      if (kind === 'owner_bootstrap' && tenant.status !== 'pending') {
-        throw invalidInvitationError;
-      }
-      if (kind === 'owner_recovery') {
+
+      const existingMembershipData = existingMembershipSnap.exists
+        ? (existingMembershipSnap.data() as Record<string, unknown>)
+        : null;
+      const existingMembershipStatus =
+        typeof existingMembershipData?.status === 'string'
+          ? existingMembershipData.status
+          : null;
+      const wasAlreadyActiveOwner =
+        existingMembershipStatus === 'active' &&
+        existingMembershipData?.roleId === OWNER_ROLE_ID;
+
+      if (kind === 'owner_bootstrap') {
+        if (tenant.status !== 'pending') {
+          throw invalidInvitationError;
+        }
+      } else if (kind === 'owner_recovery') {
         if (
           (tenant.status !== 'active' && tenant.status !== 'suspended') ||
           tenant.activeOwnerCount > 0 ||
@@ -1118,29 +1159,288 @@ export class TenantRepository {
         ) {
           throw invalidInvitationError;
         }
-      }
-      if (kind !== 'owner_bootstrap' && kind !== 'owner_recovery') {
+      } else if (kind === 'ownership_transfer') {
+        const subStatus = subSnap.exists ? subSnap.get('status') : null;
+        const targetUid =
+          typeof inviteData.targetUid === 'string'
+            ? inviteData.targetUid
+            : null;
+        const demoteRoleId =
+          typeof inviteData.demoteCurrentOwnerToRoleId === 'string'
+            ? inviteData.demoteCurrentOwnerToRoleId
+            : null;
+        const ownerRole = mapRole(
+          tenantId,
+          roleId,
+          roleSnap.data() as Record<string, unknown>
+        );
+
+        if (
+          tenant.status !== 'active' ||
+          !subStatus ||
+          subStatus === 'suspended' ||
+          subStatus === 'canceled' ||
+          roleId !== OWNER_ROLE_ID ||
+          !ownerRole.isSystem ||
+          !ownerRole.permissions.includes('tenant:ownership:transfer') ||
+          !targetUid ||
+          targetUid !== input.identity.uid ||
+          !invitedByUid ||
+          invitedByUid === input.identity.uid ||
+          existingMembershipStatus !== 'active'
+        ) {
+          throw invalidInvitationError;
+        }
+
+        const fromRef = this.firebase.firestore.doc(
+          `tenants/${tenantId}/memberships/${invitedByUid}`
+        );
+        const fromDiscoveryRef = this.firebase.firestore.doc(
+          `users/${invitedByUid}/tenantMemberships/${tenantId}`
+        );
+        const [fromSnap, fromDiscoverySnap, fromUserSnap, demoteRoleSnap] =
+          await Promise.all([
+            tx.get(fromRef),
+            tx.get(fromDiscoveryRef),
+            tx.get(this.firebase.firestore.doc(`users/${invitedByUid}`)),
+            demoteRoleId
+              ? tx.get(
+                  this.firebase.firestore.doc(
+                    `tenants/${tenantId}/roles/${demoteRoleId}`
+                  )
+                )
+              : Promise.resolve(null),
+          ]);
+
+        if (
+          !fromSnap.exists ||
+          fromSnap.get('status') !== 'active' ||
+          fromSnap.get('roleId') !== OWNER_ROLE_ID ||
+          (fromUserSnap.exists && fromUserSnap.get('status') === 'disabled')
+        ) {
+          throw invalidInvitationError;
+        }
+        if (
+          demoteRoleId &&
+          (!demoteRoleSnap?.exists ||
+            demoteRoleSnap.get('status') !== 'active' ||
+            demoteRoleSnap.get('isSystem') === true)
+        ) {
+          throw invalidInvitationError;
+        }
+
+        const nextFromStatus: TenantMembershipRecord['status'] = demoteRoleId
+          ? 'active'
+          : 'removed';
+        const nextFromRoleId = demoteRoleId ?? OWNER_ROLE_ID;
+        const nextOwnerCount = wasAlreadyActiveOwner
+          ? Math.max(1, tenant.activeOwnerCount - 1)
+          : Math.max(1, tenant.activeOwnerCount);
+
+        const membershipCreatedAt =
+          existingMembershipSnap.exists &&
+          existingMembershipSnap.get('createdAt') instanceof Timestamp
+            ? (existingMembershipSnap.get('createdAt') as Timestamp)
+            : now;
+        const promotedMembershipDoc = {
+          uid: input.identity.uid,
+          tenantId,
+          roleId: OWNER_ROLE_ID,
+          status: 'active' as const,
+          scope: { type: 'tenant' as const },
+          invitedByUid,
+          createdAt: membershipCreatedAt,
+          updatedAt: now,
+        };
+
+        const fromCustomer = fromDiscoverySnap.exists
+          ? (fromDiscoverySnap.get('customer') ?? null)
+          : null;
+        const toCustomer = discoverySnap.exists
+          ? (discoverySnap.get('customer') ?? null)
+          : null;
+        const auditId = randomUUID();
+        const idempotencyExpiresAt = Timestamp.fromMillis(
+          now.toMillis() + IDEMPOTENCY_TTL_MS
+        );
+
+        tx.update(indexRef, { status: 'accepted', updatedAt: now });
+        tx.update(inviteRef, {
+          status: 'accepted',
+          acceptedByUid: input.identity.uid,
+          acceptedAt: now,
+        });
+        tx.update(tenantRef, {
+          activeOwnerCount: nextOwnerCount,
+          updatedAt: now,
+        });
+        tx.set(membershipRef, promotedMembershipDoc);
+        tx.update(fromRef, {
+          roleId: nextFromRoleId,
+          status: nextFromStatus,
+          updatedAt: now,
+        });
+        tx.set(discoveryRef, {
+          tenantId,
+          staff: { status: 'active', roleId: OWNER_ROLE_ID },
+          customer: toCustomer,
+          updatedAt: now,
+        });
+        tx.set(fromDiscoveryRef, {
+          tenantId,
+          staff: { status: nextFromStatus, roleId: nextFromRoleId },
+          customer: fromCustomer,
+          updatedAt: now,
+        });
+        tx.set(
+          this.firebase.firestore.doc(
+            `tenants/${tenantId}/auditLogs/${auditId}`
+          ),
+          {
+            eventId: auditId,
+            tenantId,
+            actorUid: input.identity.uid,
+            action: 'ownership.transferred',
+            targetType: 'membership',
+            targetId: input.identity.uid,
+            requestId: input.requestId,
+            metadata: {
+              fromUid: invitedByUid,
+              toUid: input.identity.uid,
+              invitationId,
+              previousOwnerNextStatus: nextFromStatus,
+            },
+            createdAt: now,
+          }
+        );
+
+        const responseBody: AcceptInvitationResponse = {
+          tenantId,
+          tenantStatus: tenant.status,
+          membership: mapMembership(
+            tenantId,
+            input.identity.uid,
+            promotedMembershipDoc
+          ),
+        };
+        tx.set(idempotencyRef, {
+          scopeHash,
+          requestHash,
+          statusCode: 200,
+          responseBody,
+          createdAt: now,
+          expiresAt: idempotencyExpiresAt,
+        });
+
+        return { replayed: false, body: responseBody };
+      } else if (kind === 'staff') {
+        const subStatus = subSnap.exists ? subSnap.get('status') : null;
+        const targetRole = mapRole(
+          tenantId,
+          roleId,
+          roleSnap.data() as Record<string, unknown>
+        );
+        if (
+          tenant.status !== 'active' ||
+          !subStatus ||
+          subStatus === 'suspended' ||
+          subStatus === 'canceled' ||
+          isSystemOwnerRoleId(roleId, targetRole.isSystem) ||
+          !invitedByUid
+        ) {
+          throw invalidInvitationError;
+        }
+        // Never silently overwrite an existing active/suspended membership or ownership.
+        if (
+          existingMembershipStatus === 'active' ||
+          existingMembershipStatus === 'suspended'
+        ) {
+          throw new ConflictException({
+            code: 'CONFLICT',
+            message:
+              'User already has an existing staff membership in this tenant',
+          });
+        }
+
+        // Recheck live inviter authority and paired permission-to-scope constraints at acceptance time.
+        const [inviterMembershipSnap, inviterUserSnap] = await Promise.all([
+          tx.get(
+            this.firebase.firestore.doc(
+              `tenants/${tenantId}/memberships/${invitedByUid}`
+            )
+          ),
+          tx.get(this.firebase.firestore.doc(`users/${invitedByUid}`)),
+        ]);
+        if (
+          !inviterMembershipSnap.exists ||
+          inviterMembershipSnap.get('status') !== 'active' ||
+          (inviterUserSnap.exists &&
+            inviterUserSnap.get('status') === 'disabled')
+        ) {
+          throw invalidInvitationError;
+        }
+        const inviterMembership = mapMembership(
+          tenantId,
+          invitedByUid,
+          inviterMembershipSnap.data() as Record<string, unknown>
+        );
+        const inviterRoleSnap = await tx.get(
+          this.firebase.firestore.doc(
+            `tenants/${tenantId}/roles/${inviterMembership.roleId}`
+          )
+        );
+        if (
+          !inviterRoleSnap.exists ||
+          inviterRoleSnap.get('status') !== 'active'
+        ) {
+          throw invalidInvitationError;
+        }
+        const inviterRole = mapRole(
+          tenantId,
+          inviterMembership.roleId,
+          inviterRoleSnap.data() as Record<string, unknown>
+        );
+
+        const delegationCheck = evaluatePairedDelegation({
+          actorGrants: [
+            {
+              permissions: inviterRole.permissions,
+              scope: inviterMembership.scope,
+            },
+          ],
+          targetPermissions: [
+            ...targetRole.permissions,
+            'tenant:memberships:invite',
+          ],
+          targetScope: scope,
+        });
+        if (!delegationCheck.allowed) {
+          throw invalidInvitationError;
+        }
+
+        const delegatedSnapshot = Array.isArray(inviteData.delegatedPermissions)
+          ? inviteData.delegatedPermissions.filter(
+              (entry): entry is string => typeof entry === 'string'
+            )
+          : null;
+        if (
+          delegatedSnapshot &&
+          targetRole.permissions.some(
+            (perm) => !delegatedSnapshot.includes(perm)
+          )
+        ) {
+          throw invalidInvitationError;
+        }
+      } else {
         throw invalidInvitationError;
       }
 
       const nextTenantStatus: TenantStatus =
         kind === 'owner_bootstrap' ? 'active' : tenant.status;
-      const existingMembershipData = existingMembershipSnap.exists
-        ? (existingMembershipSnap.data() as Record<string, unknown>)
-        : null;
-      const wasAlreadyActiveOwner =
-        existingMembershipData?.status === 'active' &&
-        existingMembershipData?.roleId === OWNER_ROLE_ID;
       const nextActiveOwnerCount =
         roleId === OWNER_ROLE_ID && !wasAlreadyActiveOwner
           ? tenant.activeOwnerCount + 1
           : tenant.activeOwnerCount;
-
-      const scope = mapScope(inviteData.scope);
-      const invitedByUid =
-        typeof inviteData.invitedByUid === 'string'
-          ? inviteData.invitedByUid
-          : null;
       const membershipCreatedAt =
         existingMembershipSnap.exists &&
         existingMembershipSnap.get('createdAt') instanceof Timestamp
@@ -1311,7 +1611,79 @@ export class TenantRepository {
     const auditId = randomUUID();
 
     return this.firebase.firestore.runTransaction(async (tx) => {
-      const snap = await tx.get(settingsRef);
+      const [tenantSnap, subSnap, membershipSnap, userSnap, snap] =
+        await Promise.all([
+          tx.get(this.firebase.firestore.doc(`tenants/${input.tenantId}`)),
+          tx.get(
+            this.firebase.firestore.doc(
+              `tenants/${input.tenantId}/subscriptions/current`
+            )
+          ),
+          tx.get(
+            this.firebase.firestore.doc(
+              `tenants/${input.tenantId}/memberships/${input.actorUid}`
+            )
+          ),
+          tx.get(this.firebase.firestore.doc(`users/${input.actorUid}`)),
+          tx.get(settingsRef),
+        ]);
+
+      if (userSnap.exists && userSnap.get('status') === 'disabled') {
+        throw new ForbiddenException({
+          code: 'ACCOUNT_DISABLED',
+          message: 'User account is disabled',
+        });
+      }
+
+      const tenant = tenantSnap.exists
+        ? mapTenant(
+            input.tenantId,
+            tenantSnap.data() as Record<string, unknown>
+          )
+        : null;
+      const subscription = subSnap.exists
+        ? mapSubscription(
+            input.tenantId,
+            subSnap.data() as Record<string, unknown>
+          )
+        : null;
+      const membership = membershipSnap.exists
+        ? mapMembership(
+            input.tenantId,
+            input.actorUid,
+            membershipSnap.data() as Record<string, unknown>
+          )
+        : null;
+      const roleSnap = membership?.roleId
+        ? await tx.get(
+            this.firebase.firestore.doc(
+              `tenants/${input.tenantId}/roles/${membership.roleId}`
+            )
+          )
+        : null;
+      const role =
+        membership && roleSnap?.exists
+          ? mapRole(
+              input.tenantId,
+              membership.roleId,
+              roleSnap.data() as Record<string, unknown>
+            )
+          : null;
+
+      const accessDecision = evaluateTenantAccess({
+        tenant,
+        subscription,
+        membership,
+        role,
+        requiredPermission: 'tenant:settings:write',
+      });
+      if (!accessDecision.allowed) {
+        throw new ForbiddenException({
+          code: accessDecision.code,
+          message: accessDecision.message,
+        });
+      }
+
       const now = Timestamp.now();
       const existing = snap.exists
         ? mapSettings(input.tenantId, snap.data() as Record<string, unknown>)

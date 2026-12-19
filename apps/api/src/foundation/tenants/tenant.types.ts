@@ -97,9 +97,10 @@ export type TenantMembershipRecord = {
 export type OwnerInvitationSummary = {
   invitationId: string;
   tenantId: string;
-  kind: 'owner_bootstrap' | 'owner_recovery';
+  kind: 'owner_bootstrap' | 'owner_recovery' | 'staff' | 'ownership_transfer';
   recipientEmail: string;
   roleId: string;
+  scope?: TenantScope;
   status: 'pending' | 'accepted' | 'revoked' | 'expired';
   expiresAt: string;
   createdAt: string;

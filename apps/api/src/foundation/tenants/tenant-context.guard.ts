@@ -10,6 +10,8 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { TenantRepository } from '../../infrastructure/firebase/tenant.repository';
+import { REQUIRE_FRESH_AUTH_KEY } from '../identity/auth.decorators';
+import { isFreshAuth } from '../identity/auth-policy';
 import type {
   TenantAuthenticatedRequest,
   TenantPermission,
@@ -108,6 +110,19 @@ export class TenantContextGuard implements CanActivate {
       throw new ForbiddenException({
         code: decision.code,
         message: decision.message,
+      });
+    }
+
+    const requireFreshAuth = Boolean(
+      this.reflector.getAllAndOverride<boolean>(REQUIRE_FRESH_AUTH_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ])
+    );
+    if (requireFreshAuth && !isFreshAuth(request.identity.authTime)) {
+      throw new ForbiddenException({
+        code: 'FRESH_AUTH_REQUIRED',
+        message: 'Recent authentication is required for this operation',
       });
     }
 

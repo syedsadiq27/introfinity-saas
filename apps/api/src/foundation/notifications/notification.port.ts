@@ -5,7 +5,7 @@ export type InvitationNotification = {
   tenantId: string;
   tenantName: string;
   invitationId: string;
-  kind: 'owner_bootstrap' | 'owner_recovery';
+  kind: 'owner_bootstrap' | 'owner_recovery' | 'staff' | 'ownership_transfer';
   rawToken: string;
   expiresAt: string;
 };

@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import type { AppEnv } from './config/env';
+import { AccessControlModule } from './foundation/access-control/access-control.module';
 import { IdentityModule } from './foundation/identity/identity.module';
 import { TenantsModule } from './foundation/tenants/tenants.module';
 import { HealthModule } from './health/health.module';
@@ -15,6 +16,7 @@ export class AppModule {
         HealthModule,
         IdentityModule,
         TenantsModule,
+        AccessControlModule,
       ],
     };
   }

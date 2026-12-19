@@ -26,7 +26,12 @@ async function exportOpenApi(): Promise<void> {
       !document.paths['/v1/platform/admins'] ||
       !document.paths['/v1/platform/tenants'] ||
       !document.paths['/v1/invitations/accept'] ||
-      !document.paths['/v1/tenants/{tenantId}']
+      !document.paths['/v1/tenants/{tenantId}'] ||
+      !document.paths['/v1/tenants/{tenantId}/permissions'] ||
+      !document.paths['/v1/tenants/{tenantId}/roles'] ||
+      !document.paths['/v1/tenants/{tenantId}/memberships'] ||
+      !document.paths['/v1/tenants/{tenantId}/ownership/transfer'] ||
+      !document.paths['/v1/tenants/{tenantId}/invitations']
     ) {
       throw new Error(
         'OpenAPI validation failed: missing expected foundation paths.'
