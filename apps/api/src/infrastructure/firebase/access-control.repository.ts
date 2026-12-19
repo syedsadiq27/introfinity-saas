@@ -10,6 +10,8 @@ import {
 import { Timestamp } from 'firebase-admin/firestore';
 import {
   evaluatePairedDelegation,
+  getEffectiveRolePermissions,
+  isPermissionEntitled,
   isSystemOwnerRoleId,
   normalizeScope,
   scopeCovers,
@@ -72,15 +74,6 @@ export class AccessControlRepository {
     actorUid: string;
     requestId: string;
   }): Promise<TenantRoleRecord> {
-    const validation = validateCustomRolePermissions(input.permissions);
-    if (!validation.valid) {
-      throw new BadRequestException({
-        code: 'VALIDATION_ERROR',
-        message: 'Role contains unknown or non-delegable permissions',
-        details: { invalidPermissions: validation.invalidKeys },
-      });
-    }
-
     const tenantId = input.ctx.tenant.tenantId;
     const roleId = randomUUID();
     const auditId = randomUUID();
@@ -93,11 +86,39 @@ export class AccessControlRepository {
         input.actorUid,
         'tenant:roles:write'
       );
+      const enabledProducts = actor.subscription?.enabledProducts ?? [];
+      const validation = validateCustomRolePermissions(
+        input.permissions,
+        enabledProducts
+      );
+      if (validation.invalidKeys.length > 0) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Role contains unknown or non-delegable permissions',
+          details: { invalidPermissions: validation.invalidKeys },
+        });
+      }
+      if (validation.unentitledKeys.length > 0) {
+        throw new ForbiddenException({
+          code: 'PRODUCT_ENTITLEMENT_REQUIRED',
+          message:
+            'Role contains permissions for products not enabled for this tenant',
+        });
+      }
+      if (!validation.valid) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Role must include at least one valid permission',
+        });
+      }
 
       const delegation = evaluatePairedDelegation({
         actorGrants: [
           {
-            permissions: actor.role.permissions,
+            permissions: getEffectiveRolePermissions(
+              actor.role,
+              enabledProducts
+            ),
             scope: actor.membership.scope,
           },
         ],
@@ -167,19 +188,6 @@ export class AccessControlRepository {
       });
     }
 
-    let normalizedPermissions: string[] | undefined;
-    if (input.permissions !== undefined) {
-      const validation = validateCustomRolePermissions(input.permissions);
-      if (!validation.valid) {
-        throw new BadRequestException({
-          code: 'VALIDATION_ERROR',
-          message: 'Role contains unknown or non-delegable permissions',
-          details: { invalidPermissions: validation.invalidKeys },
-        });
-      }
-      normalizedPermissions = validation.normalized;
-    }
-
     const roleRef = this.firebase.firestore.doc(
       `tenants/${tenantId}/roles/${input.roleId}`
     );
@@ -235,24 +243,74 @@ export class AccessControlRepository {
         });
       }
 
+      const enabledProducts = actor.subscription?.enabledProducts ?? [];
+      let normalizedPermissions: string[] | undefined;
+      if (input.permissions !== undefined) {
+        const validation = validateCustomRolePermissions(
+          input.permissions,
+          enabledProducts
+        );
+        if (validation.invalidKeys.length > 0) {
+          throw new BadRequestException({
+            code: 'VALIDATION_ERROR',
+            message: 'Role contains unknown or non-delegable permissions',
+            details: { invalidPermissions: validation.invalidKeys },
+          });
+        }
+        if (validation.unentitledKeys.length > 0) {
+          throw new ForbiddenException({
+            code: 'PRODUCT_ENTITLEMENT_REQUIRED',
+            message:
+              'Role contains permissions for products not enabled for this tenant',
+          });
+        }
+        if (!validation.valid) {
+          throw new BadRequestException({
+            code: 'VALIDATION_ERROR',
+            message: 'Role must include at least one valid permission',
+          });
+        }
+        normalizedPermissions = validation.normalized;
+      }
+
       const nextPermissions = normalizedPermissions ?? existing.permissions;
+      const existingEffectivePermissions = getEffectiveRolePermissions(
+        existing,
+        enabledProducts
+      );
       const actorGrants = [
         {
-          permissions: actor.role.permissions,
+          permissions: getEffectiveRolePermissions(actor.role, enabledProducts),
           scope: actor.membership.scope,
         },
       ];
 
-      const baseDelegation = evaluatePairedDelegation({
-        actorGrants,
-        targetPermissions: nextPermissions,
-        targetScope: actor.membership.scope,
-      });
-      if (!baseDelegation.allowed) {
-        throw new ForbiddenException({
-          code: 'FORBIDDEN',
-          message: baseDelegation.message,
+      if (existingEffectivePermissions.length > 0) {
+        const existingDelegation = evaluatePairedDelegation({
+          actorGrants,
+          targetPermissions: existingEffectivePermissions,
+          targetScope: actor.membership.scope,
         });
+        if (!existingDelegation.allowed) {
+          throw new ForbiddenException({
+            code: 'FORBIDDEN',
+            message: existingDelegation.message,
+          });
+        }
+      }
+
+      if (normalizedPermissions !== undefined) {
+        const baseDelegation = evaluatePairedDelegation({
+          actorGrants,
+          targetPermissions: normalizedPermissions,
+          targetScope: actor.membership.scope,
+        });
+        if (!baseDelegation.allowed) {
+          throw new ForbiddenException({
+            code: 'FORBIDDEN',
+            message: baseDelegation.message,
+          });
+        }
       }
 
       for (const memberDoc of assignedMembersSnap.docs) {
@@ -261,17 +319,40 @@ export class AccessControlRepository {
           continue;
         }
         const memberScope = mapScope(memberDoc.get('scope'));
-        const memberDelegation = evaluatePairedDelegation({
-          actorGrants,
-          targetPermissions: nextPermissions,
-          targetScope: memberScope,
-        });
-        if (!memberDelegation.allowed) {
+        if (existingEffectivePermissions.length > 0) {
+          const existingMemberDelegation = evaluatePairedDelegation({
+            actorGrants,
+            targetPermissions: existingEffectivePermissions,
+            targetScope: memberScope,
+          });
+          if (!existingMemberDelegation.allowed) {
+            throw new ForbiddenException({
+              code: 'FORBIDDEN',
+              message:
+                'Cannot modify role assigned to members outside actor authorized permission-to-scope boundary',
+            });
+          }
+        } else if (!scopeCovers(actor.membership.scope, memberScope)) {
           throw new ForbiddenException({
             code: 'FORBIDDEN',
             message:
-              'Cannot modify role assigned to members outside actor authorized permission-to-scope boundary',
+              'Cannot modify role assigned to members outside actor authorized scope',
           });
+        }
+
+        if (normalizedPermissions !== undefined) {
+          const memberDelegation = evaluatePairedDelegation({
+            actorGrants,
+            targetPermissions: normalizedPermissions,
+            targetScope: memberScope,
+          });
+          if (!memberDelegation.allowed) {
+            throw new ForbiddenException({
+              code: 'FORBIDDEN',
+              message:
+                'Cannot modify role assigned to members outside actor authorized permission-to-scope boundary',
+            });
+          }
         }
       }
 
@@ -375,22 +456,32 @@ export class AccessControlRepository {
         });
       }
 
-      const archiveDelegation = evaluatePairedDelegation({
-        actorGrants: [
-          {
-            permissions: actor.role.permissions,
-            scope: actor.membership.scope,
-          },
-        ],
-        targetPermissions: existing.permissions,
-        targetScope: actor.membership.scope,
-      });
-      if (!archiveDelegation.allowed) {
-        throw new ForbiddenException({
-          code: 'FORBIDDEN',
-          message:
-            'Actor lacks authority to archive a role with unheld permissions',
+      const enabledProducts = actor.subscription?.enabledProducts ?? [];
+      const existingEffectivePermissions = getEffectiveRolePermissions(
+        existing,
+        enabledProducts
+      );
+      if (existingEffectivePermissions.length > 0) {
+        const archiveDelegation = evaluatePairedDelegation({
+          actorGrants: [
+            {
+              permissions: getEffectiveRolePermissions(
+                actor.role,
+                enabledProducts
+              ),
+              scope: actor.membership.scope,
+            },
+          ],
+          targetPermissions: existingEffectivePermissions,
+          targetScope: actor.membership.scope,
         });
+        if (!archiveDelegation.allowed) {
+          throw new ForbiddenException({
+            code: 'FORBIDDEN',
+            message:
+              'Actor lacks authority to archive a role with unheld permissions',
+          });
+        }
       }
 
       const hasAssignedMembers = assignedMembersSnap.docs.some(
@@ -577,17 +668,21 @@ export class AccessControlRepository {
         resolvedNextRoleSnap.data() as Record<string, unknown>
       );
 
+      const enabledProducts = actor.subscription?.enabledProducts ?? [];
       const actorGrants = [
         {
-          permissions: actor.role.permissions,
+          permissions: getEffectiveRolePermissions(actor.role, enabledProducts),
           scope: actor.membership.scope,
         },
       ];
 
-      if (existingRole) {
+      const existingEffectivePermissions = existingRole
+        ? getEffectiveRolePermissions(existingRole, enabledProducts)
+        : [];
+      if (existingEffectivePermissions.length > 0) {
         const manageCheck = evaluatePairedDelegation({
           actorGrants,
-          targetPermissions: existingRole.permissions,
+          targetPermissions: existingEffectivePermissions,
           targetScope: existing.scope,
         });
         if (!manageCheck.allowed) {
@@ -604,15 +699,37 @@ export class AccessControlRepository {
         });
       }
 
-      const grantCheck = evaluatePairedDelegation({
-        actorGrants,
-        targetPermissions: nextRole.permissions,
-        targetScope: nextScope,
-      });
-      if (!grantCheck.allowed) {
+      const isPureSuspension =
+        nextStatus === 'suspended' &&
+        nextRoleId === existing.roleId &&
+        scopeCovers(existing.scope, nextScope);
+      if (!isPureSuspension) {
+        const nextPermissionsEntitled = nextRole.permissions.every((perm) =>
+          isPermissionEntitled(perm, enabledProducts)
+        );
+        if (!nextPermissionsEntitled) {
+          throw new ForbiddenException({
+            code: 'PRODUCT_ENTITLEMENT_REQUIRED',
+            message:
+              'Target role grants permissions for products not enabled for this tenant',
+          });
+        }
+
+        const grantCheck = evaluatePairedDelegation({
+          actorGrants,
+          targetPermissions: nextRole.permissions,
+          targetScope: nextScope,
+        });
+        if (!grantCheck.allowed) {
+          throw new ForbiddenException({
+            code: 'FORBIDDEN',
+            message: grantCheck.message,
+          });
+        }
+      } else if (!scopeCovers(actor.membership.scope, nextScope)) {
         throw new ForbiddenException({
           code: 'FORBIDDEN',
-          message: grantCheck.message,
+          message: 'Target scope is outside actor authorized scope',
         });
       }
 
@@ -755,24 +872,37 @@ export class AccessControlRepository {
           )
         : null;
 
+      const enabledProducts = actor.subscription?.enabledProducts ?? [];
       if (input.targetUid !== input.actorUid) {
-        const manageCheck = evaluatePairedDelegation({
-          actorGrants: [
-            {
-              permissions: actor.role.permissions,
-              scope: actor.membership.scope,
-            },
-          ],
-          targetPermissions: targetRole?.permissions ?? [
-            'tenant:settings:read',
-          ],
-          targetScope: existing.scope,
-        });
-        if (!manageCheck.allowed) {
+        const targetEffectivePermissions = targetRole
+          ? getEffectiveRolePermissions(targetRole, enabledProducts)
+          : [];
+        if (targetEffectivePermissions.length > 0) {
+          const manageCheck = evaluatePairedDelegation({
+            actorGrants: [
+              {
+                permissions: getEffectiveRolePermissions(
+                  actor.role,
+                  enabledProducts
+                ),
+                scope: actor.membership.scope,
+              },
+            ],
+            targetPermissions: targetEffectivePermissions,
+            targetScope: existing.scope,
+          });
+          if (!manageCheck.allowed) {
+            throw new ForbiddenException({
+              code: 'FORBIDDEN',
+              message:
+                'Actor lacks authority to remove target member outside actor scope or privilege',
+            });
+          }
+        } else if (!scopeCovers(actor.membership.scope, existing.scope)) {
           throw new ForbiddenException({
             code: 'FORBIDDEN',
             message:
-              'Actor lacks authority to remove target member outside actor scope or privilege',
+              'Actor lacks authority to remove target member outside actor scope',
           });
         }
       }

@@ -32,7 +32,10 @@ export const FOUNDATION_TENANT_PERMISSIONS = [
   'tenant:ownership:transfer',
 ] as const;
 
-export type TenantPermission = (typeof FOUNDATION_TENANT_PERMISSIONS)[number];
+export type FoundationTenantPermission =
+  (typeof FOUNDATION_TENANT_PERMISSIONS)[number];
+
+export type TenantPermission = FoundationTenantPermission | (string & {});
 
 export const OWNER_ROLE_ID = 'owner';
 export const PERMISSION_CATALOG_VERSION = 1;
@@ -67,6 +70,7 @@ export type TenantSubscriptionRecord = {
   tenantId: string;
   planCode: string;
   status: SubscriptionStatus;
+  enabledProducts: string[];
   effectiveFrom: string;
   effectiveUntil: string | null;
   updatedByUid: string;

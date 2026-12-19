@@ -58,11 +58,23 @@ export function validateTenantLifecycleTransition(
 
 export type TenantAccessDecision =
   | { allowed: true; subscriptionWarning: boolean }
-  | { allowed: false; code: 'FORBIDDEN'; message: string };
+  | {
+      allowed: false;
+      code: 'FORBIDDEN' | 'PRODUCT_ENTITLEMENT_REQUIRED';
+      message: string;
+    };
 
 function isSystemOwnerRole(role: TenantRoleRecord): boolean {
   return role.isSystem && role.roleId === OWNER_ROLE_ID;
 }
+
+export type TenantPermissionLookup = {
+  isRegistered: (permission: string) => boolean;
+  getProductKey: (permission: string) => string | null | undefined;
+  getOwnerEffectivePermissions: (
+    enabledProducts: readonly string[]
+  ) => readonly string[];
+};
 
 export function evaluateTenantAccess(params: {
   tenant: TenantRecord | null;
@@ -70,6 +82,7 @@ export function evaluateTenantAccess(params: {
   membership: TenantMembershipRecord | null;
   role: TenantRoleRecord | null;
   requiredPermission: TenantPermission;
+  permissionLookup?: TenantPermissionLookup;
   allowOwnerWhenSuspendedOrCanceled?: boolean;
 }): TenantAccessDecision {
   const {
@@ -78,8 +91,18 @@ export function evaluateTenantAccess(params: {
     membership,
     role,
     requiredPermission,
+    permissionLookup,
     allowOwnerWhenSuspendedOrCanceled = false,
   } = params;
+
+  // Platform permissions can never be satisfied via tenant roles, even system owners.
+  if (requiredPermission.startsWith('platform:')) {
+    return {
+      allowed: false,
+      code: 'FORBIDDEN',
+      message: 'Insufficient tenant permissions',
+    };
+  }
 
   // Anti-enumeration: unauthorized or non-existent tenant context always returns 403 FORBIDDEN.
   if (
@@ -131,7 +154,38 @@ export function evaluateTenantAccess(params: {
     subscriptionWarning = true;
   }
 
-  if (!role.permissions.includes(requiredPermission)) {
+  // Precedence step 3: evaluate tenant product entitlements (unknown/disabled products fail closed).
+  const enabledProducts = subscription?.enabledProducts ?? [];
+  if (permissionLookup) {
+    if (!permissionLookup.isRegistered(requiredPermission)) {
+      return {
+        allowed: false,
+        code: 'FORBIDDEN',
+        message: 'Unknown tenant permission',
+      };
+    }
+    const productKey = permissionLookup.getProductKey(requiredPermission);
+    if (
+      productKey !== null &&
+      productKey !== undefined &&
+      !enabledProducts.includes(productKey)
+    ) {
+      return {
+        allowed: false,
+        code: 'PRODUCT_ENTITLEMENT_REQUIRED',
+        message: 'Product is not enabled for this tenant',
+      };
+    }
+  }
+
+  // Precedence step 4: evaluate effective user permissions.
+  const effectivePermissions = isSystemOwnerRole(role)
+    ? permissionLookup
+      ? permissionLookup.getOwnerEffectivePermissions(enabledProducts)
+      : role.permissions
+    : role.permissions;
+
+  if (!effectivePermissions.includes(requiredPermission)) {
     return {
       allowed: false,
       code: 'FORBIDDEN',

@@ -1,6 +1,11 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { type Firestore, Timestamp } from 'firebase-admin/firestore';
-import { normalizeScope } from '../../foundation/access-control/access-policy';
+import {
+  getOwnerEffectivePermissions,
+  getPermissionProductKey,
+  isRegisteredTenantPermission,
+  normalizeScope,
+} from '../../foundation/access-control/access-policy';
 import {
   PLATFORM_PERMISSIONS,
   type PlatformAdminRecord,
@@ -130,6 +135,21 @@ export function mapTenant(
   };
 }
 
+export function resolveTenantLocalizationDefaults(
+  tenantId: string,
+  settingsData: Record<string, unknown> | undefined
+): { timezone: string; currency: string; locale: string } {
+  if (!settingsData) {
+    return { timezone: 'UTC', currency: 'USD', locale: 'en-US' };
+  }
+  const mapped = mapSettings(tenantId, settingsData);
+  return {
+    timezone: mapped.timezone || 'UTC',
+    currency: mapped.currency || 'USD',
+    locale: mapped.locale || 'en-US',
+  };
+}
+
 export function mapSettings(
   tenantId: string,
   data: Record<string, unknown>
@@ -147,6 +167,27 @@ export function mapSettings(
   };
 }
 
+export function mapProductEntitlementVersions(
+  data: Record<string, unknown> | undefined
+): Record<string, number> {
+  const raw = data?.productEntitlementVersions;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const result: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (
+      typeof key === 'string' &&
+      typeof value === 'number' &&
+      Number.isInteger(value) &&
+      value >= 0
+    ) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
 export function mapSubscription(
   tenantId: string,
   data: Record<string, unknown>
@@ -160,11 +201,22 @@ export function mapSubscription(
     rawStatus === 'canceled'
       ? rawStatus
       : 'suspended';
+  const enabledProducts = Array.isArray(data.enabledProducts)
+    ? [
+        ...new Set(
+          data.enabledProducts
+            .filter((entry): entry is string => typeof entry === 'string')
+            .map((entry) => entry.trim().toLowerCase())
+            .filter(Boolean)
+        ),
+      ].sort()
+    : [];
   return {
     subscriptionId: 'current',
     tenantId,
     planCode: typeof data.planCode === 'string' ? data.planCode : 'starter',
     status,
+    enabledProducts,
     effectiveFrom: toIsoString(data.effectiveFrom),
     effectiveUntil: data.effectiveUntil
       ? toIsoString(data.effectiveUntil)
@@ -293,6 +345,7 @@ export function mapAuditLog(
 export type VerifiedTxTenantActor = {
   tenant: TenantRecord;
   subscription: TenantSubscriptionRecord | null;
+  productEntitlementVersions: Record<string, number>;
   membership: TenantMembershipRecord;
   role: TenantRoleRecord;
 };
@@ -392,6 +445,11 @@ export async function revalidateTenantActorInTransaction(
     membership,
     role,
     requiredPermission,
+    permissionLookup: {
+      isRegistered: isRegisteredTenantPermission,
+      getProductKey: getPermissionProductKey,
+      getOwnerEffectivePermissions,
+    },
   });
   if (!decision.allowed) {
     throw new ForbiddenException({
@@ -403,6 +461,9 @@ export async function revalidateTenantActorInTransaction(
   return {
     tenant: tenant!,
     subscription,
+    productEntitlementVersions: mapProductEntitlementVersions(
+      subSnap.exists ? (subSnap.data() as Record<string, unknown>) : undefined
+    ),
     membership: membership!,
     role: role!,
   };

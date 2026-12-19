@@ -4,7 +4,50 @@ import {
   pageMetadataSchema,
   resourceIdSchema,
 } from '../../common/api-schemas';
+import {
+  isValidIsoCurrency,
+  isValidLocale,
+  isValidTimeZone,
+} from '../../common/localization';
+import { isRegisteredProductKey } from '../access-control/access-policy';
 import { SUBSCRIPTION_STATUSES, TENANT_STATUSES } from './tenant.types';
+
+export const enabledProductsSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .toLowerCase()
+      .min(2)
+      .max(32)
+      .regex(/^[a-z][a-z0-9_-]{1,31}$/)
+      .refine(
+        isRegisteredProductKey,
+        'Contains an unknown or unregistered product key'
+      )
+  )
+  .max(20);
+
+export const ianaTimezoneSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(64)
+  .refine(isValidTimeZone, 'Must be a valid IANA timezone');
+
+export const isoCurrencySchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z]{3}$/)
+  .refine(isValidIsoCurrency, 'Must be a supported ISO-4217 currency code');
+
+export const bcp47LocaleSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(32)
+  .refine(isValidLocale, 'Must be a valid BCP-47 locale');
 
 export const tenantScopeSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tenant') }).strict(),
@@ -43,6 +86,7 @@ export const tenantSubscriptionSchema = z.object({
   tenantId: z.string(),
   planCode: z.string(),
   status: z.enum(SUBSCRIPTION_STATUSES),
+  enabledProducts: z.array(z.string()),
   effectiveFrom: z.string(),
   effectiveUntil: z.string().nullable(),
   updatedByUid: z.string(),
@@ -123,16 +167,12 @@ export const provisionTenantBodySchema = z
       .max(64)
       .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
     ownerEmail: z.string().trim().email().max(254),
-    timezone: z.string().trim().min(2).max(64).default('UTC'),
-    currency: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[A-Z]{3}$/)
-      .default('USD'),
-    locale: z.string().trim().min(2).max(32).default('en-US'),
+    timezone: ianaTimezoneSchema.default('UTC'),
+    currency: isoCurrencySchema.default('USD'),
+    locale: bcp47LocaleSchema.default('en-US'),
     planCode: z.string().trim().min(1).max(64).default('starter'),
     subscriptionStatus: z.enum(['trial', 'active']).default('trial'),
+    enabledProducts: enabledProductsSchema.default([]),
   })
   .strict();
 
@@ -164,6 +204,7 @@ export const subscriptionBodySchema = z
   .object({
     planCode: z.string().trim().min(1).max(64),
     status: z.enum(SUBSCRIPTION_STATUSES),
+    enabledProducts: enabledProductsSchema.optional(),
     effectiveUntil: z.string().datetime().nullable().optional(),
   })
   .strict();
@@ -215,14 +256,9 @@ export const tenantOverviewResponseSchema = z.object({
 export const patchTenantSettingsBodySchema = z
   .object({
     displayName: z.string().trim().min(2).max(120).optional(),
-    timezone: z.string().trim().min(2).max(64).optional(),
-    currency: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[A-Z]{3}$/)
-      .optional(),
-    locale: z.string().trim().min(2).max(32).optional(),
+    timezone: ianaTimezoneSchema.optional(),
+    currency: isoCurrencySchema.optional(),
+    locale: bcp47LocaleSchema.optional(),
   })
   .strict();
 

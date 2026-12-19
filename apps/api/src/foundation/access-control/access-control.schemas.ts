@@ -14,6 +14,7 @@ import {
 export const permissionCatalogEntrySchema = z.object({
   key: z.string(),
   scope: z.literal('tenant'),
+  productKey: z.string().nullable(),
   delegable: z.boolean(),
   description: z.string(),
 });

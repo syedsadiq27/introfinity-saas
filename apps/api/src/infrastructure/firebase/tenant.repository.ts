@@ -34,6 +34,7 @@ import {
   isActiveIdempotencyRecord,
   mapAuditLog,
   mapMembership,
+  mapProductEntitlementVersions,
   mapRole,
   mapSettings,
   mapSubscription,
@@ -65,6 +66,7 @@ export class TenantRepository {
     locale: string;
     planCode: string;
     subscriptionStatus: 'trial' | 'active';
+    enabledProducts?: string[];
     expiresInHours?: number;
     actorUid: string;
     requestId: string;
@@ -76,6 +78,13 @@ export class TenantRepository {
   }> {
     const normalizedEmail = input.ownerEmail.trim().toLowerCase();
     const normalizedSlug = input.slug.trim().toLowerCase();
+    const normalizedProducts = [
+      ...new Set(
+        (input.enabledProducts ?? [])
+          .map((p) => p.trim().toLowerCase())
+          .filter(Boolean)
+      ),
+    ].sort();
     const scopeHash = computeIdempotencyScopeHash({
       actorUid: input.actorUid,
       routeKey: 'POST:/v1/platform/tenants',
@@ -91,6 +100,7 @@ export class TenantRepository {
       locale: input.locale,
       planCode: input.planCode,
       subscriptionStatus: input.subscriptionStatus,
+      enabledProducts: normalizedProducts,
     });
 
     const idempotencyRef = this.firebase.firestore.doc(
@@ -177,6 +187,8 @@ export class TenantRepository {
         tenantId,
         planCode: input.planCode,
         status: input.subscriptionStatus,
+        enabledProducts: normalizedProducts,
+        productEntitlementVersions: {},
         effectiveFrom: now,
         effectiveUntil: null,
         updatedByUid: input.actorUid,
@@ -482,6 +494,7 @@ export class TenantRepository {
     tenantId: string;
     planCode: string;
     status: SubscriptionStatus;
+    enabledProducts?: string[];
     effectiveUntil?: string | null;
     actorUid: string;
     requestId: string;
@@ -522,11 +535,41 @@ export class TenantRepository {
         ? Timestamp.fromDate(new Date(input.effectiveUntil))
         : null;
 
+      const existingSubData = existingSubSnap.exists
+        ? (existingSubSnap.data() as Record<string, unknown>)
+        : undefined;
+      const previousEnabledProducts = existingSubData
+        ? mapSubscription(input.tenantId, existingSubData).enabledProducts
+        : [];
+      const nextEnabledProducts =
+        input.enabledProducts !== undefined
+          ? [
+              ...new Set(
+                input.enabledProducts
+                  .map((p) => p.trim().toLowerCase())
+                  .filter(Boolean)
+              ),
+            ].sort()
+          : previousEnabledProducts;
+
+      const nextVersions = {
+        ...mapProductEntitlementVersions(existingSubData),
+      };
+      const disabledProducts: string[] = [];
+      for (const prevProduct of previousEnabledProducts) {
+        if (!nextEnabledProducts.includes(prevProduct)) {
+          nextVersions[prevProduct] = (nextVersions[prevProduct] ?? 0) + 1;
+          disabledProducts.push(prevProduct);
+        }
+      }
+
       const updatedDoc = {
         subscriptionId: 'current',
         tenantId: input.tenantId,
         planCode: input.planCode,
         status: input.status,
+        enabledProducts: nextEnabledProducts,
+        productEntitlementVersions: nextVersions,
         effectiveFrom,
         effectiveUntil,
         updatedByUid: input.actorUid,
@@ -540,6 +583,9 @@ export class TenantRepository {
           ? String(existingSubSnap.get('status') ?? 'none')
           : 'none',
         newStatus: input.status,
+        enabledProducts: nextEnabledProducts.join(','),
+        disabledProducts:
+          disabledProducts.length > 0 ? disabledProducts.join(',') : null,
       };
       tx.set(
         this.firebase.firestore.doc(`platformAuditLogs/${platformAuditId}`),

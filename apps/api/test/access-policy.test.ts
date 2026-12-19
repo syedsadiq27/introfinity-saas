@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   evaluateCustomerSelfAccess,
   evaluatePairedDelegation,
+  FOUNDATION_PERMISSION_CATALOG,
   getPermissionCatalogResponse,
+  PermissionCatalogRegistry,
   scopeCovers,
   validateCustomRolePermissions,
 } from '../src/foundation/access-control/access-policy';
@@ -29,6 +31,7 @@ const ACTIVE_SUB: TenantSubscriptionRecord = {
   tenantId: 'ten-alpha',
   planCode: 'pro',
   status: 'active',
+  enabledProducts: [],
   effectiveFrom: '2026-01-01T00:00:00.000Z',
   effectiveUntil: null,
   updatedByUid: 'admin-1',
@@ -65,6 +68,150 @@ test('permission catalog rejects unknown, platform, and owner-only permissions f
     assert.equal(result.valid, false);
     assert.deepEqual(result.invalidKeys, [invalidKey]);
   }
+});
+
+test('PermissionCatalogRegistry enforces product entitlements, separation of registered/stored/effective permissions, and freezes after init', () => {
+  const registry = new PermissionCatalogRegistry(FOUNDATION_PERMISSION_CATALOG);
+
+  registry.register([
+    {
+      key: 'tenant:shared:read',
+      scope: 'tenant',
+      productKey: null,
+      delegable: true,
+      description: 'Read shared items',
+    },
+  ]);
+
+  registry.registerProduct('alpha', [
+    {
+      key: 'alpha:items:read',
+      scope: 'tenant',
+      delegable: true,
+      description: 'Read alpha items',
+    },
+  ]);
+
+  assert.equal(registry.isRegistered('tenant:shared:read'), true);
+  assert.equal(registry.isRegistered('alpha:items:read'), true);
+  assert.equal(registry.isRegisteredProductKey('alpha'), true);
+  assert.equal(registry.isRegisteredProductKey('unknown'), false);
+  assert.equal(registry.getPermissionProductKey('tenant:shared:read'), null);
+  assert.equal(registry.getPermissionProductKey('alpha:items:read'), 'alpha');
+  assert.equal(registry.getPermissionProductKey('unknown:perm'), undefined);
+
+  assert.equal(registry.isEntitled('tenant:shared:read', []), true);
+  assert.equal(registry.isEntitled('alpha:items:read', []), false);
+  assert.equal(registry.isEntitled('alpha:items:read', ['alpha']), true);
+  assert.equal(registry.isEntitled('unknown:perm', ['alpha']), false);
+
+  assert.equal(registry.isDelegable('alpha:items:read', []), false);
+  assert.equal(registry.isDelegable('alpha:items:read', ['alpha']), true);
+
+  assert.equal(
+    registry.getOwnerEffectivePermissions([]).includes('tenant:shared:read'),
+    true
+  );
+  assert.equal(
+    registry.getOwnerEffectivePermissions([]).includes('alpha:items:read'),
+    false
+  );
+  assert.equal(
+    registry
+      .getOwnerEffectivePermissions(['alpha'])
+      .includes('alpha:items:read'),
+    true
+  );
+
+  const storedRolePermissions = [
+    'tenant:shared:read',
+    'alpha:items:read',
+    'unknown:stale:perm',
+  ];
+  assert.deepEqual(
+    registry.filterEffectivePermissions(storedRolePermissions, []),
+    ['tenant:shared:read']
+  );
+  assert.deepEqual(
+    registry.filterEffectivePermissions(storedRolePermissions, ['alpha']),
+    ['alpha:items:read', 'tenant:shared:read']
+  );
+  assert.deepEqual(
+    registry
+      .listForProducts([])
+      .some((entry) => entry.key === 'alpha:items:read'),
+    false
+  );
+  assert.deepEqual(
+    registry
+      .listForProducts(['alpha'])
+      .some((entry) => entry.key === 'alpha:items:read'),
+    true
+  );
+
+  assert.throws(
+    () =>
+      registry.registerProduct('alpha', [
+        {
+          key: 'beta:mismatch:read',
+          scope: 'tenant',
+          delegable: true,
+          description: 'Mismatched productKey',
+        },
+      ]),
+    /must start with 'alpha:'/
+  );
+
+  assert.throws(
+    () =>
+      registry.register([
+        {
+          key: 'alpha:items:read',
+          scope: 'tenant',
+          productKey: 'alpha',
+          delegable: true,
+          description: 'Duplicate item read',
+        },
+      ]),
+    /Duplicate permission registration/
+  );
+
+  assert.throws(
+    () =>
+      registry.register([
+        {
+          key: 'platform:tenants:create',
+          scope: 'tenant',
+          productKey: null,
+          delegable: false,
+          description: 'Forbidden platform registration',
+        },
+      ]),
+    /Platform permissions cannot be registered/
+  );
+
+  registry.freeze();
+  assert.equal(registry.isFrozen(), true);
+  assert.throws(
+    () =>
+      registry.register([
+        {
+          key: 'alpha:items:write',
+          scope: 'tenant',
+          productKey: 'alpha',
+          delegable: true,
+          description: 'Late registration',
+        },
+      ]),
+    /frozen/
+  );
+
+  assert.equal(
+    registry
+      .getOwnerEffectivePermissions(['alpha'])
+      .some((key) => key.startsWith('platform:')),
+    false
+  );
 });
 
 test('evaluatePairedDelegation enforces paired permission-to-scope associations and blocks cross-branch combinations', async (t) => {

@@ -42,8 +42,31 @@ test('enforces backend module boundaries across apps/api/src', () => {
     if (rel.startsWith('foundation/')) {
       assert.doesNotMatch(
         content,
+        /from\s+['"][^'"]*(?:business|products)\//,
+        `Foundation file ${rel} must not import from business/ or products/`
+      );
+      assert.doesNotMatch(
+        content,
+        /['"]gym:/,
+        `Foundation file ${rel} must not contain gym-specific permission logic`
+      );
+      assert.doesNotMatch(
+        content,
+        /['"]tenant:branches:/,
+        `Foundation file ${rel} must not contain business branch permission logic`
+      );
+    }
+
+    if (rel.startsWith('business/')) {
+      assert.doesNotMatch(
+        content,
         /from\s+['"][^'"]*products\//,
-        `Foundation file ${rel} must not import from products/`
+        `Business file ${rel} must not import from products/`
+      );
+      assert.doesNotMatch(
+        content,
+        /['"]gym:/,
+        `Business file ${rel} must not contain gym-specific permission logic`
       );
     }
 
@@ -55,7 +78,7 @@ test('enforces backend module boundaries across apps/api/src', () => {
       );
     }
 
-    if (rel.endsWith('-policy.ts')) {
+    if (rel.endsWith('-policy.ts') || rel.endsWith('.policy.ts')) {
       assert.doesNotMatch(
         content,
         /from\s+['"](?:@nestjs\/|express)/,
@@ -98,6 +121,9 @@ test('enforces backend module boundaries across apps/api/src', () => {
     'foundation/tenants/invitations.controller.ts',
     'foundation/access-control/roles.controller.ts',
     'foundation/access-control/memberships.controller.ts',
+    'business/branches/branches.controller.ts',
+    'business/settings/business-settings.controller.ts',
+    'products/gym/gym-settings.controller.ts',
   ]) {
     const controllerContent = readFileSync(
       join(API_SRC, mutationController),
@@ -193,6 +219,7 @@ test('.env.example contains placeholders only and deny-all emulator rules are co
     'invitations:status:ASCENDING,createdAt:DESCENDING',
     'invitations:kind:ASCENDING,createdAt:DESCENDING',
     'invitations:kind:ASCENDING,status:ASCENDING,createdAt:DESCENDING',
+    'branches:status:ASCENDING,createdAt:DESCENDING',
   ]) {
     assert.ok(
       configured.has(required),

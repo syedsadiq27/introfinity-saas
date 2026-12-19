@@ -12,6 +12,9 @@ import {
 import { Timestamp } from 'firebase-admin/firestore';
 import {
   evaluatePairedDelegation,
+  getEffectiveRolePermissions,
+  getRequiredProductsForPermissions,
+  isPermissionEntitled,
   isSystemOwnerRoleId,
   normalizeScope,
   scopeCovers,
@@ -38,8 +41,10 @@ import {
   isActiveIdempotencyRecord,
   mapInvitationSummary,
   mapMembership,
+  mapProductEntitlementVersions,
   mapRole,
   mapScope,
+  mapSubscription,
   mapTenant,
   OWNERSHIP_TRANSFER_TTL_HOURS,
   paginateFilteredFirestoreQuery,
@@ -751,10 +756,25 @@ export class InvitationRepository {
         });
       }
 
+      const enabledProducts = actor.subscription?.enabledProducts ?? [];
+      const allTargetPermissionsEntitled = targetRole.permissions.every(
+        (perm) => isPermissionEntitled(perm, enabledProducts)
+      );
+      if (!allTargetPermissionsEntitled) {
+        throw new ForbiddenException({
+          code: 'PRODUCT_ENTITLEMENT_REQUIRED',
+          message:
+            'Target role grants permissions for products not enabled for this tenant',
+        });
+      }
+
       const delegation = evaluatePairedDelegation({
         actorGrants: [
           {
-            permissions: actor.role.permissions,
+            permissions: getEffectiveRolePermissions(
+              actor.role,
+              enabledProducts
+            ),
             scope: actor.membership.scope,
           },
         ],
@@ -769,6 +789,15 @@ export class InvitationRepository {
           code: 'FORBIDDEN',
           message: delegation.message,
         });
+      }
+
+      const requiredProducts = getRequiredProductsForPermissions(
+        targetRole.permissions
+      );
+      const entitlementVersions: Record<string, number> = {};
+      for (const productKey of requiredProducts) {
+        entitlementVersions[productKey] =
+          actor.productEntitlementVersions[productKey] ?? 0;
       }
 
       for (const existingDoc of duplicateInvitesSnap.docs) {
@@ -816,6 +845,7 @@ export class InvitationRepository {
           roleId: input.roleId,
           scope: normalizedScope,
           delegatedPermissions: [...targetRole.permissions],
+          entitlementVersions,
           tokenHash,
           status: 'pending',
           invitedByUid: input.actorUid,
@@ -1338,7 +1368,16 @@ export class InvitationRepository {
 
         return { replayed: false, body: responseBody };
       } else if (kind === 'staff') {
-        const subStatus = subSnap.exists ? subSnap.get('status') : null;
+        const subData = subSnap.exists
+          ? (subSnap.data() as Record<string, unknown>)
+          : undefined;
+        const subscription = subData
+          ? mapSubscription(tenantId, subData)
+          : null;
+        const enabledProducts = subscription?.enabledProducts ?? [];
+        const currentEntitlementVersions =
+          mapProductEntitlementVersions(subData);
+        const subStatus = subscription?.status ?? null;
         const targetRole = mapRole(
           tenantId,
           roleId,
@@ -1363,6 +1402,55 @@ export class InvitationRepository {
             message:
               'User already has an existing staff membership in this tenant',
           });
+        }
+
+        const delegatedSnapshot = Array.isArray(inviteData.delegatedPermissions)
+          ? inviteData.delegatedPermissions.filter(
+              (entry): entry is string => typeof entry === 'string'
+            )
+          : null;
+        if (
+          !targetRole.permissions.every((perm) =>
+            isPermissionEntitled(perm, enabledProducts)
+          ) ||
+          (delegatedSnapshot &&
+            !delegatedSnapshot.every((perm) =>
+              isPermissionEntitled(perm, enabledProducts)
+            ))
+        ) {
+          throw invalidInvitationError;
+        }
+
+        const rawIssuedVersions = inviteData.entitlementVersions;
+        const issuedVersions: Record<string, number> = {};
+        if (
+          rawIssuedVersions &&
+          typeof rawIssuedVersions === 'object' &&
+          !Array.isArray(rawIssuedVersions)
+        ) {
+          for (const [productKey, version] of Object.entries(
+            rawIssuedVersions as Record<string, unknown>
+          )) {
+            if (typeof version !== 'number' || !Number.isInteger(version)) {
+              throw invalidInvitationError;
+            }
+            issuedVersions[productKey] = version;
+            if ((currentEntitlementVersions[productKey] ?? 0) !== version) {
+              throw invalidInvitationError;
+            }
+          }
+        }
+        const requiredProducts = getRequiredProductsForPermissions([
+          ...targetRole.permissions,
+          ...(delegatedSnapshot ?? []),
+        ]);
+        for (const productKey of requiredProducts) {
+          const expectedVersion = issuedVersions[productKey] ?? 0;
+          if (
+            (currentEntitlementVersions[productKey] ?? 0) !== expectedVersion
+          ) {
+            throw invalidInvitationError;
+          }
         }
 
         const [inviterMembershipSnap, inviterUserSnap] = await Promise.all([
@@ -1406,7 +1494,10 @@ export class InvitationRepository {
         const delegationCheck = evaluatePairedDelegation({
           actorGrants: [
             {
-              permissions: inviterRole.permissions,
+              permissions: getEffectiveRolePermissions(
+                inviterRole,
+                enabledProducts
+              ),
               scope: inviterMembership.scope,
             },
           ],
@@ -1420,11 +1511,6 @@ export class InvitationRepository {
           throw invalidInvitationError;
         }
 
-        const delegatedSnapshot = Array.isArray(inviteData.delegatedPermissions)
-          ? inviteData.delegatedPermissions.filter(
-              (entry): entry is string => typeof entry === 'string'
-            )
-          : null;
         if (
           delegatedSnapshot &&
           targetRole.permissions.some(

@@ -216,6 +216,7 @@ export class PlatformTenantsController {
       tenantId,
       planCode: input.planCode,
       status: input.status,
+      enabledProducts: input.enabledProducts,
       effectiveUntil: input.effectiveUntil ?? null,
       actorUid: identity.uid,
       requestId: request.requestId ?? 'unknown',

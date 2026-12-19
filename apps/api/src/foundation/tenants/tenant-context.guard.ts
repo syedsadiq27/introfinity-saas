@@ -10,6 +10,11 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { TenantRepository } from '../../infrastructure/firebase/tenant.repository';
+import {
+  getOwnerEffectivePermissions,
+  getPermissionProductKey,
+  isRegisteredTenantPermission,
+} from '../access-control/access-policy';
 import { REQUIRE_FRESH_AUTH_KEY } from '../identity/auth.decorators';
 import { isFreshAuth } from '../identity/auth-policy';
 import type {
@@ -107,6 +112,11 @@ export class TenantContextGuard implements CanActivate {
       membership: loaded.membership,
       role: loaded.role,
       requiredPermission: requirement.permission,
+      permissionLookup: {
+        isRegistered: isRegisteredTenantPermission,
+        getProductKey: getPermissionProductKey,
+        getOwnerEffectivePermissions,
+      },
       allowOwnerWhenSuspendedOrCanceled:
         requirement.allowOwnerWhenSuspendedOrCanceled,
     });

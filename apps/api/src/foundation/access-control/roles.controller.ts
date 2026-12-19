@@ -65,11 +65,13 @@ export class RolesController {
     'Versioned backend tenant permission catalog'
   )
   @ApiStandardErrors([401, 403])
-  getPermissionCatalog(): {
+  getPermissionCatalog(@CurrentTenantContext() ctx: TenantRequestContext): {
     catalogVersion: number;
     permissions: readonly PermissionCatalogEntry[];
   } {
-    return getPermissionCatalogResponse();
+    return getPermissionCatalogResponse(
+      ctx.subscription?.enabledProducts ?? []
+    );
   }
 
   @Get('roles')

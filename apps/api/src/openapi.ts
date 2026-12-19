@@ -13,6 +13,19 @@ import type {
 } from '@nestjs/swagger/dist/interfaces/open-api-spec.interface';
 import type { z } from 'zod';
 import {
+  branchRecordSchema,
+  branchResponseSchema,
+  createBranchBodySchema,
+  listBranchesResponseSchema,
+  tenantLocalizationDefaultsSchema,
+  updateBranchBodySchema,
+} from './business/branches/branches.schemas';
+import {
+  businessSettingsRecordSchema,
+  businessSettingsResponseSchema,
+  patchBusinessSettingsBodySchema,
+} from './business/settings/business-settings.schemas';
+import {
   apiErrorEnvelopeSchema,
   pageMetadataSchema,
 } from './common/api-schemas';
@@ -74,6 +87,12 @@ import {
   livenessResponseSchema,
   readinessResponseSchema,
 } from './health/health.schemas';
+import {
+  gymReceiptSettingsSchema,
+  gymSettingsRecordSchema,
+  gymSettingsResponseSchema,
+  patchGymSettingsBodySchema,
+} from './products/gym/gym.schemas';
 
 const COMPONENT_SCHEMAS: ReadonlyArray<{
   name: string;
@@ -263,6 +282,63 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     schema: createStaffInvitationBodySchema,
     io: 'input',
   },
+  { name: 'BranchRecord', schema: branchRecordSchema, io: 'output' },
+  {
+    name: 'ListBranchesResponse',
+    schema: listBranchesResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'CreateBranchRequest',
+    schema: createBranchBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'UpdateBranchRequest',
+    schema: updateBranchBodySchema,
+    io: 'input',
+  },
+  { name: 'BranchResponse', schema: branchResponseSchema, io: 'output' },
+  {
+    name: 'TenantLocalizationDefaults',
+    schema: tenantLocalizationDefaultsSchema,
+    io: 'output',
+  },
+  {
+    name: 'BusinessSettingsRecord',
+    schema: businessSettingsRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'BusinessSettingsResponse',
+    schema: businessSettingsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'UpdateBusinessSettingsRequest',
+    schema: patchBusinessSettingsBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'GymReceiptSettings',
+    schema: gymReceiptSettingsSchema,
+    io: 'output',
+  },
+  {
+    name: 'GymSettingsRecord',
+    schema: gymSettingsRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'GymSettingsResponse',
+    schema: gymSettingsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'UpdateGymSettingsRequest',
+    schema: patchGymSettingsBodySchema,
+    io: 'input',
+  },
 ];
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
@@ -408,13 +484,68 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     path: '/v1/tenants/{tenantId}/invitations/{invitationId}/revoke',
     successStatus: '200',
   },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/branches',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/branches',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/branches/{branchId}',
+    successStatus: '200',
+  },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}/branches/{branchId}',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/branches/{branchId}/archive',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/branches/{branchId}/reactivate',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/business/settings',
+    successStatus: '200',
+  },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}/business/settings',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/gym/settings',
+    successStatus: '200',
+  },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}/gym/settings',
+    expectsBody: true,
+    successStatus: '200',
+  },
 ];
 
 export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
   const config = new DocumentBuilder()
     .setTitle('Multi-Tenant SaaS Foundation API')
     .setDescription(
-      'Versioned REST API for the multi-tenant SaaS foundation and Fast & Fit.'
+      'Versioned REST API for the multi-tenant SaaS foundation and product modules.'
     )
     .setVersion('1.0.0')
     .addBearerAuth(

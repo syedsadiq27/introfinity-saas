@@ -36,6 +36,7 @@ const BASE_SUB: TenantSubscriptionRecord = {
   tenantId: 'ten-1',
   planCode: 'starter',
   status: 'active',
+  enabledProducts: [],
   effectiveFrom: '2026-01-01T00:00:00.000Z',
   effectiveUntil: null,
   updatedByUid: 'admin-1',
@@ -329,6 +330,123 @@ test('isTenantRoutePath matches /v1/tenants routes strictly', () => {
   assert.equal(isTenantRoutePath('/v1/tenant'), false);
   assert.equal(isTenantRoutePath('/v1/platform/tenants'), false);
   assert.equal(isTenantRoutePath('/v1/invitations/accept'), false);
+});
+
+test('evaluateTenantAccess enforces 4-layer product entitlements, fail-closed unknown permissions, and never grants platform permissions', () => {
+  const registeredProductMap = new Map<string, string | null>([
+    ...FOUNDATION_TENANT_PERMISSIONS.map(
+      (p) => [p, null] as [string, string | null]
+    ),
+    ['tenant:branches:read', null],
+    ['product:settings:read', 'product'],
+  ]);
+  const permissionLookup = {
+    isRegistered: (permission: string) => registeredProductMap.has(permission),
+    getProductKey: (permission: string) => registeredProductMap.get(permission),
+    getOwnerEffectivePermissions: (enabledProducts: readonly string[]) =>
+      [...registeredProductMap.entries()]
+        .filter(
+          ([, productKey]) =>
+            productKey === null || enabledProducts.includes(productKey)
+        )
+        .map(([key]) => key),
+  };
+
+  const sharedOwnerDecision = evaluateTenantAccess({
+    tenant: BASE_TENANT,
+    subscription: { ...BASE_SUB, enabledProducts: [] },
+    membership: BASE_MEMBERSHIP,
+    role: OWNER_ROLE,
+    requiredPermission: 'tenant:branches:read',
+    permissionLookup,
+  });
+  assert.equal(sharedOwnerDecision.allowed, true);
+
+  const disabledProductOwnerDecision = evaluateTenantAccess({
+    tenant: BASE_TENANT,
+    subscription: { ...BASE_SUB, enabledProducts: [] },
+    membership: BASE_MEMBERSHIP,
+    role: OWNER_ROLE,
+    requiredPermission: 'product:settings:read',
+    permissionLookup,
+  });
+  assert.equal(disabledProductOwnerDecision.allowed, false);
+  if (!disabledProductOwnerDecision.allowed) {
+    assert.equal(
+      disabledProductOwnerDecision.code,
+      'PRODUCT_ENTITLEMENT_REQUIRED'
+    );
+  }
+
+  const productStaffRole: TenantRoleRecord = {
+    ...STAFF_ROLE,
+    permissions: ['tenant:settings:read', 'product:settings:read'],
+  };
+  const disabledProductStaffDecision = evaluateTenantAccess({
+    tenant: BASE_TENANT,
+    subscription: { ...BASE_SUB, enabledProducts: [] },
+    membership: { ...BASE_MEMBERSHIP, roleId: productStaffRole.roleId },
+    role: productStaffRole,
+    requiredPermission: 'product:settings:read',
+    permissionLookup,
+  });
+  assert.equal(disabledProductStaffDecision.allowed, false);
+  if (!disabledProductStaffDecision.allowed) {
+    assert.equal(
+      disabledProductStaffDecision.code,
+      'PRODUCT_ENTITLEMENT_REQUIRED'
+    );
+  }
+
+  const enabledProductOwnerDecision = evaluateTenantAccess({
+    tenant: BASE_TENANT,
+    subscription: { ...BASE_SUB, enabledProducts: ['product'] },
+    membership: BASE_MEMBERSHIP,
+    role: OWNER_ROLE,
+    requiredPermission: 'product:settings:read',
+    permissionLookup,
+  });
+  assert.equal(enabledProductOwnerDecision.allowed, true);
+
+  const enabledProductStaffDecision = evaluateTenantAccess({
+    tenant: BASE_TENANT,
+    subscription: { ...BASE_SUB, enabledProducts: ['product'] },
+    membership: { ...BASE_MEMBERSHIP, roleId: productStaffRole.roleId },
+    role: productStaffRole,
+    requiredPermission: 'product:settings:read',
+    permissionLookup,
+  });
+  assert.equal(enabledProductStaffDecision.allowed, true);
+
+  const staffWithoutStoredPermDecision = evaluateTenantAccess({
+    tenant: BASE_TENANT,
+    subscription: { ...BASE_SUB, enabledProducts: ['product'] },
+    membership: { ...BASE_MEMBERSHIP, roleId: STAFF_ROLE.roleId },
+    role: STAFF_ROLE,
+    requiredPermission: 'product:settings:read',
+    permissionLookup,
+  });
+  assert.equal(staffWithoutStoredPermDecision.allowed, false);
+
+  const unknownPermDecision = evaluateTenantAccess({
+    tenant: BASE_TENANT,
+    subscription: { ...BASE_SUB, enabledProducts: ['product'] },
+    membership: BASE_MEMBERSHIP,
+    role: OWNER_ROLE,
+    requiredPermission: 'unregistered:action:read',
+    permissionLookup,
+  });
+  assert.equal(unknownPermDecision.allowed, false);
+
+  const platformDecision = evaluateTenantAccess({
+    tenant: BASE_TENANT,
+    subscription: { ...BASE_SUB, enabledProducts: ['product'] },
+    membership: BASE_MEMBERSHIP,
+    role: OWNER_ROLE,
+    requiredPermission: 'platform:tenants:create',
+    permissionLookup,
+  });
+  assert.equal(platformDecision.allowed, false);
 });
 
 test('LocalNotificationAdapter fails closed in staging and production', async () => {

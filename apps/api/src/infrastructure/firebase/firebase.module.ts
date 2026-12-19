@@ -3,7 +3,10 @@ import type { AppEnv } from '../../config/env';
 import { NOTIFICATION_PORT } from '../../foundation/notifications/notification.port';
 import { LocalNotificationAdapter } from '../notifications/notification.adapter';
 import { AccessControlRepository } from './access-control.repository';
+import { BranchRepository } from './branch.repository';
+import { BusinessSettingsRepository } from './business-settings.repository';
 import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
+import { GymRepository } from './gym.repository';
 import { IdentityRepository } from './identity.repository';
 import { InvitationRepository } from './invitation.repository';
 import { TenantRepository } from './tenant.repository';
@@ -21,6 +24,9 @@ export class FirebaseModule {
         TenantRepository,
         AccessControlRepository,
         InvitationRepository,
+        BranchRepository,
+        BusinessSettingsRepository,
+        GymRepository,
         LocalNotificationAdapter,
         {
           provide: NOTIFICATION_PORT,
@@ -34,6 +40,9 @@ export class FirebaseModule {
         TenantRepository,
         AccessControlRepository,
         InvitationRepository,
+        BranchRepository,
+        BusinessSettingsRepository,
+        GymRepository,
         LocalNotificationAdapter,
         NOTIFICATION_PORT,
       ],
