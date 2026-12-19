@@ -1,6 +1,7 @@
 import { applyDecorators } from '@nestjs/common';
 import {
   ApiBody,
+  ApiConsumes,
   ApiHeader,
   ApiParam,
   ApiQuery,
@@ -66,6 +67,29 @@ export function ApiZodResponse(
     status,
     description,
     schema: { $ref: `#/components/schemas/${schemaName}` },
+  });
+}
+
+export function ApiBinaryImageBody(description: string) {
+  return applyDecorators(
+    ApiConsumes('image/jpeg', 'image/png', 'image/webp'),
+    ApiBody({
+      required: true,
+      description,
+      schema: { type: 'string', format: 'binary' },
+    })
+  );
+}
+
+export function ApiBinaryImageResponse(status: number, description: string) {
+  return ApiResponse({
+    status,
+    description,
+    content: {
+      'image/jpeg': { schema: { type: 'string', format: 'binary' } },
+      'image/png': { schema: { type: 'string', format: 'binary' } },
+      'image/webp': { schema: { type: 'string', format: 'binary' } },
+    },
   });
 }
 

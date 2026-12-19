@@ -1,10 +1,19 @@
 import { Module } from '@nestjs/common';
 import { BranchesController } from './branches/branches.controller';
 import { registerBusinessPermissions } from './business.permissions';
+import { CustomerLinksController } from './customers/customer-links.controller';
+import { CustomerSelfController } from './customers/customer-self.controller';
+import { CustomersController } from './customers/customers.controller';
 import { BusinessSettingsController } from './settings/business-settings.controller';
 
 @Module({
-  controllers: [BranchesController, BusinessSettingsController],
+  controllers: [
+    BranchesController,
+    BusinessSettingsController,
+    CustomerSelfController,
+    CustomersController,
+    CustomerLinksController,
+  ],
 })
 export class BusinessModule {
   static registerPermissions(): void {

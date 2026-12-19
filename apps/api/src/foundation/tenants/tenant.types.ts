@@ -130,6 +130,14 @@ export type TenantRequestContext = {
   subscriptionWarning: boolean;
 };
 
+export type CustomerSelfContext = {
+  tenant: TenantRecord;
+  subscription: TenantSubscriptionRecord | null;
+  customerId: string;
+  subscriptionWarning: boolean;
+};
+
 export type TenantAuthenticatedRequest = AuthenticatedRequest & {
   tenantContext?: TenantRequestContext;
+  customerSelfContext?: CustomerSelfContext;
 };

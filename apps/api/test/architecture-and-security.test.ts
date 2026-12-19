@@ -55,6 +55,11 @@ test('enforces backend module boundaries across apps/api/src', () => {
         /['"]tenant:branches:/,
         `Foundation file ${rel} must not contain business branch permission logic`
       );
+      assert.doesNotMatch(
+        content,
+        /['"]tenant:customers:/,
+        `Foundation file ${rel} must not contain business customer permission logic`
+      );
     }
 
     if (rel.startsWith('business/')) {
@@ -101,8 +106,8 @@ test('enforces backend module boundaries across apps/api/src', () => {
     ) {
       assert.match(
         content,
-        /@RequireTenantPermission\(/,
-        `Tenant controller ${rel} must declare @RequireTenantPermission`
+        /@Require(?:TenantPermission|CustomerSelfAccess)\(/,
+        `Tenant controller ${rel} must declare @RequireTenantPermission or @RequireCustomerSelfAccess`
       );
     }
   }
@@ -123,7 +128,10 @@ test('enforces backend module boundaries across apps/api/src', () => {
     'foundation/access-control/memberships.controller.ts',
     'business/branches/branches.controller.ts',
     'business/settings/business-settings.controller.ts',
+    'business/customers/customers.controller.ts',
+    'business/customers/customer-links.controller.ts',
     'products/gym/gym-settings.controller.ts',
+    'products/gym/gym-customers.controller.ts',
   ]) {
     const controllerContent = readFileSync(
       join(API_SRC, mutationController),
@@ -220,6 +228,14 @@ test('.env.example contains placeholders only and deny-all emulator rules are co
     'invitations:kind:ASCENDING,createdAt:DESCENDING',
     'invitations:kind:ASCENDING,status:ASCENDING,createdAt:DESCENDING',
     'branches:status:ASCENDING,createdAt:DESCENDING',
+    'customers:status:ASCENDING,createdAt:DESCENDING',
+    'customers:branchId:ASCENDING,createdAt:DESCENDING',
+    'customers:branchId:ASCENDING,status:ASCENDING,createdAt:DESCENDING',
+    'customers:phone:ASCENDING,createdAt:DESCENDING',
+    'customers:branchId:ASCENDING,phone:ASCENDING,createdAt:DESCENDING',
+    'customers:status:ASCENDING,phone:ASCENDING,createdAt:DESCENDING',
+    'customers:branchId:ASCENDING,status:ASCENDING,phone:ASCENDING,createdAt:DESCENDING',
+    'customerLinkInvitations:customerId:ASCENDING,status:ASCENDING',
   ]) {
     assert.ok(
       configured.has(required),

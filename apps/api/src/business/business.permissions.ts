@@ -19,6 +19,21 @@ export const BUSINESS_PERMISSION_ENTRIES: readonly PermissionCatalogEntry[] = [
     description:
       'Create, update, archive, or reactivate business branches within authorized scope',
   },
+  {
+    key: 'tenant:customers:read',
+    scope: 'tenant',
+    productKey: null,
+    delegable: true,
+    description: 'View business customers within authorized branch scope',
+  },
+  {
+    key: 'tenant:customers:write',
+    scope: 'tenant',
+    productKey: null,
+    delegable: true,
+    description:
+      'Create, update, archive, restore, manage photos, and manage portal identity links for business customers within authorized branch scope',
+  },
 ];
 
 export function registerBusinessPermissions(): void {

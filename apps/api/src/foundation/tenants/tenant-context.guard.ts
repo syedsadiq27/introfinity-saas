@@ -11,6 +11,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { TenantRepository } from '../../infrastructure/firebase/tenant.repository';
 import {
+  evaluateCustomerSelfAccess,
   getOwnerEffectivePermissions,
   getPermissionProductKey,
   isRegisteredTenantPermission,
@@ -18,6 +19,7 @@ import {
 import { REQUIRE_FRESH_AUTH_KEY } from '../identity/auth.decorators';
 import { isFreshAuth } from '../identity/auth-policy';
 import type {
+  CustomerSelfContext,
   TenantAuthenticatedRequest,
   TenantPermission,
   TenantRequestContext,
@@ -25,6 +27,7 @@ import type {
 import { evaluateTenantAccess, isTenantRoutePath } from './tenant-policy';
 
 export const TENANT_ACCESS_KEY = 'tenantAccessRequirement';
+export const CUSTOMER_SELF_ACCESS_KEY = 'customerSelfAccessRequirement';
 
 export type TenantAccessRequirement = {
   permission: TenantPermission;
@@ -41,6 +44,9 @@ export const RequireTenantPermission = (
       options?.allowOwnerWhenSuspendedOrCanceled ?? false,
   } satisfies TenantAccessRequirement);
 
+export const RequireCustomerSelfAccess = () =>
+  SetMetadata(CUSTOMER_SELF_ACCESS_KEY, true);
+
 export const CurrentTenantContext = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): TenantRequestContext => {
     const req = ctx.switchToHttp().getRequest<TenantAuthenticatedRequest>();
@@ -48,6 +54,16 @@ export const CurrentTenantContext = createParamDecorator(
       throw new Error('Resolved tenant context missing from request');
     }
     return req.tenantContext;
+  }
+);
+
+export const CurrentCustomerSelfContext = createParamDecorator(
+  (_data: unknown, ctx: ExecutionContext): CustomerSelfContext => {
+    const req = ctx.switchToHttp().getRequest<TenantAuthenticatedRequest>();
+    if (!req.customerSelfContext) {
+      throw new Error('Resolved customer self context missing from request');
+    }
+    return req.customerSelfContext;
   }
 );
 
@@ -66,12 +82,19 @@ export class TenantContextGuard implements CanActivate {
     const requestPath = `${request.baseUrl ?? ''}${request.path ?? ''}`;
     const isTenantPath = isTenantRoutePath(requestPath);
 
+    const isCustomerSelfAccess = Boolean(
+      this.reflector.getAllAndOverride<boolean>(CUSTOMER_SELF_ACCESS_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ])
+    );
     const requirement =
       this.reflector.getAllAndOverride<TenantAccessRequirement>(
         TENANT_ACCESS_KEY,
         [context.getHandler(), context.getClass()]
       );
-    if (!requirement) {
+
+    if (!requirement && !isCustomerSelfAccess) {
       if (isTenantPath) {
         throw new ForbiddenException({
           code: 'FORBIDDEN',
@@ -101,7 +124,33 @@ export class TenantContextGuard implements CanActivate {
       });
     }
 
-    // Resolve authoritative tenant-side records directly (never reverse discovery indexes).
+    if (isCustomerSelfAccess) {
+      const loaded = await this.tenantRepository.loadCustomerSelfContext(
+        tenantId,
+        request.identity.uid
+      );
+      const decision = evaluateCustomerSelfAccess({
+        tenant: loaded.tenant,
+        subscription: loaded.subscription,
+        customerLink: loaded.customerLink,
+        verifiedUid: request.identity.uid,
+      });
+      if (!decision.allowed) {
+        throw new ForbiddenException({
+          code: decision.code,
+          message: decision.message,
+        });
+      }
+
+      request.customerSelfContext = {
+        tenant: loaded.tenant!,
+        subscription: loaded.subscription,
+        customerId: decision.customerId,
+        subscriptionWarning: decision.subscriptionWarning,
+      };
+      return true;
+    }
+
     const loaded = await this.tenantRepository.loadTenantContext(
       tenantId,
       request.identity.uid
@@ -111,14 +160,14 @@ export class TenantContextGuard implements CanActivate {
       subscription: loaded.subscription,
       membership: loaded.membership,
       role: loaded.role,
-      requiredPermission: requirement.permission,
+      requiredPermission: requirement!.permission,
       permissionLookup: {
         isRegistered: isRegisteredTenantPermission,
         getProductKey: getPermissionProductKey,
         getOwnerEffectivePermissions,
       },
       allowOwnerWhenSuspendedOrCanceled:
-        requirement.allowOwnerWhenSuspendedOrCanceled,
+        requirement!.allowOwnerWhenSuspendedOrCanceled,
     });
 
     if (!decision.allowed) {

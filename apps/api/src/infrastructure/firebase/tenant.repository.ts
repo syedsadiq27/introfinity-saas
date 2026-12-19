@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Timestamp } from 'firebase-admin/firestore';
+import type { CustomerLinkRecord } from '../../foundation/access-control/access-policy';
 import type { InvitationNotification } from '../../foundation/notifications/notification.port';
 import {
   type AuditLogRecord,
@@ -679,6 +680,56 @@ export class TenantRepository {
           )
         : null,
     };
+  }
+
+  async loadCustomerSelfContext(
+    tenantId: string,
+    uid: string
+  ): Promise<{
+    tenant: TenantRecord | null;
+    subscription: TenantSubscriptionRecord | null;
+    customerLink: CustomerLinkRecord | null;
+  }> {
+    const db = this.firebase.firestore;
+    const [tenantSnap, subSnap, linkIndexSnap] = await Promise.all([
+      db.doc(`tenants/${tenantId}`).get(),
+      db.doc(`tenants/${tenantId}/subscriptions/current`).get(),
+      db.doc(`tenants/${tenantId}/customerLinksByUid/${uid}`).get(),
+    ]);
+
+    const tenant = tenantSnap.exists
+      ? mapTenant(tenantId, tenantSnap.data() as Record<string, unknown>)
+      : null;
+    const subscription = subSnap.exists
+      ? mapSubscription(tenantId, subSnap.data() as Record<string, unknown>)
+      : null;
+
+    let customerLink: CustomerLinkRecord | null = null;
+    if (linkIndexSnap.exists) {
+      const customerId = linkIndexSnap.get('customerId');
+      if (typeof customerId === 'string' && customerId.length > 0) {
+        const customerSnap = await db
+          .doc(`tenants/${tenantId}/customers/${customerId}`)
+          .get();
+        if (customerSnap.exists) {
+          const data = customerSnap.data() as Record<string, unknown>;
+          const linkedUid =
+            typeof data.linkedUid === 'string' && data.linkedUid.length > 0
+              ? data.linkedUid
+              : null;
+          const isActiveCustomer = data.status === 'active';
+          customerLink = {
+            customerId,
+            tenantId,
+            linkedUid,
+            status:
+              isActiveCustomer && linkedUid === uid ? 'active' : 'unlinked',
+          };
+        }
+      }
+    }
+
+    return { tenant, subscription, customerLink };
   }
 
   async getTenantSettings(

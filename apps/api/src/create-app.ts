@@ -1,6 +1,6 @@
-import 'reflect-metadata';
 import { type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { raw } from 'express';
 import { AppModule } from './app.module';
 import { ApiExceptionFilter } from './common/http-exception.filter';
 import { requestContextMiddleware } from './common/request-context.middleware';
@@ -14,6 +14,12 @@ export async function createApp(
   });
 
   app.setGlobalPrefix('v1');
+  app.use(
+    raw({
+      type: ['image/jpeg', 'image/png', 'image/webp'],
+      limit: '5mb',
+    })
+  );
   app.use(requestContextMiddleware);
   app.useGlobalFilters(new ApiExceptionFilter());
   app.enableCors({

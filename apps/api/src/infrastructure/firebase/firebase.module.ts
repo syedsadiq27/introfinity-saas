@@ -5,10 +5,13 @@ import { LocalNotificationAdapter } from '../notifications/notification.adapter'
 import { AccessControlRepository } from './access-control.repository';
 import { BranchRepository } from './branch.repository';
 import { BusinessSettingsRepository } from './business-settings.repository';
+import { CustomerRepository } from './customer.repository';
 import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
+import { GymCustomerProfileRepository } from './gym-customer-profile.repository';
 import { GymRepository } from './gym.repository';
 import { IdentityRepository } from './identity.repository';
 import { InvitationRepository } from './invitation.repository';
+import { PrivateStorageService } from './private-storage.service';
 import { TenantRepository } from './tenant.repository';
 
 @Global()
@@ -20,13 +23,16 @@ export class FirebaseModule {
       providers: [
         { provide: APP_ENV_TOKEN, useValue: env },
         FirebaseService,
+        PrivateStorageService,
         IdentityRepository,
         TenantRepository,
         AccessControlRepository,
         InvitationRepository,
         BranchRepository,
         BusinessSettingsRepository,
+        CustomerRepository,
         GymRepository,
+        GymCustomerProfileRepository,
         LocalNotificationAdapter,
         {
           provide: NOTIFICATION_PORT,
@@ -36,13 +42,16 @@ export class FirebaseModule {
       exports: [
         APP_ENV_TOKEN,
         FirebaseService,
+        PrivateStorageService,
         IdentityRepository,
         TenantRepository,
         AccessControlRepository,
         InvitationRepository,
         BranchRepository,
         BusinessSettingsRepository,
+        CustomerRepository,
         GymRepository,
+        GymCustomerProfileRepository,
         LocalNotificationAdapter,
         NOTIFICATION_PORT,
       ],

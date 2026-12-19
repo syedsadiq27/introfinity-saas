@@ -21,6 +21,19 @@ import {
   updateBranchBodySchema,
 } from './business/branches/branches.schemas';
 import {
+  acceptCustomerLinkBodySchema,
+  acceptCustomerLinkResponseSchema,
+  createCustomerBodySchema,
+  createCustomerLinkInvitationBodySchema,
+  customerLinkInvitationResponseSchema,
+  customerLinkInvitationSummarySchema,
+  customerRecordSchema,
+  customerResponseSchema,
+  listCustomersResponseSchema,
+  photoCropSchema,
+  updateCustomerBodySchema,
+} from './business/customers/customers.schemas';
+import {
   businessSettingsRecordSchema,
   businessSettingsResponseSchema,
   patchBusinessSettingsBodySchema,
@@ -88,9 +101,12 @@ import {
   readinessResponseSchema,
 } from './health/health.schemas';
 import {
+  gymCustomerProfileRecordSchema,
+  gymCustomerProfileResponseSchema,
   gymReceiptSettingsSchema,
   gymSettingsRecordSchema,
   gymSettingsResponseSchema,
+  patchGymCustomerProfileBodySchema,
   patchGymSettingsBodySchema,
 } from './products/gym/gym.schemas';
 
@@ -339,6 +355,68 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     schema: patchGymSettingsBodySchema,
     io: 'input',
   },
+  { name: 'PhotoCrop', schema: photoCropSchema, io: 'output' },
+  { name: 'CustomerRecord', schema: customerRecordSchema, io: 'output' },
+  {
+    name: 'ListCustomersResponse',
+    schema: listCustomersResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'CreateCustomerRequest',
+    schema: createCustomerBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'UpdateCustomerRequest',
+    schema: updateCustomerBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'CustomerResponse',
+    schema: customerResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'CustomerLinkInvitationSummary',
+    schema: customerLinkInvitationSummarySchema,
+    io: 'output',
+  },
+  {
+    name: 'CreateCustomerLinkInvitationRequest',
+    schema: createCustomerLinkInvitationBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'CustomerLinkInvitationResponse',
+    schema: customerLinkInvitationResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'AcceptCustomerLinkRequest',
+    schema: acceptCustomerLinkBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'AcceptCustomerLinkResponse',
+    schema: acceptCustomerLinkResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'GymCustomerProfileRecord',
+    schema: gymCustomerProfileRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'GymCustomerProfileResponse',
+    schema: gymCustomerProfileResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'UpdateGymCustomerProfileRequest',
+    schema: patchGymCustomerProfileBodySchema,
+    io: 'input',
+  },
 ];
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
@@ -348,6 +426,8 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
   path: string;
   public?: boolean;
   expectsBody?: boolean;
+  expectsBinaryBody?: boolean;
+  binaryResponse?: boolean;
   expectsIdempotencyKey?: boolean;
   successStatus: string;
 }> = [
@@ -539,6 +619,92 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     expectsBody: true,
     successStatus: '200',
   },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/customers/me',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/customers/me/photo',
+    binaryResponse: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/customers',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/customers',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/customers/{customerId}',
+    successStatus: '200',
+  },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}/customers/{customerId}',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/customers/{customerId}/archive',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/customers/{customerId}/restore',
+    successStatus: '200',
+  },
+  {
+    method: 'put',
+    path: '/v1/tenants/{tenantId}/customers/{customerId}/photo',
+    expectsBinaryBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/customers/{customerId}/photo',
+    binaryResponse: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/customers/{customerId}/link-invitation',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'delete',
+    path: '/v1/tenants/{tenantId}/customers/{customerId}/link',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/customer-links/accept',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/gym/customers/{customerId}/profile',
+    successStatus: '200',
+  },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}/gym/customers/{customerId}/profile',
+    expectsBody: true,
+    successStatus: '200',
+  },
 ];
 
 export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
@@ -719,6 +885,20 @@ export function validateOpenApiDocument(document: OpenAPIObject): void {
       }
     }
 
+    if (expected.expectsBinaryBody) {
+      const body =
+        op.requestBody && !('$ref' in op.requestBody) ? op.requestBody : null;
+      const hasImageMedia =
+        Boolean(body?.content?.['image/jpeg']?.schema) &&
+        Boolean(body?.content?.['image/png']?.schema) &&
+        Boolean(body?.content?.['image/webp']?.schema);
+      if (!hasImageMedia) {
+        issues.push(
+          `${key} is missing binary image requestBody schemas (image/jpeg, image/png, image/webp)`
+        );
+      }
+    }
+
     const successResp = op.responses?.[expected.successStatus];
     if (!successResp || '$ref' in successResp) {
       issues.push(
@@ -726,7 +906,17 @@ export function validateOpenApiDocument(document: OpenAPIObject): void {
       );
     } else {
       const respObj = successResp as ResponseObject;
-      if (!respObj.content?.['application/json']?.schema) {
+      if (expected.binaryResponse) {
+        const hasImageResp =
+          Boolean(respObj.content?.['image/jpeg']?.schema) &&
+          Boolean(respObj.content?.['image/png']?.schema) &&
+          Boolean(respObj.content?.['image/webp']?.schema);
+        if (!hasImageResp) {
+          issues.push(
+            `${key} response ${expected.successStatus} is missing binary image schemas`
+          );
+        }
+      } else if (!respObj.content?.['application/json']?.schema) {
         issues.push(
           `${key} response ${expected.successStatus} is missing application/json schema`
         );
