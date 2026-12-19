@@ -17,7 +17,7 @@ import type {
   TenantPermission,
   TenantRequestContext,
 } from './tenant.types';
-import { evaluateTenantAccess } from './tenant-policy';
+import { evaluateTenantAccess, isTenantRoutePath } from './tenant-policy';
 
 export const TENANT_ACCESS_KEY = 'tenantAccessRequirement';
 
@@ -55,22 +55,27 @@ export class TenantContextGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context
+      .switchToHttp()
+      .getRequest<TenantAuthenticatedRequest>();
+    const requestPath = `${request.baseUrl ?? ''}${request.path ?? ''}`;
+    const isTenantPath = isTenantRoutePath(requestPath);
+
     const requirement =
       this.reflector.getAllAndOverride<TenantAccessRequirement>(
         TENANT_ACCESS_KEY,
         [context.getHandler(), context.getClass()]
       );
-    // Fail closed if a tenant-scoped route omits explicit permission metadata.
     if (!requirement) {
-      throw new ForbiddenException({
-        code: 'FORBIDDEN',
-        message: 'Tenant endpoint requires explicit authorization metadata',
-      });
+      if (isTenantPath) {
+        throw new ForbiddenException({
+          code: 'FORBIDDEN',
+          message: 'Tenant endpoint requires explicit authorization metadata',
+        });
+      }
+      return true;
     }
 
-    const request = context
-      .switchToHttp()
-      .getRequest<TenantAuthenticatedRequest>();
     if (!request.identity) {
       throw new UnauthorizedException({
         code: 'UNAUTHENTICATED',

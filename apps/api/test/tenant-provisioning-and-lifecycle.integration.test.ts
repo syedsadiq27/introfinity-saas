@@ -7,6 +7,8 @@ import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import request from 'supertest';
 import { parseEnv } from '../src/config/env';
 import { createApp } from '../src/create-app';
+import { computeIdempotencyScopeHash } from '../src/foundation/tenants/tenant-policy';
+import { TenantRepository } from '../src/infrastructure/firebase/tenant.repository';
 import { LocalNotificationAdapter } from '../src/infrastructure/notifications/notification.adapter';
 import { seedSyntheticEmulator, SYNTHETIC_PASSWORD } from './seed';
 
@@ -694,6 +696,166 @@ test('Phase 3 tenant provisioning, idempotency, owner invite acceptance, lifecyc
           .set('Authorization', `Bearer ${recoveryOwnerToken}`)
           .expect(200);
         assert.ok(tenantAudit.body.data.length >= 4);
+      }
+    );
+
+    await t.test(
+      'platform tenant mutations revalidate actor status inside transactions, enforce idempotency expiration, check token revocation, and enforce multi-instance invitation rate limits',
+      async () => {
+        const tenantRepo = app.get(TenantRepository);
+
+        const assertForbidden = async (fn: () => Promise<unknown>) => {
+          await assert.rejects(
+            fn,
+            (err: unknown) =>
+              typeof err === 'object' &&
+              err !== null &&
+              'getStatus' in err &&
+              (err as { getStatus: () => number }).getStatus() === 403
+          );
+        };
+
+        await assertForbidden(() =>
+          tenantRepo.provisionTenant({
+            name: 'Unauthorized Gym',
+            slug: 'unauth-gym-check',
+            ownerEmail: 'unauth-owner@synthetic.example',
+            timezone: 'UTC',
+            currency: 'USD',
+            locale: 'en-US',
+            planCode: 'starter',
+            subscriptionStatus: 'trial',
+            actorUid: 'syn-non-platform-actor',
+            requestId: 'req-stale-prov',
+            idempotencyKey: 'idem-stale-prov',
+          })
+        );
+        await assertForbidden(() =>
+          tenantRepo.transitionTenantLifecycle({
+            tenantId: provisionedTenantId,
+            targetStatus: 'suspended',
+            reason: 'stale actor',
+            actorUid: 'syn-non-platform-actor',
+            requestId: 'req-stale-life',
+          })
+        );
+        await assertForbidden(() =>
+          tenantRepo.setTenantSubscription({
+            tenantId: provisionedTenantId,
+            planCode: 'pro',
+            status: 'active',
+            actorUid: 'syn-non-platform-actor',
+            requestId: 'req-stale-sub',
+          })
+        );
+        await assertForbidden(() =>
+          tenantRepo.issueOwnerInvitation({
+            tenantId: provisionedTenantId,
+            kind: 'owner_recovery',
+            recipientEmail: 'recover@synthetic.example',
+            verificationNote: 'ticket-1',
+            actorUid: 'syn-non-platform-actor',
+            requestId: 'req-stale-invite',
+            idempotencyKey: 'idem-stale-invite',
+          })
+        );
+
+        // Application-level idempotency expiration: an expired key may be reused with a new payload.
+        const expKey = 'prov-expiring-key-5a';
+        const firstExpRes = await request(app.getHttpServer())
+          .post('/v1/platform/tenants')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', expKey)
+          .send({
+            name: 'Expiry Test Gym 1',
+            slug: 'expiry-test-gym-1',
+            ownerEmail: 'exp1@synthetic.example',
+          })
+          .expect(201);
+
+        const scopeHash = computeIdempotencyScopeHash({
+          actorUid: 'syn-platform-admin',
+          routeKey: 'POST:/v1/platform/tenants',
+          scopeId: 'platform',
+          idempotencyKey: expKey,
+        });
+        await adminDb.doc(`idempotencyKeys/${scopeHash}`).update({
+          expiresAt: Timestamp.fromMillis(Date.now() - 10_000),
+        });
+
+        const secondExpRes = await request(app.getHttpServer())
+          .post('/v1/platform/tenants')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', expKey)
+          .send({
+            name: 'Expiry Test Gym 2',
+            slug: 'expiry-test-gym-2',
+            ownerEmail: 'exp2@synthetic.example',
+          })
+          .expect(201);
+        assert.notEqual(
+          secondExpRes.body.tenant.tenantId,
+          firstExpRes.body.tenant.tenantId
+        );
+
+        // POST /v1/invitations/accept enforces live Firebase token revocation checks.
+        await adminAuth.createUser({
+          uid: 'syn-revoked-invitee',
+          email: 'revoked-invitee@synthetic.example',
+          emailVerified: true,
+          password: SYNTHETIC_PASSWORD,
+        });
+        const revokedInviteeToken = await signIn(
+          'revoked-invitee@synthetic.example'
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        await adminAuth.revokeRefreshTokens('syn-revoked-invitee');
+
+        const revokedRes = await request(app.getHttpServer())
+          .post('/v1/invitations/accept')
+          .set('Authorization', `Bearer ${revokedInviteeToken}`)
+          .set('Idempotency-Key', 'accept-revoked-token')
+          .send({ token: '0123456789abcdef0123456789abcdef' })
+          .expect(401);
+        assert.equal(revokedRes.body.error.code, 'UNAUTHENTICATED');
+
+        // Multi-instance-safe Firestore rate limiting across two separate Nest app instances.
+        await adminAuth.createUser({
+          uid: 'syn-ratelimit-user',
+          email: 'ratelimit@synthetic.example',
+          emailVerified: true,
+          password: SYNTHETIC_PASSWORD,
+        });
+        const rateLimitToken = await signIn('ratelimit@synthetic.example');
+        const secondApp = await createApp(env);
+        await secondApp.init();
+        try {
+          for (let i = 0; i < 10; i++) {
+            await request(app.getHttpServer())
+              .post('/v1/invitations/accept')
+              .set('Authorization', `Bearer ${rateLimitToken}`)
+              .set('Idempotency-Key', `rl-a-${i}`)
+              .send({ token: '0123456789abcdef0123456789abcdef' })
+              .expect(403);
+          }
+          for (let i = 0; i < 10; i++) {
+            await request(secondApp.getHttpServer())
+              .post('/v1/invitations/accept')
+              .set('Authorization', `Bearer ${rateLimitToken}`)
+              .set('Idempotency-Key', `rl-b-${i}`)
+              .send({ token: '0123456789abcdef0123456789abcdef' })
+              .expect(403);
+          }
+          const limitedRes = await request(secondApp.getHttpServer())
+            .post('/v1/invitations/accept')
+            .set('Authorization', `Bearer ${rateLimitToken}`)
+            .set('Idempotency-Key', 'rl-exceeded')
+            .send({ token: '0123456789abcdef0123456789abcdef' })
+            .expect(429);
+          assert.equal(limitedRes.body.error.code, 'RATE_LIMITED');
+        } finally {
+          await secondApp.close();
+        }
       }
     );
   } finally {

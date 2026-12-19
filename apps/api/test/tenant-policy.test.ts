@@ -15,6 +15,7 @@ import {
   computeCanonicalRequestHash,
   evaluateTenantAccess,
   hashInvitationToken,
+  isTenantRoutePath,
   validateTenantLifecycleTransition,
 } from '../src/foundation/tenants/tenant-policy';
 import { LocalNotificationAdapter } from '../src/infrastructure/notifications/notification.adapter';
@@ -319,6 +320,15 @@ test('canonical request hash is key-order independent and token hash is SHA-256 
   });
   assert.equal(hashA, hashB);
   assert.match(hashInvitationToken('raw-secret-token'), /^[a-f0-9]{64}$/);
+});
+
+test('isTenantRoutePath matches /v1/tenants routes strictly', () => {
+  assert.equal(isTenantRoutePath('/v1/tenants'), true);
+  assert.equal(isTenantRoutePath('/v1/tenants/ten-1'), true);
+  assert.equal(isTenantRoutePath('/v1/tenants/ten-1/roles'), true);
+  assert.equal(isTenantRoutePath('/v1/tenant'), false);
+  assert.equal(isTenantRoutePath('/v1/platform/tenants'), false);
+  assert.equal(isTenantRoutePath('/v1/invitations/accept'), false);
 });
 
 test('LocalNotificationAdapter fails closed in staging and production', async () => {

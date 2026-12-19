@@ -7,7 +7,6 @@ import {
   Patch,
   Query,
   Req,
-  UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
@@ -26,7 +25,6 @@ import type {
 import {
   CurrentTenantContext,
   RequireTenantPermission,
-  TenantContextGuard,
 } from './tenant-context.guard';
 
 const patchSettingsBodySchema = z
@@ -52,7 +50,6 @@ const listTenantAuditQuerySchema = z.object({
 @ApiTags('tenants')
 @ApiBearerAuth('FirebaseBearerAuth')
 @Controller('tenants/:tenantId')
-@UseGuards(TenantContextGuard)
 export class TenantController {
   constructor(
     @Inject(TenantRepository)

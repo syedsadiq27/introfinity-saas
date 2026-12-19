@@ -10,13 +10,15 @@ import {
   Post,
   Query,
   Req,
-  UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { parseOrThrow } from '../../common/validation';
 import { AccessControlRepository } from '../../infrastructure/firebase/access-control.repository';
-import { CurrentIdentity } from '../identity/auth.decorators';
+import {
+  CurrentIdentity,
+  RequireRevocationCheck,
+} from '../identity/auth.decorators';
 import type { VerifiedIdentity } from '../identity/identity.types';
 import type {
   TenantAuthenticatedRequest,
@@ -26,7 +28,6 @@ import type {
 import {
   CurrentTenantContext,
   RequireTenantPermission,
-  TenantContextGuard,
 } from '../tenants/tenant-context.guard';
 import {
   getPermissionCatalogResponse,
@@ -63,7 +64,6 @@ const updateRoleBodySchema = z
 @ApiTags('tenant-rbac')
 @ApiBearerAuth('FirebaseBearerAuth')
 @Controller('tenants/:tenantId')
-@UseGuards(TenantContextGuard)
 export class RolesController {
   constructor(
     @Inject(AccessControlRepository)
@@ -107,6 +107,7 @@ export class RolesController {
 
   @Post('roles')
   @RequireTenantPermission('tenant:roles:write')
+  @RequireRevocationCheck()
   @ApiOperation({ summary: 'Create a custom tenant role' })
   async createRole(
     @CurrentIdentity() identity: VerifiedIdentity,
@@ -127,6 +128,7 @@ export class RolesController {
 
   @Patch('roles/:roleId')
   @RequireTenantPermission('tenant:roles:write')
+  @RequireRevocationCheck()
   @ApiOperation({
     summary: 'Update a custom tenant role (system owner role is immutable)',
   })
@@ -158,6 +160,7 @@ export class RolesController {
 
   @Delete('roles/:roleId')
   @RequireTenantPermission('tenant:roles:write')
+  @RequireRevocationCheck()
   @ApiOperation({ summary: 'Archive an unused custom tenant role' })
   async archiveRole(
     @CurrentIdentity() identity: VerifiedIdentity,

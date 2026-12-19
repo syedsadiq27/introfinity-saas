@@ -142,6 +142,10 @@ export function evaluateTenantAccess(params: {
   return { allowed: true, subscriptionWarning };
 }
 
+export function isTenantRoutePath(path: string): boolean {
+  return /^\/v1\/tenants(?:\/|$)/.test(path);
+}
+
 export function hashInvitationToken(rawToken: string): string {
   return createHash('sha256').update(rawToken).digest('hex');
 }

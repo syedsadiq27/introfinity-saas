@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { InvitationsController } from './invitations.controller';
 import {
   PlatformAuditController,
@@ -14,6 +15,6 @@ import { TenantContextGuard } from './tenant-context.guard';
     InvitationsController,
     TenantController,
   ],
-  providers: [TenantContextGuard],
+  providers: [{ provide: APP_GUARD, useClass: TenantContextGuard }],
 })
 export class TenantsModule {}

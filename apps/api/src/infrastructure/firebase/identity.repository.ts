@@ -267,13 +267,51 @@ export class IdentityRepository {
     };
   }
 
+  private async revalidatePlatformActorInTransaction(
+    tx: FirebaseFirestore.Transaction,
+    actorUid: string,
+    requiredPermission: PlatformPermission
+  ): Promise<void> {
+    const [actorUserSnap, actorAdminSnap] = await Promise.all([
+      tx.get(this.firebase.firestore.doc(`users/${actorUid}`)),
+      tx.get(this.firebase.firestore.doc(`platformAdmins/${actorUid}`)),
+    ]);
+
+    if (actorUserSnap.exists && actorUserSnap.get('status') === 'disabled') {
+      throw new ForbiddenException({
+        code: 'ACCOUNT_DISABLED',
+        message: 'User account is disabled',
+      });
+    }
+
+    if (!actorAdminSnap.exists) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Platform operator access is required',
+      });
+    }
+
+    const actorAdmin = mapPlatformAdmin(
+      actorUid,
+      actorAdminSnap.data() as Record<string, unknown>
+    );
+    if (
+      actorAdmin.status !== 'active' ||
+      !actorAdmin.permissions.includes(requiredPermission)
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Insufficient platform permissions',
+      });
+    }
+  }
+
   async upsertPlatformAdmin(input: {
     uid: string;
     permissions: PlatformPermission[];
     actorUid: string;
     requestId: string;
   }): Promise<PlatformAdminRecord> {
-    // Prevent self-escalation or self-demotion via the admin upsert endpoint.
     if (input.uid === input.actorUid) {
       throw new ForbiddenException({
         code: 'FORBIDDEN',
@@ -289,6 +327,12 @@ export class IdentityRepository {
     );
 
     return this.firebase.firestore.runTransaction(async (tx) => {
+      await this.revalidatePlatformActorInTransaction(
+        tx,
+        input.actorUid,
+        'platform:admins:manage'
+      );
+
       const activeAdmins = await tx.get(
         this.firebase.firestore
           .collection('platformAdmins')
@@ -379,6 +423,12 @@ export class IdentityRepository {
     );
 
     return this.firebase.firestore.runTransaction(async (tx) => {
+      await this.revalidatePlatformActorInTransaction(
+        tx,
+        input.actorUid,
+        'platform:admins:manage'
+      );
+
       const snap = await tx.get(adminRef);
       if (!snap.exists) {
         throw new NotFoundException({

@@ -12,6 +12,7 @@ import {
   IS_PUBLIC_KEY,
   PLATFORM_PERMISSION_KEY,
   REQUIRE_FRESH_AUTH_KEY,
+  REQUIRE_REVOCATION_CHECK_KEY,
 } from './auth.decorators';
 import { extractBearerToken, isPlatformRoutePath } from './auth-policy';
 import type {
@@ -54,12 +55,18 @@ export class FirebaseAuthGuard implements CanActivate {
         context.getClass(),
       ])
     );
+    const requiresRevocationCheck = Boolean(
+      this.reflector.getAllAndOverride<boolean>(REQUIRE_REVOCATION_CHECK_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ])
+    );
 
     const requestPath = `${request.baseUrl ?? ''}${request.path ?? ''}`;
-    // Enforce live Firebase revocation checks on platform paths and sensitive security mutations.
     const checkRevoked =
       Boolean(requiredPlatformPermissions?.length) ||
       requiresFreshAuth ||
+      requiresRevocationCheck ||
       isPlatformRoutePath(requestPath);
     const identity = await this.identityRepository.verifyIdToken(
       token,

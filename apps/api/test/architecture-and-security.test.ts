@@ -62,6 +62,44 @@ test('enforces backend module boundaries across apps/api/src', () => {
         `Platform controller ${rel} must declare @RequirePlatformPermission`
       );
     }
+
+    if (
+      /@Controller\(\s*['"]tenants\/:tenantId(?:\/[^'"]*)?['"]\s*\)/.test(
+        content
+      )
+    ) {
+      assert.match(
+        content,
+        /@RequireTenantPermission\(/,
+        `Tenant controller ${rel} must declare @RequireTenantPermission`
+      );
+    }
+  }
+
+  const tenantsModule = readFileSync(
+    join(API_SRC, 'foundation/tenants/tenants.module.ts'),
+    'utf8'
+  );
+  assert.match(
+    tenantsModule,
+    /provide:\s*APP_GUARD,\s*useClass:\s*TenantContextGuard/,
+    'TenantsModule must register TenantContextGuard globally as APP_GUARD'
+  );
+
+  for (const mutationController of [
+    'foundation/tenants/invitations.controller.ts',
+    'foundation/access-control/roles.controller.ts',
+    'foundation/access-control/memberships.controller.ts',
+  ]) {
+    const controllerContent = readFileSync(
+      join(API_SRC, mutationController),
+      'utf8'
+    );
+    assert.match(
+      controllerContent,
+      /@RequireRevocationCheck\(/,
+      `${mutationController} must enforce @RequireRevocationCheck on sensitive mutations`
+    );
   }
 });
 
@@ -116,4 +154,41 @@ test('.env.example contains placeholders only and deny-all emulator rules are co
   );
   assert.match(firestoreRules, /allow read, write: if false;/);
   assert.match(storageRules, /allow read, write: if false;/);
+
+  const indexes = JSON.parse(
+    readFileSync(
+      join(REPO_ROOT, 'infrastructure/emulator/firestore.indexes.json'),
+      'utf8'
+    )
+  ) as {
+    indexes: Array<{
+      collectionGroup: string;
+      queryScope: string;
+      fields: Array<{ fieldPath: string; order: string }>;
+    }>;
+  };
+  const signature = (entry: {
+    collectionGroup: string;
+    fields: Array<{ fieldPath: string; order: string }>;
+  }) =>
+    `${entry.collectionGroup}:${entry.fields.map((f) => `${f.fieldPath}:${f.order}`).join(',')}`;
+  const configured = new Set(indexes.indexes.map(signature));
+  for (const required of [
+    'tenants:status:ASCENDING,createdAt:DESCENDING',
+    'platformAuditLogs:tenantId:ASCENDING,createdAt:DESCENDING',
+    'auditLogs:action:ASCENDING,createdAt:DESCENDING',
+    'roles:status:ASCENDING,__name__:ASCENDING',
+    'memberships:roleId:ASCENDING,status:ASCENDING',
+    'memberships:status:ASCENDING,createdAt:DESCENDING',
+    'invitations:kind:ASCENDING,status:ASCENDING',
+    'invitations:recipientEmail:ASCENDING,status:ASCENDING',
+    'invitations:status:ASCENDING,createdAt:DESCENDING',
+    'invitations:kind:ASCENDING,createdAt:DESCENDING',
+    'invitations:kind:ASCENDING,status:ASCENDING,createdAt:DESCENDING',
+  ]) {
+    assert.ok(
+      configured.has(required),
+      `Missing required Firestore composite index: ${required}`
+    );
+  }
 });

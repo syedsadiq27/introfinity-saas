@@ -953,6 +953,198 @@ test('Phase 4 custom RBAC, paired permission-to-scope delegation, staff invitati
         assert.equal(auditRes.body.data.length, 1);
       }
     );
+
+    await t.test(
+      'scope-aware pagination hides out-of-scope cursors, non-owners cannot view owner invitations, duplicate removals conflict, and token revocation is enforced on RBAC mutations',
+      async () => {
+        // Seed a non-owner tenant-scoped inviter and an owner_recovery/ownership_transfer invitation record.
+        const inviteVisRoleRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/roles')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .send({
+            name: 'Staff Inviter Visibility Check',
+            permissions: [
+              'tenant:memberships:read',
+              'tenant:memberships:invite',
+              'tenant:roles:read',
+            ],
+          })
+          .expect(201);
+        const inviteVisRoleId = inviteVisRoleRes.body.role.roleId as string;
+
+        await adminDb.doc('tenants/ten-alpha/memberships/syn-vis-staff').set({
+          uid: 'syn-vis-staff',
+          tenantId: 'ten-alpha',
+          roleId: inviteVisRoleId,
+          status: 'active',
+          scope: { type: 'tenant' },
+          invitedByUid: 'syn-staff-branch-a',
+          createdAt: Timestamp.now(),
+          updatedAt: Timestamp.now(),
+        });
+        await adminAuth.createUser({
+          uid: 'syn-vis-staff',
+          email: 'vis-staff@synthetic.example',
+          emailVerified: true,
+          password: SYNTHETIC_PASSWORD,
+        });
+        const visStaffToken = await signIn('vis-staff@synthetic.example');
+
+        // Non-owner with tenant:memberships:invite must NOT see owner-level invitations.
+        const nonOwnerInvRes = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/invitations?limit=50')
+          .set('Authorization', `Bearer ${visStaffToken}`)
+          .expect(200);
+        assert.ok(
+          (
+            nonOwnerInvRes.body.data as Array<{
+              kind: string;
+              invitationId: string;
+            }>
+          ).every((inv) => inv.kind === 'staff'),
+          'Non-owner staff must only see staff invitations'
+        );
+
+        const ownerInvRes = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/invitations?limit=50')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .expect(200);
+        const transferInv = (
+          ownerInvRes.body.data as Array<{ kind: string; invitationId: string }>
+        ).find((inv) => inv.kind === 'ownership_transfer');
+        assert.ok(
+          transferInv,
+          'Owner should see ownership_transfer invitations'
+        );
+
+        // Non-owner supplying an owner invitation ID as pagination cursor is rejected (400).
+        await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/invitations?limit=5&cursor=${transferInv.invitationId}`
+          )
+          .set('Authorization', `Bearer ${visStaffToken}`)
+          .expect(400);
+
+        // Branch-scoped manager pagination: traverse pages cleanly without leaking foreign UIDs in nextCursor.
+        await adminDb
+          .doc('tenants/ten-alpha/memberships/syn-mgr-branch-a')
+          .update({
+            status: 'active',
+            roleId: inviteVisRoleId,
+            scope: { type: 'branches', branchIds: ['branch-a'] },
+          });
+        await adminDb
+          .doc('tenants/ten-alpha/memberships/syn-branch-a-extra')
+          .set({
+            uid: 'syn-branch-a-extra',
+            tenantId: 'ten-alpha',
+            roleId: cashierRoleId,
+            status: 'active',
+            scope: { type: 'branches', branchIds: ['branch-a'] },
+            invitedByUid: 'syn-staff-branch-a',
+            createdAt: Timestamp.fromMillis(Date.now() - 5000),
+            updatedAt: Timestamp.now(),
+          });
+
+        const collectedUids: string[] = [];
+        let cursor: string | null = null;
+        for (let page = 0; page < 10; page++) {
+          const url = cursor
+            ? `/v1/tenants/ten-alpha/memberships?limit=1&cursor=${cursor}`
+            : '/v1/tenants/ten-alpha/memberships?limit=1';
+          const pageRes = await request(app.getHttpServer())
+            .get(url)
+            .set('Authorization', `Bearer ${mgrAToken}`)
+            .expect(200);
+          for (const item of pageRes.body.data as Array<{ uid: string }>) {
+            collectedUids.push(item.uid);
+          }
+          if (pageRes.body.page.nextCursor) {
+            assert.notEqual(pageRes.body.page.nextCursor, 'syn-staff-branch-b');
+            assert.notEqual(pageRes.body.page.nextCursor, 'syn-staff-branch-a');
+          }
+          cursor = pageRes.body.page.nextCursor as string | null;
+          if (!cursor) {
+            break;
+          }
+        }
+        assert.equal(cursor, null);
+        assert.ok(collectedUids.includes('syn-mgr-branch-a'));
+        assert.ok(collectedUids.includes('syn-branch-a-extra'));
+        assert.ok(!collectedUids.includes('syn-staff-branch-b'));
+
+        // Supplying an out-of-scope member UID as cursor is rejected (400).
+        await request(app.getHttpServer())
+          .get(
+            '/v1/tenants/ten-alpha/memberships?limit=5&cursor=syn-staff-branch-b'
+          )
+          .set('Authorization', `Bearer ${mgrAToken}`)
+          .expect(400);
+
+        // Duplicate membership removal returns 409 and emits only one membership.removed audit event.
+        await request(app.getHttpServer())
+          .delete('/v1/tenants/ten-alpha/memberships/syn-branch-a-extra')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .expect(200);
+        await request(app.getHttpServer())
+          .delete('/v1/tenants/ten-alpha/memberships/syn-branch-a-extra')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .expect(409);
+
+        const removalAudits = await adminDb
+          .collection('tenants/ten-alpha/auditLogs')
+          .where('action', '==', 'membership.removed')
+          .get();
+        const extraRemovals = removalAudits.docs.filter(
+          (doc) => doc.get('targetId') === 'syn-branch-a-extra'
+        );
+        assert.equal(extraRemovals.length, 1);
+
+        // Sensitive tenant RBAC mutations enforce live token revocation checks.
+        await adminAuth.createUser({
+          uid: 'syn-revoked-role-editor',
+          email: 'revoked-role-editor@synthetic.example',
+          emailVerified: true,
+          password: SYNTHETIC_PASSWORD,
+        });
+        await adminDb
+          .doc('tenants/ten-alpha/memberships/syn-revoked-role-editor')
+          .set({
+            uid: 'syn-revoked-role-editor',
+            tenantId: 'ten-alpha',
+            roleId: 'owner',
+            status: 'active',
+            scope: { type: 'tenant' },
+            invitedByUid: 'syn-staff-branch-a',
+            createdAt: Timestamp.now(),
+            updatedAt: Timestamp.now(),
+          });
+        const revokedEditorToken = await signIn(
+          'revoked-role-editor@synthetic.example'
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        await adminAuth.revokeRefreshTokens('syn-revoked-role-editor');
+
+        const revokedRoleRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/roles')
+          .set('Authorization', `Bearer ${revokedEditorToken}`)
+          .send({
+            name: 'Should Not Create',
+            permissions: ['tenant:settings:read'],
+          })
+          .expect(401);
+        assert.equal(revokedRoleRes.body.error.code, 'UNAUTHENTICATED');
+
+        // Reconcile artificially drifted activeOwnerCount from authoritative activeOwnersSnap.
+        await adminDb.doc('tenants/ten-alpha').update({ activeOwnerCount: 99 });
+        await request(app.getHttpServer())
+          .delete('/v1/tenants/ten-alpha/memberships/syn-revoked-role-editor')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .expect(200);
+        const reconciledTenant = await adminDb.doc('tenants/ten-alpha').get();
+        assert.equal(reconciledTenant.get('activeOwnerCount'), 1);
+      }
+    );
   } finally {
     await app.close();
     await adminDb.terminate().catch(() => undefined);

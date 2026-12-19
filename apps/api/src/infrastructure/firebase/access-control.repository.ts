@@ -42,6 +42,20 @@ const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 const STAFF_INVITE_TTL_HOURS = 72;
 const OWNERSHIP_TRANSFER_TTL_HOURS = 24;
 
+function isActiveIdempotencyRecord(
+  snap: FirebaseFirestore.DocumentSnapshot,
+  nowMs: number
+): boolean {
+  if (!snap.exists) {
+    return false;
+  }
+  const expiresAt = snap.get('expiresAt');
+  if (expiresAt instanceof Timestamp && expiresAt.toMillis() <= nowMs) {
+    return false;
+  }
+  return true;
+}
+
 function toIsoString(value: unknown): string {
   if (value instanceof Timestamp) {
     return value.toDate().toISOString();
@@ -692,37 +706,78 @@ export class AccessControlRepository {
   }): Promise<{ items: TenantMembershipRecord[]; nextCursor: string | null }> {
     const tenantId = params.ctx.tenant.tenantId;
     const cappedLimit = Math.min(Math.max(params.limit, 1), 100);
-    let query = this.firebase.firestore.collection(
+    let baseQuery = this.firebase.firestore.collection(
       `tenants/${tenantId}/memberships`
     ) as FirebaseFirestore.CollectionReference | FirebaseFirestore.Query;
     if (params.status) {
-      query = query.where('status', '==', params.status);
+      baseQuery = baseQuery.where('status', '==', params.status);
     }
-    query = query.orderBy('createdAt', 'desc').limit(cappedLimit + 1);
+    baseQuery = baseQuery.orderBy('createdAt', 'desc');
+
+    let lastSeenSnap: FirebaseFirestore.DocumentSnapshot | undefined;
     if (params.cursor) {
       const cursorSnap = await this.firebase.firestore
         .doc(`tenants/${tenantId}/memberships/${params.cursor}`)
         .get();
-      if (cursorSnap.exists) {
-        query = query.startAfter(cursorSnap);
+      if (!cursorSnap.exists) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid pagination cursor',
+        });
+      }
+      const cursorRecord = mapMembership(
+        tenantId,
+        cursorSnap.id,
+        cursorSnap.data() as Record<string, unknown>
+      );
+      if (
+        (params.status && cursorRecord.status !== params.status) ||
+        !scopeCovers(params.ctx.membership.scope, cursorRecord.scope)
+      ) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid pagination cursor',
+        });
+      }
+      lastSeenSnap = cursorSnap;
+    }
+
+    const batchSize = Math.min(Math.max(cappedLimit * 2, 50), 200);
+    const matched: TenantMembershipRecord[] = [];
+    while (matched.length <= cappedLimit) {
+      let query = baseQuery.limit(batchSize);
+      if (lastSeenSnap) {
+        query = query.startAfter(lastSeenSnap);
+      }
+      const snap = await query.get();
+      if (snap.empty) {
+        break;
+      }
+      for (const doc of snap.docs) {
+        const member = mapMembership(
+          tenantId,
+          doc.id,
+          doc.data() as Record<string, unknown>
+        );
+        if (scopeCovers(params.ctx.membership.scope, member.scope)) {
+          matched.push(member);
+          if (matched.length > cappedLimit) {
+            break;
+          }
+        }
+      }
+      lastSeenSnap = snap.docs[snap.docs.length - 1];
+      if (snap.docs.length < batchSize) {
+        break;
       }
     }
 
-    const snap = await query.get();
-    const hasMore = snap.docs.length > cappedLimit;
-    const pageDocs = hasMore ? snap.docs.slice(0, cappedLimit) : snap.docs;
-    const lastDoc = pageDocs[pageDocs.length - 1];
-    const items = pageDocs
-      .map((doc) =>
-        mapMembership(tenantId, doc.id, doc.data() as Record<string, unknown>)
-      )
-      .filter((member) =>
-        scopeCovers(params.ctx.membership.scope, member.scope)
-      );
-
+    const hasMore = matched.length > cappedLimit;
+    const items = hasMore ? matched.slice(0, cappedLimit) : matched;
+    const lastItem = items[items.length - 1];
     return {
       items,
-      nextCursor: hasMore && lastDoc ? lastDoc.id : null,
+      nextCursor: hasMore && lastItem ? lastItem.uid : null,
     };
   }
 
@@ -914,10 +969,7 @@ export class AccessControlRepository {
       });
       if (ownerDelta !== 0) {
         tx.update(tenantRef, {
-          activeOwnerCount: Math.max(
-            0,
-            actor.tenant.activeOwnerCount + ownerDelta
-          ),
+          activeOwnerCount: Math.max(0, activeOwnersSnap.size + ownerDelta),
           updatedAt: now,
         });
       }
@@ -1008,6 +1060,12 @@ export class AccessControlRepository {
         input.targetUid,
         targetSnap.data() as Record<string, unknown>
       );
+      if (existing.status === 'removed') {
+        throw new ConflictException({
+          code: 'CONFLICT',
+          message: 'Staff membership is already removed',
+        });
+      }
       const targetRoleSnap = await tx.get(
         this.firebase.firestore.doc(
           `tenants/${tenantId}/roles/${existing.roleId}`
@@ -1061,7 +1119,7 @@ export class AccessControlRepository {
       tx.update(targetRef, { status: 'removed', updatedAt: now });
       if (wasActiveOwner) {
         tx.update(tenantRef, {
-          activeOwnerCount: Math.max(0, actor.tenant.activeOwnerCount - 1),
+          activeOwnerCount: Math.max(0, activeOwnersSnap.size - 1),
           updatedAt: now,
         });
       }
@@ -1198,7 +1256,8 @@ export class AccessControlRepository {
             : Promise.resolve(null),
         ]);
 
-      if (idempotencySnap.exists) {
+      const now = Timestamp.now();
+      if (isActiveIdempotencyRecord(idempotencySnap, now.toMillis())) {
         if (idempotencySnap.get('requestHash') !== requestHash) {
           throw new ConflictException({
             code: 'IDEMPOTENCY_CONFLICT',
@@ -1245,8 +1304,6 @@ export class AccessControlRepository {
         });
       }
 
-      const now = Timestamp.now();
-      // Prevent concurrent conflicting ownership transfers by allowing at most one active pending transfer.
       for (const pendingDoc of pendingTransfersSnap.docs) {
         const exp = pendingDoc.get('expiresAt');
         if (exp instanceof Timestamp && exp.toMillis() > now.toMillis()) {
@@ -1372,44 +1429,94 @@ export class AccessControlRepository {
   }): Promise<{ items: OwnerInvitationSummary[]; nextCursor: string | null }> {
     const tenantId = params.ctx.tenant.tenantId;
     const cappedLimit = Math.min(Math.max(params.limit, 1), 100);
-    let query = this.firebase.firestore.collection(
+    const isOwner =
+      params.ctx.role.isSystem && params.ctx.role.roleId === OWNER_ROLE_ID;
+
+    let baseQuery = this.firebase.firestore.collection(
       `tenants/${tenantId}/invitations`
     ) as FirebaseFirestore.CollectionReference | FirebaseFirestore.Query;
-    if (params.status) {
-      query = query.where('status', '==', params.status);
+    if (!isOwner) {
+      baseQuery = baseQuery.where('kind', '==', 'staff');
     }
-    query = query.orderBy('createdAt', 'desc').limit(cappedLimit + 1);
+    if (params.status) {
+      baseQuery = baseQuery.where('status', '==', params.status);
+    }
+    baseQuery = baseQuery.orderBy('createdAt', 'desc');
+
+    let lastSeenSnap: FirebaseFirestore.DocumentSnapshot | undefined;
     if (params.cursor) {
       const cursorSnap = await this.firebase.firestore
         .doc(`tenants/${tenantId}/invitations/${params.cursor}`)
         .get();
-      if (cursorSnap.exists) {
-        query = query.startAfter(cursorSnap);
+      if (!cursorSnap.exists) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid pagination cursor',
+        });
       }
+      const cursorRecord = mapInvitationSummary(
+        tenantId,
+        cursorSnap.id,
+        cursorSnap.data() as Record<string, unknown>
+      );
+      if (
+        (!isOwner && cursorRecord.kind !== 'staff') ||
+        (params.status && cursorRecord.status !== params.status) ||
+        !scopeCovers(
+          params.ctx.membership.scope,
+          cursorRecord.scope ?? { type: 'tenant' }
+        )
+      ) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid pagination cursor',
+        });
+      }
+      lastSeenSnap = cursorSnap;
     }
 
-    const snap = await query.get();
-    const hasMore = snap.docs.length > cappedLimit;
-    const pageDocs = hasMore ? snap.docs.slice(0, cappedLimit) : snap.docs;
-    const lastDoc = pageDocs[pageDocs.length - 1];
-    const items = pageDocs
-      .map((doc) =>
-        mapInvitationSummary(
+    const batchSize = Math.min(Math.max(cappedLimit * 2, 50), 200);
+    const matched: OwnerInvitationSummary[] = [];
+    while (matched.length <= cappedLimit) {
+      let query = baseQuery.limit(batchSize);
+      if (lastSeenSnap) {
+        query = query.startAfter(lastSeenSnap);
+      }
+      const snap = await query.get();
+      if (snap.empty) {
+        break;
+      }
+      for (const doc of snap.docs) {
+        const inv = mapInvitationSummary(
           tenantId,
           doc.id,
           doc.data() as Record<string, unknown>
-        )
-      )
-      .filter((inv) =>
-        scopeCovers(
-          params.ctx.membership.scope,
-          inv.scope ?? { type: 'tenant' }
-        )
-      );
+        );
+        if (
+          (isOwner || inv.kind === 'staff') &&
+          scopeCovers(
+            params.ctx.membership.scope,
+            inv.scope ?? { type: 'tenant' }
+          )
+        ) {
+          matched.push(inv);
+          if (matched.length > cappedLimit) {
+            break;
+          }
+        }
+      }
+      lastSeenSnap = snap.docs[snap.docs.length - 1];
+      if (snap.docs.length < batchSize) {
+        break;
+      }
+    }
 
+    const hasMore = matched.length > cappedLimit;
+    const items = hasMore ? matched.slice(0, cappedLimit) : matched;
+    const lastItem = items[items.length - 1];
     return {
       items,
-      nextCursor: hasMore && lastDoc ? lastDoc.id : null,
+      nextCursor: hasMore && lastItem ? lastItem.invitationId : null,
     };
   }
 
@@ -1475,7 +1582,8 @@ export class AccessControlRepository {
           ),
         ]);
 
-      if (idempotencySnap.exists) {
+      const now = Timestamp.now();
+      if (isActiveIdempotencyRecord(idempotencySnap, now.toMillis())) {
         if (idempotencySnap.get('requestHash') !== requestHash) {
           throw new ConflictException({
             code: 'IDEMPOTENCY_CONFLICT',
@@ -1530,8 +1638,6 @@ export class AccessControlRepository {
         });
       }
 
-      const now = Timestamp.now();
-      // Deterministic duplicate-invitation policy: reject if an unexpired pending staff invitation exists.
       for (const existingDoc of duplicateInvitesSnap.docs) {
         if (existingDoc.get('kind') !== 'staff') {
           continue;

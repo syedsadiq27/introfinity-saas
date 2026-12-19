@@ -13,7 +13,6 @@ import {
   Post,
   Query,
   Req,
-  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -24,7 +23,11 @@ import {
 import { z } from 'zod';
 import { parseOrThrow } from '../../common/validation';
 import { AccessControlRepository } from '../../infrastructure/firebase/access-control.repository';
-import { CurrentIdentity, RequireFreshAuth } from '../identity/auth.decorators';
+import {
+  CurrentIdentity,
+  RequireFreshAuth,
+  RequireRevocationCheck,
+} from '../identity/auth.decorators';
 import type { VerifiedIdentity } from '../identity/identity.types';
 import {
   NOTIFICATION_PORT,
@@ -39,7 +42,6 @@ import type {
 import {
   CurrentTenantContext,
   RequireTenantPermission,
-  TenantContextGuard,
 } from '../tenants/tenant-context.guard';
 
 const idParamSchema = z
@@ -113,7 +115,6 @@ const createStaffInvitationBodySchema = z
 @ApiTags('tenant-memberships')
 @ApiBearerAuth('FirebaseBearerAuth')
 @Controller('tenants/:tenantId')
-@UseGuards(TenantContextGuard)
 export class MembershipsController {
   constructor(
     @Inject(AccessControlRepository)
@@ -151,6 +152,7 @@ export class MembershipsController {
 
   @Patch('memberships/:uid')
   @RequireTenantPermission('tenant:memberships:write')
+  @RequireRevocationCheck()
   @ApiOperation({
     summary: 'Update staff role, scope, or suspend/reactivate membership',
   })
@@ -187,6 +189,7 @@ export class MembershipsController {
 
   @Delete('memberships/:uid')
   @RequireTenantPermission('tenant:memberships:write')
+  @RequireRevocationCheck()
   @ApiOperation({ summary: 'Remove a staff membership from the tenant' })
   async removeMembership(
     @CurrentIdentity() identity: VerifiedIdentity,
@@ -207,6 +210,7 @@ export class MembershipsController {
   @Post('ownership/transfer')
   @RequireTenantPermission('tenant:ownership:transfer')
   @RequireFreshAuth()
+  @RequireRevocationCheck()
   @ApiHeader({ name: 'Idempotency-Key', required: true })
   @ApiOperation({
     summary:
@@ -270,6 +274,7 @@ export class MembershipsController {
 
   @Post('invitations')
   @RequireTenantPermission('tenant:memberships:invite')
+  @RequireRevocationCheck()
   @ApiHeader({ name: 'Idempotency-Key', required: true })
   @ApiOperation({
     summary: 'Create and dispatch a staff invitation via NotificationPort',
@@ -307,6 +312,7 @@ export class MembershipsController {
   @Post('invitations/:invitationId/revoke')
   @HttpCode(HttpStatus.OK)
   @RequireTenantPermission('tenant:memberships:invite')
+  @RequireRevocationCheck()
   @ApiOperation({ summary: 'Revoke a pending tenant staff invitation' })
   async revokeStaffInvitation(
     @CurrentIdentity() identity: VerifiedIdentity,

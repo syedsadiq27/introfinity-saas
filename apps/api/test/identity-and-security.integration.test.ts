@@ -7,6 +7,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import request from 'supertest';
 import { parseEnv } from '../src/config/env';
 import { createApp } from '../src/create-app';
+import { IdentityRepository } from '../src/infrastructure/firebase/identity.repository';
 import { seedSyntheticEmulator, SYNTHETIC_PASSWORD } from './seed';
 
 const PROJECT_ID = 'demo-fast-and-fit';
@@ -301,7 +302,7 @@ test('Phase 2 global identity, profile allowlist, platform authorization, revoca
         ]);
 
         const statuses = [resA.status, resB.status].sort();
-        assert.deepEqual(statuses, [201, 409]);
+        assert.deepEqual(statuses, [201, 403]);
 
         // Restore syn-platform-admin as active manager for subsequent subtests.
         const activeAdmins = await adminDb
@@ -406,6 +407,40 @@ test('Phase 2 global identity, profile allowlist, platform authorization, revoca
         assert.equal(
           untrusted.headers['access-control-allow-origin'],
           undefined
+        );
+      }
+    );
+
+    await t.test(
+      'platform admin mutations revalidate actor status and permissions inside the transaction',
+      async () => {
+        const identityRepo = app.get(IdentityRepository);
+        await assert.rejects(
+          () =>
+            identityRepo.upsertPlatformAdmin({
+              uid: 'syn-tenant-a-owner',
+              permissions: ['platform:tenants:read'],
+              actorUid: 'syn-revoked-non-admin',
+              requestId: 'req-stale-platform-upsert',
+            }),
+          (err: unknown) =>
+            typeof err === 'object' &&
+            err !== null &&
+            'getStatus' in err &&
+            (err as { getStatus: () => number }).getStatus() === 403
+        );
+        await assert.rejects(
+          () =>
+            identityRepo.revokePlatformAdmin({
+              uid: 'syn-platform-admin',
+              actorUid: 'syn-revoked-non-admin',
+              requestId: 'req-stale-platform-revoke',
+            }),
+          (err: unknown) =>
+            typeof err === 'object' &&
+            err !== null &&
+            'getStatus' in err &&
+            (err as { getStatus: () => number }).getStatus() === 403
         );
       }
     );

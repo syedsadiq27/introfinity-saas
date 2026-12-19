@@ -12,6 +12,7 @@ import type {
 export const IS_PUBLIC_KEY = 'isPublic';
 export const PLATFORM_PERMISSION_KEY = 'platformPermissions';
 export const REQUIRE_FRESH_AUTH_KEY = 'requireFreshAuth';
+export const REQUIRE_REVOCATION_CHECK_KEY = 'requireRevocationCheck';
 
 export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
 
@@ -20,6 +21,9 @@ export const RequirePlatformPermission = (
 ) => SetMetadata(PLATFORM_PERMISSION_KEY, permissions);
 
 export const RequireFreshAuth = () => SetMetadata(REQUIRE_FRESH_AUTH_KEY, true);
+
+export const RequireRevocationCheck = () =>
+  SetMetadata(REQUIRE_REVOCATION_CHECK_KEY, true);
 
 export const CurrentIdentity = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): VerifiedIdentity => {

@@ -3,7 +3,6 @@ import {
   Controller,
   Headers,
   HttpCode,
-  HttpException,
   HttpStatus,
   Inject,
   Post,
@@ -21,7 +20,10 @@ import {
   type AcceptInvitationResponse,
   TenantRepository,
 } from '../../infrastructure/firebase/tenant.repository';
-import { CurrentIdentity } from '../identity/auth.decorators';
+import {
+  CurrentIdentity,
+  RequireRevocationCheck,
+} from '../identity/auth.decorators';
 import type {
   AuthenticatedRequest,
   VerifiedIdentity,
@@ -39,42 +41,18 @@ const acceptInvitationBodySchema = z
   })
   .strict();
 
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_ATTEMPTS = 20;
-
 @ApiTags('invitations')
 @ApiBearerAuth('FirebaseBearerAuth')
 @Controller('invitations')
 export class InvitationsController {
-  private readonly attemptTimestamps = new Map<string, number[]>();
-
   constructor(
     @Inject(TenantRepository)
     private readonly tenantRepository: TenantRepository
   ) {}
 
-  private enforceRateLimit(uid: string): void {
-    const now = Date.now();
-    const cutoff = now - RATE_LIMIT_WINDOW_MS;
-    const recent = (this.attemptTimestamps.get(uid) ?? []).filter(
-      (timestamp) => timestamp > cutoff
-    );
-    if (recent.length >= RATE_LIMIT_MAX_ATTEMPTS) {
-      this.attemptTimestamps.set(uid, recent);
-      throw new HttpException(
-        {
-          code: 'RATE_LIMITED',
-          message: 'Too many invitation acceptance attempts; retry later',
-        },
-        HttpStatus.TOO_MANY_REQUESTS
-      );
-    }
-    recent.push(now);
-    this.attemptTimestamps.set(uid, recent);
-  }
-
   @Post('accept')
   @HttpCode(HttpStatus.OK)
+  @RequireRevocationCheck()
   @ApiHeader({ name: 'Idempotency-Key', required: true })
   @ApiOperation({
     summary: 'Accept an expiring single-use invitation using its raw token',
@@ -85,7 +63,7 @@ export class InvitationsController {
     @Headers('idempotency-key') rawIdempotencyKey: string | undefined,
     @Body() rawBody: unknown
   ): Promise<AcceptInvitationResponse> {
-    this.enforceRateLimit(identity.uid);
+    await this.tenantRepository.enforceInvitationAcceptRateLimit(identity.uid);
     const idempotencyKey = parseOrThrow(
       idempotencyKeySchema,
       rawIdempotencyKey,

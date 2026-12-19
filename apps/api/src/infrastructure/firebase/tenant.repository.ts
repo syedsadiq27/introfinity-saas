@@ -2,6 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import {
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   NotFoundException,
@@ -11,7 +13,11 @@ import {
   evaluatePairedDelegation,
   isSystemOwnerRoleId,
 } from '../../foundation/access-control/access-policy';
-import type { VerifiedIdentity } from '../../foundation/identity/identity.types';
+import {
+  PLATFORM_PERMISSIONS,
+  type PlatformPermission,
+  type VerifiedIdentity,
+} from '../../foundation/identity/identity.types';
 import type { InvitationNotification } from '../../foundation/notifications/notification.port';
 import {
   type AuditLogRecord,
@@ -39,6 +45,24 @@ import { FirebaseService } from './firebase.service';
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_INVITE_TTL_HOURS = 72;
+const INVITATION_ACCEPT_RATE_LIMIT_WINDOW_MS = 60_000;
+const INVITATION_ACCEPT_RATE_LIMIT_MAX_ATTEMPTS = 20;
+const RATE_LIMIT_RECORD_TTL_MS = 5 * 60_000;
+const PLATFORM_PERMISSION_SET = new Set<string>(PLATFORM_PERMISSIONS);
+
+function isActiveIdempotencyRecord(
+  snap: FirebaseFirestore.DocumentSnapshot,
+  nowMs: number
+): boolean {
+  if (!snap.exists) {
+    return false;
+  }
+  const expiresAt = snap.get('expiresAt');
+  if (expiresAt instanceof Timestamp && expiresAt.toMillis() <= nowMs) {
+    return false;
+  }
+  return true;
+}
 
 function toIsoString(value: unknown): string {
   if (value instanceof Timestamp) {
@@ -232,6 +256,86 @@ export class TenantRepository {
     @Inject(FirebaseService) private readonly firebase: FirebaseService
   ) {}
 
+  private async revalidatePlatformActorInTransaction(
+    tx: FirebaseFirestore.Transaction,
+    actorUid: string,
+    requiredPermission: PlatformPermission
+  ): Promise<void> {
+    const [actorUserSnap, actorAdminSnap] = await Promise.all([
+      tx.get(this.firebase.firestore.doc(`users/${actorUid}`)),
+      tx.get(this.firebase.firestore.doc(`platformAdmins/${actorUid}`)),
+    ]);
+
+    if (actorUserSnap.exists && actorUserSnap.get('status') === 'disabled') {
+      throw new ForbiddenException({
+        code: 'ACCOUNT_DISABLED',
+        message: 'User account is disabled',
+      });
+    }
+
+    if (!actorAdminSnap.exists) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Platform operator access is required',
+      });
+    }
+
+    const rawPermissions = actorAdminSnap.get('permissions');
+    const permissions = Array.isArray(rawPermissions)
+      ? rawPermissions.filter(
+          (entry): entry is PlatformPermission =>
+            typeof entry === 'string' && PLATFORM_PERMISSION_SET.has(entry)
+        )
+      : [];
+    if (
+      actorAdminSnap.get('status') !== 'active' ||
+      !permissions.includes(requiredPermission)
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Insufficient platform permissions',
+      });
+    }
+  }
+
+  async enforceInvitationAcceptRateLimit(uid: string): Promise<void> {
+    const rateLimitRef = this.firebase.firestore.doc(
+      `rateLimits/invitation_accept:${uid}`
+    );
+    await this.firebase.firestore.runTransaction(async (tx) => {
+      const snap = await tx.get(rateLimitRef);
+      const nowMs = Date.now();
+      const now = Timestamp.fromMillis(nowMs);
+      const cutoff = nowMs - INVITATION_ACCEPT_RATE_LIMIT_WINDOW_MS;
+      const rawTimestamps = snap.exists ? snap.get('timestamps') : [];
+      const recent = Array.isArray(rawTimestamps)
+        ? rawTimestamps.filter(
+            (entry): entry is number =>
+              typeof entry === 'number' && entry > cutoff
+          )
+        : [];
+      const expiresAt = Timestamp.fromMillis(nowMs + RATE_LIMIT_RECORD_TTL_MS);
+
+      if (recent.length >= INVITATION_ACCEPT_RATE_LIMIT_MAX_ATTEMPTS) {
+        throw new HttpException(
+          {
+            code: 'RATE_LIMITED',
+            message: 'Too many invitation acceptance attempts; retry later',
+          },
+          HttpStatus.TOO_MANY_REQUESTS
+        );
+      }
+
+      recent.push(nowMs);
+      tx.set(rateLimitRef, {
+        key: `invitation_accept:${uid}`,
+        timestamps: recent.slice(-INVITATION_ACCEPT_RATE_LIMIT_MAX_ATTEMPTS),
+        updatedAt: now,
+        expiresAt,
+      });
+    });
+  }
+
   async provisionTenant(input: {
     name: string;
     slug: string;
@@ -277,12 +381,19 @@ export class TenantRepository {
     );
 
     return this.firebase.firestore.runTransaction(async (tx) => {
+      await this.revalidatePlatformActorInTransaction(
+        tx,
+        input.actorUid,
+        'platform:tenants:create'
+      );
+
       const [idempotencySnap, slugSnap] = await Promise.all([
         tx.get(idempotencyRef),
         tx.get(slugRef),
       ]);
 
-      if (idempotencySnap.exists) {
+      const now = Timestamp.now();
+      if (isActiveIdempotencyRecord(idempotencySnap, now.toMillis())) {
         const storedHash = idempotencySnap.get('requestHash');
         if (storedHash !== requestHash) {
           throw new ConflictException({
@@ -304,7 +415,6 @@ export class TenantRepository {
         });
       }
 
-      const now = Timestamp.now();
       const ttlHours = input.expiresInHours ?? DEFAULT_INVITE_TTL_HOURS;
       const expiresAt = Timestamp.fromMillis(
         now.toMillis() + ttlHours * 60 * 60 * 1000
@@ -539,6 +649,12 @@ export class TenantRepository {
     const tenantAuditId = randomUUID();
 
     return this.firebase.firestore.runTransaction(async (tx) => {
+      await this.revalidatePlatformActorInTransaction(
+        tx,
+        input.actorUid,
+        'platform:tenants:lifecycle'
+      );
+
       const tenantSnap = await tx.get(tenantRef);
       if (!tenantSnap.exists) {
         throw new NotFoundException({
@@ -562,7 +678,7 @@ export class TenantRepository {
           : null;
       const effectiveOwnerCount =
         activeOwnersSnap !== null
-          ? Math.min(current.activeOwnerCount, activeOwnersSnap.size)
+          ? activeOwnersSnap.size
           : current.activeOwnerCount;
 
       const validation = validateTenantLifecycleTransition(
@@ -666,6 +782,12 @@ export class TenantRepository {
     const tenantAuditId = randomUUID();
 
     return this.firebase.firestore.runTransaction(async (tx) => {
+      await this.revalidatePlatformActorInTransaction(
+        tx,
+        input.actorUid,
+        'platform:subscriptions:write'
+      );
+
       const [tenantSnap, existingSubSnap] = await Promise.all([
         tx.get(tenantRef),
         tx.get(subRef),
@@ -775,6 +897,14 @@ export class TenantRepository {
     const tenantRef = this.firebase.firestore.doc(`tenants/${input.tenantId}`);
 
     return this.firebase.firestore.runTransaction(async (tx) => {
+      await this.revalidatePlatformActorInTransaction(
+        tx,
+        input.actorUid,
+        input.kind === 'owner_recovery'
+          ? 'platform:tenants:recover_owner'
+          : 'platform:tenants:create'
+      );
+
       const [
         idempotencySnap,
         tenantSnap,
@@ -796,7 +926,8 @@ export class TenantRepository {
         ),
       ]);
 
-      if (idempotencySnap.exists) {
+      const now = Timestamp.now();
+      if (isActiveIdempotencyRecord(idempotencySnap, now.toMillis())) {
         if (idempotencySnap.get('requestHash') !== requestHash) {
           throw new ConflictException({
             code: 'IDEMPOTENCY_CONFLICT',
@@ -838,8 +969,7 @@ export class TenantRepository {
               'Owner recovery invitations require an active or suspended tenant',
           });
         }
-        // Recovery is strictly lockout-only and must never bypass ownership transfer.
-        if (tenant.activeOwnerCount > 0 || activeOwnersSnap.size > 0) {
+        if (activeOwnersSnap.size > 0) {
           throw new ConflictException({
             code: 'CONFLICT',
             message:
@@ -848,7 +978,6 @@ export class TenantRepository {
         }
       }
 
-      const now = Timestamp.now();
       const ttlHours = input.expiresInHours ?? DEFAULT_INVITE_TTL_HOURS;
       const expiresAt = Timestamp.fromMillis(
         now.toMillis() + ttlHours * 60 * 60 * 1000
@@ -1019,7 +1148,8 @@ export class TenantRepository {
         tx.get(indexRef),
       ]);
 
-      if (idempotencySnap.exists) {
+      const now = Timestamp.now();
+      if (isActiveIdempotencyRecord(idempotencySnap, now.toMillis())) {
         if (idempotencySnap.get('requestHash') !== requestHash) {
           throw new ConflictException({
             code: 'IDEMPOTENCY_CONFLICT',
@@ -1109,7 +1239,6 @@ export class TenantRepository {
       );
       const roleSnap = await tx.get(roleRef);
 
-      const now = Timestamp.now();
       const expiresAt = inviteData.expiresAt;
       const isExpired =
         !(expiresAt instanceof Timestamp) ||
@@ -1148,13 +1277,12 @@ export class TenantRepository {
         existingMembershipData?.roleId === OWNER_ROLE_ID;
 
       if (kind === 'owner_bootstrap') {
-        if (tenant.status !== 'pending') {
+        if (tenant.status !== 'pending' || activeOwnersSnap.size > 0) {
           throw invalidInvitationError;
         }
       } else if (kind === 'owner_recovery') {
         if (
           (tenant.status !== 'active' && tenant.status !== 'suspended') ||
-          tenant.activeOwnerCount > 0 ||
           activeOwnersSnap.size > 0
         ) {
           throw invalidInvitationError;
@@ -1234,8 +1362,8 @@ export class TenantRepository {
           : 'removed';
         const nextFromRoleId = demoteRoleId ?? OWNER_ROLE_ID;
         const nextOwnerCount = wasAlreadyActiveOwner
-          ? Math.max(1, tenant.activeOwnerCount - 1)
-          : Math.max(1, tenant.activeOwnerCount);
+          ? Math.max(1, activeOwnersSnap.size - 1)
+          : Math.max(1, activeOwnersSnap.size);
 
         const membershipCreatedAt =
           existingMembershipSnap.exists &&
@@ -1439,8 +1567,8 @@ export class TenantRepository {
         kind === 'owner_bootstrap' ? 'active' : tenant.status;
       const nextActiveOwnerCount =
         roleId === OWNER_ROLE_ID && !wasAlreadyActiveOwner
-          ? tenant.activeOwnerCount + 1
-          : tenant.activeOwnerCount;
+          ? activeOwnersSnap.size + 1
+          : activeOwnersSnap.size;
       const membershipCreatedAt =
         existingMembershipSnap.exists &&
         existingMembershipSnap.get('createdAt') instanceof Timestamp
