@@ -759,6 +759,7 @@ export class BillingPaymentRepository {
         allocatedMinor: totalAllocatedMinor,
         refundedMinor: 0,
         unallocatedCreditMinor,
+        remainingCreditMinor: unallocatedCreditMinor,
         version: 1,
         reversedAt: null,
         reversedByUid: null,
@@ -1097,7 +1098,18 @@ export class BillingPaymentRepository {
       const accountRef = db.doc(
         `tenants/${params.tenantId}/customerBillingAccounts/${accountKey}`
       );
-      const accountSnap = await tx.get(accountRef);
+      const paymentCreditQuery = db
+        .collection(`tenants/${params.tenantId}/paymentProjections`)
+        .where('accountKey', '==', accountKey);
+      const creditNoteCreditQuery = db
+        .collection(`tenants/${params.tenantId}/creditNoteProjections`)
+        .where('accountKey', '==', accountKey);
+      const [accountSnap, paymentCreditSnap, creditNoteCreditSnap] =
+        await Promise.all([
+          tx.get(accountRef),
+          tx.get(paymentCreditQuery),
+          tx.get(creditNoteCreditQuery),
+        ]);
       const prevAccount = accountSnap.exists
         ? (accountSnap.data() as Record<string, unknown>)
         : {};
@@ -1124,6 +1136,111 @@ export class BillingPaymentRepository {
         throw new ConflictException({
           code: 'OVER_ALLOCATION',
           message: `Credit application (${params.input.amountMinor}) exceeds invoice balance due (${balanceDueMinor})`,
+        });
+      }
+
+      const toTimestampMs = (raw: unknown): number => {
+        if (raw instanceof Timestamp) {
+          return raw.toMillis();
+        }
+        const parsed = Date.parse(String(raw ?? ''));
+        return Number.isNaN(parsed) ? 0 : parsed;
+      };
+
+      type CreditSourceSlot = {
+        sourceType: 'payment' | 'credit_note';
+        sourceId: string;
+        ref: FirebaseFirestore.DocumentReference;
+        createdAtMs: number;
+        remainingMinor: number;
+        consumedMinor: number;
+        version: number;
+      };
+
+      const openCreditSources: CreditSourceSlot[] = [];
+      for (const doc of paymentCreditSnap.docs) {
+        const data = doc.data() as Record<string, unknown>;
+        if (data.status !== 'posted') {
+          continue;
+        }
+        const rem =
+          typeof data.remainingCreditMinor === 'number'
+            ? data.remainingCreditMinor
+            : Number(data.unallocatedCreditMinor ?? 0);
+        if (rem > 0) {
+          openCreditSources.push({
+            sourceType: 'payment',
+            sourceId: doc.id,
+            ref: doc.ref,
+            createdAtMs: toTimestampMs(data.postedAt),
+            remainingMinor: rem,
+            consumedMinor: 0,
+            version: Number(data.version ?? 1),
+          });
+        }
+      }
+      for (const doc of creditNoteCreditSnap.docs) {
+        const data = doc.data() as Record<string, unknown>;
+        const rem = Number(data.remainingCreditMinor ?? 0);
+        if (rem > 0) {
+          openCreditSources.push({
+            sourceType: 'credit_note',
+            sourceId: doc.id,
+            ref: doc.ref,
+            createdAtMs: toTimestampMs(data.issuedAt),
+            remainingMinor: rem,
+            consumedMinor: Number(data.consumedMinor ?? 0),
+            version: Number(data.version ?? 1),
+          });
+        }
+      }
+      openCreditSources.sort((a, b) => {
+        if (a.createdAtMs !== b.createdAtMs) {
+          return a.createdAtMs - b.createdAtMs;
+        }
+        if (a.sourceType !== b.sourceType) {
+          return a.sourceType.localeCompare(b.sourceType);
+        }
+        return a.sourceId.localeCompare(b.sourceId);
+      });
+
+      const totalOpenSourceCredit = openCreditSources.reduce(
+        (sum, s) => safeAddMinor(sum, s.remainingMinor),
+        0
+      );
+      if (params.input.amountMinor > totalOpenSourceCredit) {
+        throw new ConflictException({
+          code: 'INSUFFICIENT_CREDIT',
+          message: `Requested credit (${params.input.amountMinor}) exceeds traceable unconsumed customer credit (${totalOpenSourceCredit})`,
+        });
+      }
+
+      let remainingToConsume = params.input.amountMinor;
+      const consumedSources: Array<{
+        sourceType: 'payment' | 'credit_note';
+        sourceId: string;
+        amountMinor: number;
+      }> = [];
+      const sourceUpdates: Array<{
+        slot: CreditSourceSlot;
+        nextRemainingMinor: number;
+        consumedDelta: number;
+      }> = [];
+      for (const slot of openCreditSources) {
+        if (remainingToConsume <= 0) {
+          break;
+        }
+        const take = Math.min(slot.remainingMinor, remainingToConsume);
+        remainingToConsume = safeSubMinor(remainingToConsume, take);
+        consumedSources.push({
+          sourceType: slot.sourceType,
+          sourceId: slot.sourceId,
+          amountMinor: take,
+        });
+        sourceUpdates.push({
+          slot,
+          nextRemainingMinor: safeSubMinor(slot.remainingMinor, take),
+          consumedDelta: take,
         });
       }
 
@@ -1162,6 +1279,7 @@ export class BillingPaymentRepository {
         invoiceId: params.input.invoiceId,
         paymentId: null,
         amountMinor: params.input.amountMinor,
+        consumedSources,
         effectiveDate: datePolicy.effectiveDate,
         postedAt: now,
         actorUid: params.actorUid,
@@ -1171,6 +1289,26 @@ export class BillingPaymentRepository {
         allocationId,
         allocDoc
       );
+
+      for (const upd of sourceUpdates) {
+        if (upd.slot.sourceType === 'payment') {
+          tx.update(upd.slot.ref, {
+            remainingCreditMinor: upd.nextRemainingMinor,
+            version: upd.slot.version + 1,
+            updatedAt: now,
+          });
+        } else {
+          tx.update(upd.slot.ref, {
+            remainingCreditMinor: upd.nextRemainingMinor,
+            consumedMinor: safeAddMinor(
+              upd.slot.consumedMinor,
+              upd.consumedDelta
+            ),
+            version: upd.slot.version + 1,
+            updatedAt: now,
+          });
+        }
+      }
 
       tx.create(
         db.doc(`tenants/${params.tenantId}/paymentAllocations/${allocationId}`),

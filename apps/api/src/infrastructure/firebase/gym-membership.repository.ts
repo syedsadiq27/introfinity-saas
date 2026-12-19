@@ -8,6 +8,16 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Timestamp } from 'firebase-admin/firestore';
+import {
+  buildBillingSourceLockId,
+  buildCustomerBillingAccountKey,
+  buildInvoiceIssuedJournalLines,
+  calculateInvoiceTotals,
+  evaluateEffectiveDatePolicy,
+  formatSequentialInvoiceNumber,
+  safeAddMinor,
+} from '../../business/billing/billing-policy';
+import type { InvoiceStatus } from '../../business/billing/billing.types';
 import { scopeCovers } from '../../foundation/access-control/access-policy';
 import type { TenantScope } from '../../foundation/tenants/tenant.types';
 import {
@@ -29,6 +39,7 @@ import type {
   GymPlanStatus,
   MembershipEventKind,
   MembershipRenewalMode,
+  StandaloneActivationClassification,
   StoredMembershipStatus,
 } from '../../products/gym/gym.types';
 import { FirebaseService } from './firebase.service';
@@ -40,6 +51,266 @@ import {
   revalidateTenantActorInTransaction,
   toIsoString,
 } from './firestore-helpers';
+
+async function prepareStandaloneReceivableInvoice(params: {
+  db: FirebaseFirestore.Firestore;
+  tx: FirebaseFirestore.Transaction;
+  tenantId: string;
+  tenantName: string;
+  branchId: string;
+  branchCode: string;
+  branchName: string;
+  branchLocation: string | null;
+  branchTimeZone: string;
+  customerId: string;
+  customerFullName: string;
+  currency: string;
+  membershipId: string;
+  cycleNumber: number;
+  planName: string;
+  periodStart: string;
+  periodEnd: string;
+  priceMinor: number;
+  reason: string;
+  actorUid: string;
+  requestId: string;
+  now: Timestamp;
+  actionLabel: 'enrollment' | 'renewal';
+}): Promise<{
+  invoiceId: string;
+  invoiceNumber: string;
+  totalMinor: number;
+  stageWrites: () => void;
+}> {
+  const { db, tx } = params;
+  const datePolicy = evaluateEffectiveDatePolicy({
+    branchTimeZone: params.branchTimeZone,
+    now: params.now.toDate(),
+  });
+  const totals = calculateInvoiceTotals([
+    {
+      description: `${params.planName} (${params.periodStart} to ${params.periodEnd})`,
+      quantity: 1,
+      unitPriceMinor: params.priceMinor,
+      discountMinor: 0,
+      taxMode: 'exclusive',
+      taxComponents: [],
+    },
+  ]);
+
+  const invoiceId = randomUUID();
+  const sourceRef = {
+    productKey: 'gym',
+    resourceType: 'membership_cycle',
+    resourceId: `${params.membershipId}_cycle_${params.cycleNumber}`,
+  };
+  const sourceLockId = buildBillingSourceLockId(sourceRef);
+  const sourceLockRef = db.doc(
+    `tenants/${params.tenantId}/billingSourceLocks/${sourceLockId}`
+  );
+  const yearMonth = datePolicy.effectiveDate.slice(0, 7).replace('-', '');
+  const sequenceKey = `${params.branchId}__INV__${yearMonth}`;
+  const sequenceRef = db.doc(
+    `tenants/${params.tenantId}/billingSequences/${sequenceKey}`
+  );
+  const accountKey = buildCustomerBillingAccountKey(
+    params.customerId,
+    params.branchId,
+    params.currency
+  );
+  const accountRef = db.doc(
+    `tenants/${params.tenantId}/customerBillingAccounts/${accountKey}`
+  );
+
+  const [sequenceSnap, accountSnap, sourceLockSnap] = await Promise.all([
+    tx.get(sequenceRef),
+    tx.get(accountRef),
+    tx.get(sourceLockRef),
+  ]);
+
+  if (sourceLockSnap.exists) {
+    throw new ConflictException({
+      code: 'DUPLICATE_BILLING_SOURCE',
+      message: 'This membership cycle has already been billed',
+    });
+  }
+
+  const nextSequence =
+    (sequenceSnap.exists && typeof sequenceSnap.get('lastSequence') === 'number'
+      ? (sequenceSnap.get('lastSequence') as number)
+      : 0) + 1;
+  const invoiceNumber = formatSequentialInvoiceNumber({
+    prefix: 'INV',
+    branchCode: params.branchCode,
+    effectiveDate: datePolicy.effectiveDate,
+    sequence: nextSequence,
+  });
+  const invNumRef = db.doc(
+    `tenants/${params.tenantId}/billingInvoiceNumberIndex/${invoiceNumber}`
+  );
+  const invNumSnap = await tx.get(invNumRef);
+  if (invNumSnap.exists) {
+    throw new ConflictException({
+      code: 'INVOICE_NUMBER_COLLISION',
+      message: 'Generated invoice number already exists',
+    });
+  }
+
+  const prevAcc = accountSnap.exists
+    ? (accountSnap.data() as Record<string, unknown>)
+    : {};
+  const nextLedgerSequence =
+    (typeof prevAcc.ledgerSequence === 'number' ? prevAcc.ledgerSequence : 0) +
+    1;
+  const invoiceStatus: InvoiceStatus = 'issued';
+
+  const invoiceDoc = {
+    invoiceId,
+    tenantId: params.tenantId,
+    branchId: params.branchId,
+    branchTimeZone: params.branchTimeZone,
+    customerId: params.customerId,
+    accountKey,
+    currency: params.currency,
+    invoiceNumber,
+    effectiveDate: datePolicy.effectiveDate,
+    dueDate: datePolicy.effectiveDate,
+    issuerSnapshot: {
+      tenantName: params.tenantName,
+      branchName: params.branchName,
+      branchCode: params.branchCode,
+      branchLocation: params.branchLocation,
+    },
+    customerSnapshot: {
+      customerId: params.customerId,
+      fullName: params.customerFullName,
+    },
+    lineItems: totals.lineItems,
+    subtotalMinor: totals.subtotalMinor,
+    discountTotalMinor: totals.discountTotalMinor,
+    taxableTotalMinor: totals.taxableTotalMinor,
+    taxTotalMinor: totals.taxTotalMinor,
+    taxSummary: totals.taxSummary,
+    totalMinor: totals.totalMinor,
+    sourceRef,
+    notes: params.reason,
+    backdated: false,
+    backdateReason: null,
+    issuedByUid: params.actorUid,
+    issuedAt: params.now,
+  };
+
+  const invoiceProjectionDoc = {
+    invoiceId,
+    tenantId: params.tenantId,
+    branchId: params.branchId,
+    customerId: params.customerId,
+    accountKey,
+    currency: params.currency,
+    effectiveDate: datePolicy.effectiveDate,
+    issuedAt: params.now,
+    status: invoiceStatus,
+    allocatedMinor: 0,
+    creditedMinor: 0,
+    balanceDueMinor: totals.totalMinor,
+    version: 1,
+    voidedAt: null,
+    voidedByUid: null,
+    voidReason: null,
+    updatedAt: params.now,
+  };
+
+  const entryId = randomUUID();
+
+  return {
+    invoiceId,
+    invoiceNumber,
+    totalMinor: totals.totalMinor,
+    stageWrites: () => {
+      tx.set(sequenceRef, {
+        sequenceKey,
+        tenantId: params.tenantId,
+        branchId: params.branchId,
+        yearMonth,
+        lastSequence: nextSequence,
+        updatedAt: params.now,
+      });
+      tx.create(invNumRef, {
+        invoiceNumber,
+        invoiceId,
+        branchId: params.branchId,
+        createdAt: params.now,
+      });
+      tx.create(sourceLockRef, {
+        lockId: sourceLockId,
+        invoiceId,
+        sourceRef,
+        createdAt: params.now,
+      });
+      tx.create(
+        db.doc(`tenants/${params.tenantId}/invoices/${invoiceId}`),
+        invoiceDoc
+      );
+      tx.create(
+        db.doc(`tenants/${params.tenantId}/invoiceProjections/${invoiceId}`),
+        invoiceProjectionDoc
+      );
+      tx.create(db.doc(`tenants/${params.tenantId}/ledgerEntries/${entryId}`), {
+        entryId,
+        tenantId: params.tenantId,
+        branchId: params.branchId,
+        customerId: params.customerId,
+        accountKey,
+        currency: params.currency,
+        sequence: nextLedgerSequence,
+        sourceType: 'invoice_issued',
+        sourceId: invoiceId,
+        effectiveDate: datePolicy.effectiveDate,
+        postedAt: params.now,
+        actorUid: params.actorUid,
+        requestId: params.requestId,
+        description: `Issued invoice ${invoiceNumber} for unpaid gym ${params.actionLabel}`,
+        lines: buildInvoiceIssuedJournalLines({
+          invoiceId,
+          taxableTotalMinor: totals.taxableTotalMinor,
+          taxSummary: totals.taxSummary,
+          totalMinor: totals.totalMinor,
+        }),
+      });
+      tx.set(accountRef, {
+        accountKey,
+        tenantId: params.tenantId,
+        customerId: params.customerId,
+        branchId: params.branchId,
+        currency: params.currency,
+        receivableMinor: safeAddMinor(
+          Number(prevAcc.receivableMinor ?? 0),
+          totals.totalMinor
+        ),
+        creditBalanceMinor: Number(prevAcc.creditBalanceMinor ?? 0),
+        deferredRevenueMinor: safeAddMinor(
+          Number(prevAcc.deferredRevenueMinor ?? 0),
+          totals.taxableTotalMinor
+        ),
+        earnedRevenueMinor: Number(prevAcc.earnedRevenueMinor ?? 0),
+        taxLiabilityMinor: safeAddMinor(
+          Number(prevAcc.taxLiabilityMinor ?? 0),
+          totals.taxTotalMinor
+        ),
+        cashCollectedMinor: Number(prevAcc.cashCollectedMinor ?? 0),
+        cashRefundedMinor: Number(prevAcc.cashRefundedMinor ?? 0),
+        totalInvoicedMinor: safeAddMinor(
+          Number(prevAcc.totalInvoicedMinor ?? 0),
+          totals.totalMinor
+        ),
+        totalCreditedMinor: Number(prevAcc.totalCreditedMinor ?? 0),
+        ledgerSequence: nextLedgerSequence,
+        version: Number(prevAcc.version ?? 0) + 1,
+        updatedAt: params.now,
+      });
+    },
+  };
+}
 
 function mapPlanSnapshot(raw: unknown): GymMembershipPlanSnapshot {
   const data =
@@ -364,6 +635,7 @@ export class GymMembershipRepository {
       planId: string;
       startDate?: string;
       reason?: string;
+      classification?: StandaloneActivationClassification;
     };
   }): Promise<{ membership: GymMembershipRecord; replayed: boolean }> {
     const db = this.firebase.firestore;
@@ -377,6 +649,8 @@ export class GymMembershipRepository {
       customerId: params.input.customerId,
       planId: params.input.planId,
       startDate: params.input.startDate ?? null,
+      reason: params.input.reason?.trim() || null,
+      classification: params.input.classification ?? null,
     });
     const idemRef = db.doc(`idempotencyKeys/${scopeHash}`);
     const customerRef = db.doc(
@@ -521,8 +795,11 @@ export class GymMembershipRepository {
 
       const actorIsOwner = actor.role.isSystem && actor.role.roleId === 'owner';
       const normalizedReason = params.input.reason?.trim() || null;
-      const isComplimentaryPlan = planSnapshot.priceMinor === 0;
-      const requiredFinancialPermission = isComplimentaryPlan
+      const classification = params.input.classification ?? null;
+      const isComplimentary =
+        planSnapshot.priceMinor === 0 || classification === 'complimentary';
+      const isMigrated = !isComplimentary && classification === 'migrated';
+      const requiredFinancialPermission = isComplimentary
         ? 'gym:memberships:grant_complimentary'
         : 'gym:memberships:activate_unpaid';
       const hasFinancialAuthorization =
@@ -531,22 +808,26 @@ export class GymMembershipRepository {
       if (!hasFinancialAuthorization) {
         throw new ForbiddenException({
           code: 'FORBIDDEN',
-          message: isComplimentaryPlan
+          message: isComplimentary
             ? 'Standalone complimentary enrollment without billing requires gym:memberships:grant_complimentary permission'
-            : 'Standalone unpaid enrollment without billing requires gym:memberships:activate_unpaid permission (or use /gym/memberships/enroll-and-bill with payment)',
+            : 'Standalone unpaid enrollment requires gym:memberships:activate_unpaid permission (or use /gym/memberships/enroll-and-bill with payment)',
         });
       }
       if (!normalizedReason) {
         throw new BadRequestException({
           code: 'VALIDATION_ERROR',
-          message: isComplimentaryPlan
+          message: isComplimentary
             ? 'reason is required when activating a complimentary membership without billing'
-            : 'reason is required when activating a paid membership without payment',
+            : isMigrated
+              ? 'reason is required when recording a migrated membership without billing'
+              : 'reason is required when activating a paid membership without payment',
         });
       }
-      const activationBasis = isComplimentaryPlan
+      const activationBasis = isComplimentary
         ? 'complimentary_authorized'
-        : 'zero_payment_authorized';
+        : isMigrated
+          ? 'migrated_authorized'
+          : 'zero_payment_authorized';
 
       const period = computeEnrollmentPeriod({
         durationMonths: planSnapshot.durationMonths,
@@ -592,6 +873,42 @@ export class GymMembershipRepository {
         `tenants/${params.tenantId}/gymMemberships/${membershipId}/events/${eventId}`
       );
 
+      const branchCode = String(branchSnap.get('code') ?? 'MAIN').toUpperCase();
+      const branchName = String(branchSnap.get('name') ?? '');
+      const branchLocation =
+        typeof branchSnap.get('location') === 'string' &&
+        String(branchSnap.get('location')).trim()
+          ? String(branchSnap.get('location'))
+          : null;
+      const receivableInvoice =
+        planSnapshot.priceMinor > 0 && !isComplimentary && !isMigrated
+          ? await prepareStandaloneReceivableInvoice({
+              db,
+              tx,
+              tenantId: params.tenantId,
+              tenantName: actor.tenant.name,
+              branchId,
+              branchCode,
+              branchName,
+              branchLocation,
+              branchTimeZone,
+              customerId: params.input.customerId,
+              customerFullName: String(customerSnap.get('fullName') ?? ''),
+              currency: branchCurrency,
+              membershipId,
+              cycleNumber: 0,
+              planName: planSnapshot.name,
+              periodStart: period.startDate,
+              periodEnd: period.endDate,
+              priceMinor: planSnapshot.priceMinor,
+              reason: normalizedReason,
+              actorUid: params.actorUid,
+              requestId: params.requestId,
+              now,
+              actionLabel: 'enrollment',
+            })
+          : null;
+
       const membershipDoc = {
         membershipId,
         tenantId: params.tenantId,
@@ -605,6 +922,7 @@ export class GymMembershipRepository {
         endDate: period.endDate,
         renewalCount: 0,
         eventCount: 1,
+        activationBasis,
         canceledAt: null,
         canceledByUid: null,
         cancelReason: null,
@@ -620,6 +938,9 @@ export class GymMembershipRepository {
         now.toDate()
       );
 
+      if (receivableInvoice) {
+        receivableInvoice.stageWrites();
+      }
       tx.set(customerLockRef, {
         customerId: params.input.customerId,
         tenantId: params.tenantId,
@@ -665,7 +986,11 @@ export class GymMembershipRepository {
           branchId,
           customerId: params.input.customerId,
           planId: params.input.planId,
+          classification,
           activationBasis,
+          invoiceId: receivableInvoice?.invoiceId ?? null,
+          invoiceNumber: receivableInvoice?.invoiceNumber ?? null,
+          receivableMinor: receivableInvoice?.totalMinor ?? 0,
           hasReason: true,
           startDate: period.startDate,
           endDate: period.endDate,
@@ -691,6 +1016,7 @@ export class GymMembershipRepository {
       mode?: MembershipRenewalMode;
       reason?: string;
       expectedRenewalCount?: number;
+      classification?: StandaloneActivationClassification;
     };
   }): Promise<{ membership: GymMembershipRecord; replayed: boolean }> {
     const mode: MembershipRenewalMode = params.input.mode ?? 'extend';
@@ -711,6 +1037,7 @@ export class GymMembershipRepository {
       mode,
       reason: normalizedReason,
       expectedRenewalCount: params.input.expectedRenewalCount ?? null,
+      classification: params.input.classification ?? null,
     });
     const idemRef = db.doc(`idempotencyKeys/${scopeHash}`);
     const membershipRef = db.doc(
@@ -913,8 +1240,11 @@ export class GymMembershipRepository {
         now
       );
 
-      const isComplimentaryPlan = planSnapshot.priceMinor === 0;
-      const requiredFinancialPermission = isComplimentaryPlan
+      const classification = params.input.classification ?? null;
+      const isComplimentary =
+        planSnapshot.priceMinor === 0 || classification === 'complimentary';
+      const isMigrated = !isComplimentary && classification === 'migrated';
+      const requiredFinancialPermission = isComplimentary
         ? 'gym:memberships:grant_complimentary'
         : 'gym:memberships:activate_unpaid';
       const hasFinancialAuthorization =
@@ -923,22 +1253,26 @@ export class GymMembershipRepository {
       if (!hasFinancialAuthorization) {
         throw new ForbiddenException({
           code: 'FORBIDDEN',
-          message: isComplimentaryPlan
+          message: isComplimentary
             ? 'Standalone complimentary renewal without billing requires gym:memberships:grant_complimentary permission'
-            : 'Standalone unpaid renewal without billing requires gym:memberships:activate_unpaid permission (or use /gym/memberships/:membershipId/renew-and-bill with payment)',
+            : 'Standalone unpaid renewal requires gym:memberships:activate_unpaid permission (or use /gym/memberships/:membershipId/renew-and-bill with payment)',
         });
       }
       if (!normalizedReason) {
         throw new BadRequestException({
           code: 'VALIDATION_ERROR',
-          message: isComplimentaryPlan
+          message: isComplimentary
             ? 'reason is required when renewing a complimentary membership without billing'
-            : 'reason is required when renewing a paid membership without payment',
+            : isMigrated
+              ? 'reason is required when recording a migrated renewal without billing'
+              : 'reason is required when renewing a paid membership without payment',
         });
       }
-      const activationBasis = isComplimentaryPlan
+      const activationBasis = isComplimentary
         ? 'complimentary_authorized'
-        : 'zero_payment_authorized';
+        : isMigrated
+          ? 'migrated_authorized'
+          : 'zero_payment_authorized';
 
       const renewal = computeRenewalPeriod({
         currentStartDate,
@@ -948,6 +1282,43 @@ export class GymMembershipRepository {
         mode,
         now: now.toDate(),
       });
+
+      const nextCycleNumber = currentRenewalCount + 1;
+      const branchCode = String(branchSnap.get('code') ?? 'MAIN').toUpperCase();
+      const branchName = String(branchSnap.get('name') ?? '');
+      const branchLocation =
+        typeof branchSnap.get('location') === 'string' &&
+        String(branchSnap.get('location')).trim()
+          ? String(branchSnap.get('location'))
+          : null;
+      const receivableInvoice =
+        planSnapshot.priceMinor > 0 && !isComplimentary && !isMigrated
+          ? await prepareStandaloneReceivableInvoice({
+              db,
+              tx,
+              tenantId: params.tenantId,
+              tenantName: actor.tenant.name,
+              branchId,
+              branchCode,
+              branchName,
+              branchLocation,
+              branchTimeZone,
+              customerId,
+              customerFullName: String(customerSnap.get('fullName') ?? ''),
+              currency: branchCurrency,
+              membershipId: params.membershipId,
+              cycleNumber: nextCycleNumber,
+              planName: planSnapshot.name,
+              periodStart: renewal.periodStart,
+              periodEnd: renewal.periodEnd,
+              priceMinor: planSnapshot.priceMinor,
+              reason: normalizedReason,
+              actorUid: params.actorUid,
+              requestId: params.requestId,
+              now,
+              actionLabel: 'renewal',
+            })
+          : null;
 
       const nextSequence = currentEventCount + 1;
       const eventId = randomUUID();
@@ -963,8 +1334,9 @@ export class GymMembershipRepository {
         status: renewal.nextStoredStatus,
         startDate: renewal.nextStartDate,
         endDate: renewal.nextEndDate,
-        renewalCount: currentRenewalCount + 1,
+        renewalCount: nextCycleNumber,
         eventCount: nextSequence,
+        activationBasis,
         updatedByUid: params.actorUid,
         updatedAt: now,
       };
@@ -978,6 +1350,9 @@ export class GymMembershipRepository {
         now.toDate()
       );
 
+      if (receivableInvoice) {
+        receivableInvoice.stageWrites();
+      }
       tx.set(customerLockRef, {
         customerId,
         tenantId: params.tenantId,
@@ -1023,7 +1398,11 @@ export class GymMembershipRepository {
           branchId,
           customerId,
           planId: targetPlanId,
+          classification,
           activationBasis,
+          invoiceId: receivableInvoice?.invoiceId ?? null,
+          invoiceNumber: receivableInvoice?.invoiceNumber ?? null,
+          receivableMinor: receivableInvoice?.totalMinor ?? 0,
           mode,
           previousEndDate: currentEndDate,
           periodStart: renewal.periodStart,

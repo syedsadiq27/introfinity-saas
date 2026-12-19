@@ -95,6 +95,7 @@ export class BillingReconciliationRepository {
       invoiceProjsSnap,
       paymentsSnap,
       paymentProjsSnap,
+      creditNoteProjsSnap,
       accountsSnap,
     ] = await Promise.all([
       db.collection(`tenants/${params.tenantId}/ledgerEntries`).get(),
@@ -102,6 +103,7 @@ export class BillingReconciliationRepository {
       db.collection(`tenants/${params.tenantId}/invoiceProjections`).get(),
       db.collection(`tenants/${params.tenantId}/payments`).get(),
       db.collection(`tenants/${params.tenantId}/paymentProjections`).get(),
+      db.collection(`tenants/${params.tenantId}/creditNoteProjections`).get(),
       db.collection(`tenants/${params.tenantId}/customerBillingAccounts`).get(),
     ]);
 
@@ -259,12 +261,17 @@ export class BillingReconciliationRepository {
       const status = String(proj.status ?? '');
       const allocatedMinor = Number(proj.allocatedMinor ?? 0);
       const unallocatedCreditMinor = Number(proj.unallocatedCreditMinor ?? 0);
+      const remainingCreditMinor =
+        typeof proj.remainingCreditMinor === 'number'
+          ? proj.remainingCreditMinor
+          : unallocatedCreditMinor;
       const refundedMinor = Number(proj.refundedMinor ?? 0);
 
       if (status === 'reversed') {
         if (
           allocatedMinor !== 0 ||
           unallocatedCreditMinor !== 0 ||
+          remainingCreditMinor !== 0 ||
           refundedMinor !== 0
         ) {
           issues.push({
@@ -275,6 +282,7 @@ export class BillingReconciliationRepository {
             details: {
               allocatedMinor,
               unallocatedCreditMinor,
+              remainingCreditMinor,
               refundedMinor,
             },
           });
@@ -286,6 +294,8 @@ export class BillingReconciliationRepository {
         );
         if (
           allocatedPlusCredit !== amountMinor ||
+          remainingCreditMinor < 0 ||
+          remainingCreditMinor > unallocatedCreditMinor ||
           refundedMinor < 0 ||
           refundedMinor > amountMinor
         ) {
@@ -298,10 +308,77 @@ export class BillingReconciliationRepository {
               amountMinor,
               allocatedMinor,
               unallocatedCreditMinor,
+              remainingCreditMinor,
               refundedMinor,
             },
           });
         }
+      }
+    }
+
+    const traceableRemainingCreditByAccount = new Map<string, number>();
+    for (const doc of paymentProjsSnap.docs) {
+      const proj = doc.data() as Record<string, unknown>;
+      const branchId = String(proj.branchId ?? '');
+      const customerId = String(proj.customerId ?? '');
+      if (!matchesFilter(branchId, customerId) || proj.status !== 'posted') {
+        continue;
+      }
+      const accountKey = String(proj.accountKey ?? '');
+      if (!accountKey) {
+        continue;
+      }
+      const rem =
+        typeof proj.remainingCreditMinor === 'number'
+          ? proj.remainingCreditMinor
+          : Number(proj.unallocatedCreditMinor ?? 0);
+      traceableRemainingCreditByAccount.set(
+        accountKey,
+        safeAddMinor(
+          traceableRemainingCreditByAccount.get(accountKey) ?? 0,
+          rem
+        )
+      );
+    }
+    for (const doc of creditNoteProjsSnap.docs) {
+      const proj = doc.data() as Record<string, unknown>;
+      const branchId = String(proj.branchId ?? '');
+      const customerId = String(proj.customerId ?? '');
+      if (!matchesFilter(branchId, customerId)) {
+        continue;
+      }
+      const created = Number(proj.creditCreatedMinor ?? 0);
+      const rem = Number(proj.remainingCreditMinor ?? 0);
+      const consumed = Number(proj.consumedMinor ?? 0);
+      const refunded = Number(proj.refundedMinor ?? 0);
+      if (
+        rem < 0 ||
+        consumed < 0 ||
+        refunded < 0 ||
+        safeAddMinor(safeAddMinor(rem, consumed), refunded) !== created
+      ) {
+        issues.push({
+          severity: 'error',
+          category: 'account_projection_mismatch',
+          resourceId: doc.id,
+          message: `Credit note projection ${doc.id} violates credit conservation invariant`,
+          details: {
+            creditCreatedMinor: created,
+            remainingCreditMinor: rem,
+            consumedMinor: consumed,
+            refundedMinor: refunded,
+          },
+        });
+      }
+      const accountKey = String(proj.accountKey ?? '');
+      if (accountKey) {
+        traceableRemainingCreditByAccount.set(
+          accountKey,
+          safeAddMinor(
+            traceableRemainingCreditByAccount.get(accountKey) ?? 0,
+            rem
+          )
+        );
       }
     }
 
@@ -335,10 +412,13 @@ export class BillingReconciliationRepository {
       const projNetCash =
         Number(acc.cashCollectedMinor ?? 0) -
         Number(acc.cashRefundedMinor ?? 0);
+      const traceableCredit =
+        traceableRemainingCreditByAccount.get(accountKey) ?? 0;
 
       if (
         projReceivable !== reconstructed.receivableMinor ||
         projCredit !== reconstructed.creditBalanceMinor ||
+        projCredit !== traceableCredit ||
         projDeferred !== reconstructed.deferredRevenueMinor ||
         projTax !== reconstructed.taxLiabilityMinor ||
         projNetCash !== reconstructed.netCashMinor
@@ -352,6 +432,7 @@ export class BillingReconciliationRepository {
             projection: {
               receivableMinor: projReceivable,
               creditBalanceMinor: projCredit,
+              traceableCreditMinor: traceableCredit,
               deferredRevenueMinor: projDeferred,
               taxLiabilityMinor: projTax,
               netCashMinor: projNetCash,

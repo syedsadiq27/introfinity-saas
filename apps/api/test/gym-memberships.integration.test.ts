@@ -548,6 +548,7 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
             customerId: custTokyoId,
             planId: tokyoPlanId,
             startDate: '2025-01-15',
+            classification: 'migrated',
             reason: 'Historical migration record',
           })
           .expect(201);
@@ -558,6 +559,38 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
           'expired'
         );
         assert.equal(tokyoExpiredEnroll.body.membership.daysRemaining, 0);
+
+        const tokyoInvoicesAfterMigration = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/invoices?customerId=${custTokyoId}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(tokyoInvoicesAfterMigration.body.data.length, 0);
+
+        const dubaiInvoicesAfterUnpaid = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/invoices?customerId=${custDubaiId}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(dubaiInvoicesAfterUnpaid.body.data.length, 2);
+        const dubaiReceivableSum = (
+          dubaiInvoicesAfterUnpaid.body.data as Array<{
+            balanceDueMinor: number;
+            sourceRef: { resourceId: string } | null;
+          }>
+        ).reduce((sum, inv) => sum + inv.balanceDueMinor, 0);
+        assert.equal(dubaiReceivableSum, 29900 + 79900);
+        const dubaiSourceIds = new Set(
+          (
+            dubaiInvoicesAfterUnpaid.body.data as Array<{
+              sourceRef: { resourceId: string } | null;
+            }>
+          ).map((inv) => inv.sourceRef?.resourceId)
+        );
+        assert.equal(dubaiSourceIds.has(`${membershipDubaiId}_cycle_0`), true);
+        assert.equal(dubaiSourceIds.has(`${membershipDubaiId}_cycle_1`), true);
 
         const tokyoToday = todayInTimeZone('Asia/Tokyo');
         const tokyoRenewed = await request(app.getHttpServer())
@@ -573,6 +606,55 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
           tokyoRenewed.body.membership.endDate,
           addCalendarMonths(tokyoToday, 1)
         );
+
+        const tokyoInvoicesAfterRenewal = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/invoices?customerId=${custTokyoId}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(tokyoInvoicesAfterRenewal.body.data.length, 1);
+        assert.equal(
+          tokyoInvoicesAfterRenewal.body.data[0].balanceDueMinor,
+          12000
+        );
+        assert.equal(
+          tokyoInvoicesAfterRenewal.body.data[0].sourceRef.resourceId,
+          `${tokyoMembershipId}_cycle_1`
+        );
+
+        const compCustomerRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/customers')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6c-cust-comp')
+          .send({
+            branchId: dubaiBranchId,
+            fullName: 'Layla Al-Harbi',
+            phone: '+971 50 555 0388',
+          })
+          .expect(201);
+        const compCustomerId = compCustomerRes.body.customer
+          .customerId as string;
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/gym/memberships')
+          .set('Authorization', `Bearer ${staffDubaiToken}`)
+          .set('Idempotency-Key', 'p6c-enr-comp-paid-plan')
+          .send({
+            customerId: compCustomerId,
+            planId: dubaiQuarterlyPlanId,
+            classification: 'complimentary',
+            reason: 'VIP founder complimentary pass',
+          })
+          .expect(201);
+
+        const compInvoices = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/invoices?customerId=${compCustomerId}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(compInvoices.body.data.length, 0);
 
         await request(app.getHttpServer())
           .get(`/v1/tenants/ten-alpha/gym/memberships/${tokyoMembershipId}`)
@@ -889,6 +971,16 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
         assert.equal(restartAudit.metadata.overrideAuthorized, true);
         assert.equal(restartAudit.metadata.hasReason, true);
         assert.equal(restartAudit.metadata.forfeitedDays > 0, true);
+
+        const reconAfterStandalone = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/billing/reconciliation')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(reconAfterStandalone.body.reconciliation.healthy, true);
+        assert.equal(
+          reconAfterStandalone.body.reconciliation.summary.issueCount,
+          0
+        );
 
         await new Promise((resolve) => setTimeout(resolve, 1100));
         await adminAuth.revokeRefreshTokens('syn-p6c-staff-dubai');

@@ -803,6 +803,238 @@ test('Phase 6D.3 invoice voids, 24h clerical payment reversals, credit notes wit
         assert.equal(reconFinal.body.reconciliation.summary.issueCount, 0);
       }
     );
+
+    await t.test(
+      'credit provenance after consumption: previously consumed overpayment and credit-note credits cannot become refundable again after later credit replenishment',
+      async () => {
+        const provCustRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/customers')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-cust')
+          .send({
+            branchId,
+            fullName: 'Vikram Deshmukh',
+            phone: '+91 98200 77889',
+          })
+          .expect(201);
+        const provCustId = provCustRes.body.customer.customerId as string;
+
+        const pay1Res = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/payments')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-pay1')
+          .send({
+            customerId: provCustId,
+            amountMinor: 40000,
+            method: 'cash',
+            allocations: [],
+          })
+          .expect(201);
+        const pay1Id = pay1Res.body.payment.paymentId as string;
+        assert.equal(pay1Res.body.payment.unallocatedCreditMinor, 40000);
+
+        const invConsume1Res = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/invoices')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-inv1')
+          .send({
+            customerId: provCustId,
+            lineItems: [
+              {
+                description: 'Consumed against Payment 1 credit',
+                quantity: 1,
+                unitPriceMinor: 40000,
+                taxMode: 'exclusive',
+              },
+            ],
+          })
+          .expect(201);
+        const invConsume1Id = invConsume1Res.body.invoice.invoiceId as string;
+
+        const apply1Res = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/credits/apply')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-apply1')
+          .send({
+            customerId: provCustId,
+            invoiceId: invConsume1Id,
+            amountMinor: 40000,
+          })
+          .expect(200);
+        assert.equal(apply1Res.body.remainingCreditMinor, 0);
+
+        const pay2Res = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/payments')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-pay2')
+          .send({
+            customerId: provCustId,
+            amountMinor: 40000,
+            method: 'upi',
+            allocations: [],
+          })
+          .expect(201);
+        const pay2Id = pay2Res.body.payment.paymentId as string;
+        assert.equal(pay2Res.body.payment.unallocatedCreditMinor, 40000);
+
+        const stalePay1Refund = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/refunds')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-stale-pay1-refund')
+          .send({
+            paymentId: pay1Id,
+            amountMinor: 40000,
+            method: 'cash',
+            reason:
+              'Attempt to refund previously consumed Payment 1 credit using Payment 2 balance',
+          })
+          .expect(409);
+        assert.equal(
+          stalePay1Refund.body.error.code,
+          'INSUFFICIENT_REFUNDABLE_CREDIT'
+        );
+
+        const stalePay1Reversal = await request(app.getHttpServer())
+          .post(`/v1/tenants/ten-alpha/billing/payments/${pay1Id}/reverse`)
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-stale-pay1-reverse')
+          .send({
+            reason:
+              'Attempt to reverse Payment 1 after its credit was consumed and replenished by Payment 2',
+          })
+          .expect(409);
+        assert.equal(
+          stalePay1Reversal.body.error.code,
+          'CREDIT_ALREADY_CONSUMED'
+        );
+
+        const validPay2Refund = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/refunds')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-valid-pay2-refund')
+          .send({
+            paymentId: pay2Id,
+            amountMinor: 40000,
+            method: 'upi',
+            reason: 'Refund unconsumed overpayment from Payment 2',
+          })
+          .expect(201);
+        assert.equal(validPay2Refund.body.remainingCreditMinor, 0);
+
+        const invCnSourceRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/invoices')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-inv-cn-src')
+          .send({
+            customerId: provCustId,
+            lineItems: [
+              {
+                description: 'Invoice for credit note provenance test',
+                quantity: 1,
+                unitPriceMinor: 30000,
+                taxMode: 'exclusive',
+              },
+            ],
+          })
+          .expect(201);
+        const invCnSourceId = invCnSourceRes.body.invoice.invoiceId as string;
+
+        const payCnSourceRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/payments')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-pay-cn-src')
+          .send({
+            customerId: provCustId,
+            amountMinor: 30000,
+            method: 'card',
+            allocations: [{ invoiceId: invCnSourceId, amountMinor: 30000 }],
+          })
+          .expect(201);
+        const payCnSourceId = payCnSourceRes.body.payment.paymentId as string;
+
+        const cnSourceRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/credit-notes')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-cn-src')
+          .send({
+            invoiceId: invCnSourceId,
+            amountMinor: 30000,
+            reason: 'Credit note whose credit will be consumed',
+          })
+          .expect(201);
+        const cnSourceId = cnSourceRes.body.creditNote.creditNoteId as string;
+        assert.equal(cnSourceRes.body.creditNote.creditCreatedMinor, 30000);
+
+        const invConsumeCnRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/invoices')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-inv-consume-cn')
+          .send({
+            customerId: provCustId,
+            lineItems: [
+              {
+                description: 'Invoice consuming credit note credit',
+                quantity: 1,
+                unitPriceMinor: 30000,
+                taxMode: 'exclusive',
+              },
+            ],
+          })
+          .expect(201);
+        const invConsumeCnId = invConsumeCnRes.body.invoice.invoiceId as string;
+
+        const applyCnRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/credits/apply')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-apply-cn')
+          .send({
+            customerId: provCustId,
+            invoiceId: invConsumeCnId,
+            amountMinor: 30000,
+          })
+          .expect(200);
+        assert.equal(applyCnRes.body.remainingCreditMinor, 0);
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/payments')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-pay3-replenish')
+          .send({
+            customerId: provCustId,
+            amountMinor: 30000,
+            method: 'cash',
+            allocations: [],
+          })
+          .expect(201);
+
+        const staleCnRefund = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/refunds')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d3-prov-stale-cn-refund')
+          .send({
+            paymentId: payCnSourceId,
+            creditNoteId: cnSourceId,
+            amountMinor: 30000,
+            method: 'card',
+            reason:
+              'Attempt to refund consumed credit note using unrelated Payment 3 balance',
+          })
+          .expect(409);
+        assert.equal(
+          staleCnRefund.body.error.code,
+          'INSUFFICIENT_REFUNDABLE_CREDIT'
+        );
+
+        const reconProv = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/reconciliation?customerId=${provCustId}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(reconProv.body.reconciliation.healthy, true);
+        assert.equal(reconProv.body.reconciliation.summary.issueCount, 0);
+      }
+    );
   } finally {
     await app.close();
     await deleteApp(helperApp);

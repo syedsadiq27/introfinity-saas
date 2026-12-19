@@ -98,6 +98,13 @@ export const MEMBERSHIP_ACTIVATION_BASES = [
 export type MembershipActivationBasis =
   (typeof MEMBERSHIP_ACTIVATION_BASES)[number];
 
+export const STANDALONE_ACTIVATION_CLASSIFICATIONS = [
+  'complimentary',
+  'migrated',
+] as const;
+export type StandaloneActivationClassification =
+  (typeof STANDALONE_ACTIVATION_CLASSIFICATIONS)[number];
+
 export const MEMBERSHIP_CORRECTION_IMPACT_DECISIONS = [
   'keep_active',
   'cancel_membership',

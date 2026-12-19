@@ -23,6 +23,7 @@ import {
   MEMBERSHIP_CORRECTION_IMPACT_DECISIONS,
   MEMBERSHIP_EVENT_KINDS,
   MEMBERSHIP_RENEWAL_MODES,
+  STANDALONE_ACTIVATION_CLASSIFICATIONS,
   STORED_MEMBERSHIP_STATUSES,
 } from './gym.types';
 
@@ -229,6 +230,7 @@ export const enrollGymMembershipBodySchema = z
     planId: resourceIdSchema,
     startDate: calendarDateSchema.optional(),
     reason: z.string().trim().min(3).max(300).optional(),
+    classification: z.enum(STANDALONE_ACTIVATION_CLASSIFICATIONS).optional(),
   })
   .strict();
 
@@ -238,6 +240,7 @@ export const renewGymMembershipBodySchema = z
     mode: z.enum(MEMBERSHIP_RENEWAL_MODES).optional(),
     reason: z.string().trim().min(1).max(300).optional(),
     expectedRenewalCount: z.number().int().min(0).optional(),
+    classification: z.enum(STANDALONE_ACTIVATION_CLASSIFICATIONS).optional(),
   })
   .strict();
 
