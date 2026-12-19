@@ -132,6 +132,8 @@ test('enforces backend module boundaries across apps/api/src', () => {
     'business/customers/customer-links.controller.ts',
     'products/gym/gym-settings.controller.ts',
     'products/gym/gym-customers.controller.ts',
+    'products/gym/gym-plans.controller.ts',
+    'products/gym/gym-memberships.controller.ts',
   ]) {
     const controllerContent = readFileSync(
       join(API_SRC, mutationController),
@@ -236,6 +238,16 @@ test('.env.example contains placeholders only and deny-all emulator rules are co
     'customers:status:ASCENDING,phone:ASCENDING,createdAt:DESCENDING',
     'customers:branchId:ASCENDING,status:ASCENDING,phone:ASCENDING,createdAt:DESCENDING',
     'customerLinkInvitations:customerId:ASCENDING,status:ASCENDING',
+    'gymPlans:status:ASCENDING,createdAt:DESCENDING',
+    'gymPlans:branchId:ASCENDING,createdAt:DESCENDING',
+    'gymPlans:branchId:ASCENDING,status:ASCENDING,createdAt:DESCENDING',
+    'gymMemberships:customerId:ASCENDING,createdAt:DESCENDING',
+    'gymMemberships:branchId:ASCENDING,createdAt:DESCENDING',
+    'gymMemberships:status:ASCENDING,createdAt:DESCENDING',
+    'gymMemberships:branchId:ASCENDING,status:ASCENDING,createdAt:DESCENDING',
+    'gymMemberships:branchId:ASCENDING,customerId:ASCENDING,createdAt:DESCENDING',
+    'gymMemberships:customerId:ASCENDING,status:ASCENDING,createdAt:DESCENDING',
+    'gymMemberships:branchId:ASCENDING,customerId:ASCENDING,status:ASCENDING,createdAt:DESCENDING',
   ]) {
     assert.ok(
       configured.has(required),

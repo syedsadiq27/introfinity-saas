@@ -23,3 +23,107 @@ export type GymCustomerProfileRecord = {
   updatedByUid: string | null;
   updatedAt: string | null;
 };
+
+export const GYM_PLAN_STATUSES = ['active', 'archived'] as const;
+export type GymPlanStatus = (typeof GYM_PLAN_STATUSES)[number];
+
+export type GymPlanRecord = {
+  planId: string;
+  tenantId: string;
+  branchId: string | null;
+  name: string;
+  description: string | null;
+  category: string | null;
+  durationMonths: number;
+  priceMinor: number;
+  currency: string;
+  features: string[];
+  status: GymPlanStatus;
+  archivedAt: string | null;
+  archivedByUid: string | null;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type GymMembershipPlanSnapshot = {
+  planId: string;
+  name: string;
+  category: string | null;
+  durationMonths: number;
+  priceMinor: number;
+  currency: string;
+  features: string[];
+  capturedAt: string;
+};
+
+export const STORED_MEMBERSHIP_STATUSES = [
+  'scheduled',
+  'active',
+  'canceled',
+] as const;
+export type StoredMembershipStatus =
+  (typeof STORED_MEMBERSHIP_STATUSES)[number];
+
+export const EFFECTIVE_MEMBERSHIP_STATUSES = [
+  'scheduled',
+  'active',
+  'expired',
+  'canceled',
+] as const;
+export type EffectiveMembershipStatus =
+  (typeof EFFECTIVE_MEMBERSHIP_STATUSES)[number];
+
+export const MEMBERSHIP_RENEWAL_MODES = [
+  'extend',
+  'restart_from_today',
+] as const;
+export type MembershipRenewalMode = (typeof MEMBERSHIP_RENEWAL_MODES)[number];
+
+export const MEMBERSHIP_EVENT_KINDS = [
+  'enrolled',
+  'renewed',
+  'canceled',
+] as const;
+export type MembershipEventKind = (typeof MEMBERSHIP_EVENT_KINDS)[number];
+
+export type GymMembershipRecord = {
+  membershipId: string;
+  tenantId: string;
+  customerId: string;
+  branchId: string;
+  branchTimeZone: string;
+  planId: string;
+  planSnapshot: GymMembershipPlanSnapshot;
+  status: StoredMembershipStatus;
+  effectiveStatus: EffectiveMembershipStatus;
+  startDate: string;
+  endDate: string;
+  daysRemaining: number;
+  renewalCount: number;
+  canceledAt: string | null;
+  canceledByUid: string | null;
+  cancelReason: string | null;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type GymMembershipHistoryEvent = {
+  eventId: string;
+  membershipId: string;
+  tenantId: string;
+  customerId: string;
+  branchId: string;
+  sequence: number;
+  kind: MembershipEventKind;
+  planSnapshot: GymMembershipPlanSnapshot | null;
+  periodStart: string | null;
+  periodEnd: string | null;
+  previousEndDate: string | null;
+  reason: string | null;
+  actorUid: string;
+  createdAt: string;
+};

@@ -1,0 +1,1158 @@
+import { randomUUID } from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Timestamp } from 'firebase-admin/firestore';
+import { scopeCovers } from '../../foundation/access-control/access-policy';
+import type { TenantScope } from '../../foundation/tenants/tenant.types';
+import {
+  computeCanonicalRequestHash,
+  computeIdempotencyScopeHash,
+} from '../../foundation/tenants/tenant-policy';
+import {
+  computeEnrollmentPeriod,
+  computeForfeitedDaysOnRestart,
+  computeRenewalPeriod,
+  evaluatePlanEligibilityForBranch,
+  hasOverlappingCurrentMembership,
+  resolveMembershipEffectiveState,
+} from '../../products/gym/gym-membership-policy';
+import type {
+  GymMembershipHistoryEvent,
+  GymMembershipPlanSnapshot,
+  GymMembershipRecord,
+  GymPlanStatus,
+  MembershipEventKind,
+  MembershipRenewalMode,
+  StoredMembershipStatus,
+} from '../../products/gym/gym.types';
+import { FirebaseService } from './firebase.service';
+import {
+  IDEMPOTENCY_TTL_MS,
+  isActiveIdempotencyRecord,
+  paginateFilteredFirestoreQuery,
+  paginateFirestoreQuery,
+  revalidateTenantActorInTransaction,
+  toIsoString,
+} from './firestore-helpers';
+
+function mapPlanSnapshot(raw: unknown): GymMembershipPlanSnapshot {
+  const data =
+    raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    planId: typeof data.planId === 'string' ? data.planId : '',
+    name: typeof data.name === 'string' ? data.name : '',
+    category:
+      typeof data.category === 'string' && data.category.trim()
+        ? data.category
+        : null,
+    durationMonths:
+      typeof data.durationMonths === 'number' &&
+      Number.isInteger(data.durationMonths) &&
+      data.durationMonths >= 1
+        ? data.durationMonths
+        : 1,
+    priceMinor:
+      typeof data.priceMinor === 'number' &&
+      Number.isInteger(data.priceMinor) &&
+      data.priceMinor >= 0
+        ? data.priceMinor
+        : 0,
+    currency: typeof data.currency === 'string' ? data.currency : 'USD',
+    features: Array.isArray(data.features)
+      ? data.features.filter((item): item is string => typeof item === 'string')
+      : [],
+    capturedAt: toIsoString(data.capturedAt),
+  };
+}
+
+function parseStoredStatus(raw: unknown): StoredMembershipStatus {
+  if (raw === 'scheduled' || raw === 'canceled') {
+    return raw;
+  }
+  return 'active';
+}
+
+function mapGymMembership(
+  tenantId: string,
+  membershipId: string,
+  data: Record<string, unknown>,
+  now: Date = new Date()
+): GymMembershipRecord {
+  const status = parseStoredStatus(data.status);
+  const startDate = typeof data.startDate === 'string' ? data.startDate : '';
+  const endDate = typeof data.endDate === 'string' ? data.endDate : '';
+  const branchTimeZone =
+    typeof data.branchTimeZone === 'string' && data.branchTimeZone.trim()
+      ? data.branchTimeZone
+      : 'UTC';
+  const effective = resolveMembershipEffectiveState({
+    status,
+    startDate,
+    endDate,
+    branchTimeZone,
+    now,
+  });
+
+  return {
+    membershipId,
+    tenantId,
+    customerId: typeof data.customerId === 'string' ? data.customerId : '',
+    branchId: typeof data.branchId === 'string' ? data.branchId : '',
+    branchTimeZone,
+    planId: typeof data.planId === 'string' ? data.planId : '',
+    planSnapshot: mapPlanSnapshot(data.planSnapshot),
+    status,
+    effectiveStatus: effective.effectiveStatus,
+    startDate,
+    endDate,
+    daysRemaining: effective.daysRemaining,
+    renewalCount:
+      typeof data.renewalCount === 'number' &&
+      Number.isInteger(data.renewalCount) &&
+      data.renewalCount >= 0
+        ? data.renewalCount
+        : 0,
+    canceledAt: data.canceledAt ? toIsoString(data.canceledAt) : null,
+    canceledByUid:
+      typeof data.canceledByUid === 'string' && data.canceledByUid.trim()
+        ? data.canceledByUid
+        : null,
+    cancelReason:
+      typeof data.cancelReason === 'string' && data.cancelReason.trim()
+        ? data.cancelReason
+        : null,
+    createdByUid:
+      typeof data.createdByUid === 'string' ? data.createdByUid : 'unknown',
+    updatedByUid:
+      typeof data.updatedByUid === 'string' ? data.updatedByUid : 'unknown',
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapHistoryEvent(
+  tenantId: string,
+  membershipId: string,
+  eventId: string,
+  data: Record<string, unknown>
+): GymMembershipHistoryEvent {
+  const kind: MembershipEventKind =
+    data.kind === 'renewed' || data.kind === 'canceled'
+      ? data.kind
+      : 'enrolled';
+  return {
+    eventId,
+    membershipId,
+    tenantId,
+    customerId: typeof data.customerId === 'string' ? data.customerId : '',
+    branchId: typeof data.branchId === 'string' ? data.branchId : '',
+    sequence:
+      typeof data.sequence === 'number' && Number.isInteger(data.sequence)
+        ? data.sequence
+        : 1,
+    kind,
+    planSnapshot: data.planSnapshot ? mapPlanSnapshot(data.planSnapshot) : null,
+    periodStart:
+      typeof data.periodStart === 'string' && data.periodStart.trim()
+        ? data.periodStart
+        : null,
+    periodEnd:
+      typeof data.periodEnd === 'string' && data.periodEnd.trim()
+        ? data.periodEnd
+        : null,
+    previousEndDate:
+      typeof data.previousEndDate === 'string' && data.previousEndDate.trim()
+        ? data.previousEndDate
+        : null,
+    reason:
+      typeof data.reason === 'string' && data.reason.trim()
+        ? data.reason
+        : null,
+    actorUid: typeof data.actorUid === 'string' ? data.actorUid : 'unknown',
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function buildPlanSnapshotFromDoc(
+  planId: string,
+  planData: Record<string, unknown>,
+  now: Timestamp
+): GymMembershipPlanSnapshot {
+  return {
+    planId,
+    name: typeof planData.name === 'string' ? planData.name : '',
+    category:
+      typeof planData.category === 'string' && planData.category.trim()
+        ? planData.category
+        : null,
+    durationMonths:
+      typeof planData.durationMonths === 'number' &&
+      Number.isInteger(planData.durationMonths) &&
+      planData.durationMonths >= 1
+        ? planData.durationMonths
+        : 1,
+    priceMinor:
+      typeof planData.priceMinor === 'number' &&
+      Number.isInteger(planData.priceMinor) &&
+      planData.priceMinor >= 0
+        ? planData.priceMinor
+        : 0,
+    currency: typeof planData.currency === 'string' ? planData.currency : 'USD',
+    features: Array.isArray(planData.features)
+      ? planData.features.filter(
+          (item): item is string => typeof item === 'string'
+        )
+      : [],
+    capturedAt: now.toDate().toISOString(),
+  };
+}
+
+@Injectable()
+export class GymMembershipRepository {
+  constructor(
+    @Inject(FirebaseService) private readonly firebase: FirebaseService
+  ) {}
+
+  async listMemberships(params: {
+    tenantId: string;
+    actorScope: TenantScope;
+    branchId?: string;
+    customerId?: string;
+    status?: StoredMembershipStatus;
+    limit: number;
+    cursor?: string;
+  }): Promise<{ items: GymMembershipRecord[]; nextCursor: string | null }> {
+    if (
+      params.branchId &&
+      !scopeCovers(params.actorScope, {
+        type: 'branches',
+        branchIds: [params.branchId],
+      })
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Requested branchId is outside caller scope',
+      });
+    }
+
+    const db = this.firebase.firestore;
+    const collectionPath = `tenants/${params.tenantId}/gymMemberships`;
+    let query: FirebaseFirestore.Query = db.collection(collectionPath);
+
+    if (params.branchId) {
+      query = query.where('branchId', '==', params.branchId);
+    }
+    if (params.customerId) {
+      query = query.where('customerId', '==', params.customerId);
+    }
+    if (params.status) {
+      query = query.where('status', '==', params.status);
+    }
+    query = query.orderBy('createdAt', 'desc');
+
+    const now = new Date();
+    return paginateFilteredFirestoreQuery({
+      firestore: db,
+      baseQuery: query,
+      collectionPath,
+      limit: params.limit,
+      cursor: params.cursor,
+      mapDoc: (id, data) => mapGymMembership(params.tenantId, id, data, now),
+      isAuthorized: (membership) =>
+        scopeCovers(params.actorScope, {
+          type: 'branches',
+          branchIds: [membership.branchId],
+        }),
+      matchesFilter: (membership) => {
+        if (params.branchId && membership.branchId !== params.branchId) {
+          return false;
+        }
+        if (params.customerId && membership.customerId !== params.customerId) {
+          return false;
+        }
+        if (params.status && membership.status !== params.status) {
+          return false;
+        }
+        return true;
+      },
+      getItemId: (membership) => membership.membershipId,
+    });
+  }
+
+  async listMembershipsForSelf(params: {
+    tenantId: string;
+    customerId: string;
+    limit: number;
+    cursor?: string;
+  }): Promise<{ items: GymMembershipRecord[]; nextCursor: string | null }> {
+    const db = this.firebase.firestore;
+    const collectionPath = `tenants/${params.tenantId}/gymMemberships`;
+    const query = db
+      .collection(collectionPath)
+      .where('customerId', '==', params.customerId)
+      .orderBy('createdAt', 'desc');
+
+    const now = new Date();
+    return paginateFirestoreQuery({
+      firestore: db,
+      query,
+      collectionPath,
+      limit: params.limit,
+      cursor: params.cursor,
+      validateCursor: (snap) => snap.get('customerId') === params.customerId,
+      mapDoc: (id, data) => mapGymMembership(params.tenantId, id, data, now),
+    });
+  }
+
+  async getMembership(params: {
+    tenantId: string;
+    membershipId: string;
+    actorScope: TenantScope;
+  }): Promise<GymMembershipRecord> {
+    const snap = await this.firebase.firestore
+      .doc(`tenants/${params.tenantId}/gymMemberships/${params.membershipId}`)
+      .get();
+
+    if (!snap.exists) {
+      if (params.actorScope.type !== 'tenant') {
+        throw new ForbiddenException({
+          code: 'FORBIDDEN',
+          message: 'Membership is outside caller scope',
+        });
+      }
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Membership not found',
+      });
+    }
+
+    const branchId = String(snap.get('branchId') ?? '');
+    if (
+      !scopeCovers(params.actorScope, {
+        type: 'branches',
+        branchIds: [branchId],
+      })
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Membership is outside caller scope',
+      });
+    }
+
+    return mapGymMembership(
+      params.tenantId,
+      snap.id,
+      snap.data() as Record<string, unknown>
+    );
+  }
+
+  async enrollMembership(params: {
+    tenantId: string;
+    actorUid: string;
+    requestId: string;
+    idempotencyKey: string;
+    input: {
+      customerId: string;
+      planId: string;
+      startDate?: string;
+    };
+  }): Promise<{ membership: GymMembershipRecord; replayed: boolean }> {
+    const db = this.firebase.firestore;
+    const scopeHash = computeIdempotencyScopeHash({
+      actorUid: params.actorUid,
+      routeKey: 'POST /v1/tenants/:tenantId/gym/memberships',
+      scopeId: params.tenantId,
+      idempotencyKey: params.idempotencyKey,
+    });
+    const requestHash = computeCanonicalRequestHash({
+      customerId: params.input.customerId,
+      planId: params.input.planId,
+      startDate: params.input.startDate ?? null,
+    });
+    const idemRef = db.doc(`idempotencyKeys/${scopeHash}`);
+    const customerRef = db.doc(
+      `tenants/${params.tenantId}/customers/${params.input.customerId}`
+    );
+    const customerLockRef = db.doc(
+      `tenants/${params.tenantId}/gymCustomerMembershipLocks/${params.input.customerId}`
+    );
+    const planRef = db.doc(
+      `tenants/${params.tenantId}/gymPlans/${params.input.planId}`
+    );
+
+    return db.runTransaction(async (tx) => {
+      const actor = await revalidateTenantActorInTransaction(
+        db,
+        tx,
+        params.tenantId,
+        params.actorUid,
+        'gym:memberships:write'
+      );
+
+      const [
+        idemSnap,
+        customerSnap,
+        customerLockSnap,
+        planSnap,
+        existingMembershipsSnap,
+      ] = await Promise.all([
+        tx.get(idemRef),
+        tx.get(customerRef),
+        tx.get(customerLockRef),
+        tx.get(planRef),
+        tx.get(
+          db
+            .collection(`tenants/${params.tenantId}/gymMemberships`)
+            .where('customerId', '==', params.input.customerId)
+        ),
+      ]);
+
+      const now = Timestamp.now();
+      if (isActiveIdempotencyRecord(idemSnap, now.toMillis())) {
+        const idemData = idemSnap.data() as Record<string, unknown>;
+        if (idemData.requestHash !== requestHash) {
+          throw new ConflictException({
+            code: 'IDEMPOTENCY_CONFLICT',
+            message:
+              'Idempotency-Key was already used with a different request payload',
+          });
+        }
+        const stored = idemData.responseBody as {
+          membership: GymMembershipRecord;
+        };
+        return { membership: stored.membership, replayed: true };
+      }
+
+      if (!customerSnap.exists) {
+        if (actor.membership.scope.type !== 'tenant') {
+          throw new ForbiddenException({
+            code: 'FORBIDDEN',
+            message: 'Customer is outside caller scope',
+          });
+        }
+        throw new NotFoundException({
+          code: 'NOT_FOUND',
+          message: 'Customer not found',
+        });
+      }
+
+      const branchId = String(customerSnap.get('branchId') ?? '');
+      if (
+        !scopeCovers(actor.membership.scope, {
+          type: 'branches',
+          branchIds: [branchId],
+        })
+      ) {
+        throw new ForbiddenException({
+          code: 'FORBIDDEN',
+          message: 'Customer is outside caller branch scope',
+        });
+      }
+      if (customerSnap.get('status') !== 'active') {
+        throw new ConflictException({
+          code: 'CONFLICT',
+          message: 'Archived customers cannot be enrolled in a membership',
+        });
+      }
+
+      if (!planSnap.exists) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Membership plan does not exist',
+        });
+      }
+
+      const branchSnap = await tx.get(
+        db.doc(`tenants/${params.tenantId}/branches/${branchId}`)
+      );
+      if (!branchSnap.exists || branchSnap.get('status') !== 'active') {
+        throw new ConflictException({
+          code: 'CONFLICT',
+          message: 'Customer branch must be active to enroll a membership',
+        });
+      }
+
+      const branchTimeZone =
+        typeof branchSnap.get('timezone') === 'string' &&
+        String(branchSnap.get('timezone')).trim()
+          ? String(branchSnap.get('timezone'))
+          : 'UTC';
+      const branchCurrency = String(
+        branchSnap.get('currency') ?? 'USD'
+      ).toUpperCase();
+
+      const planData = planSnap.data() as Record<string, unknown>;
+      const planBranchId =
+        typeof planData.branchId === 'string' && planData.branchId.trim()
+          ? planData.branchId
+          : null;
+      const planStatus: GymPlanStatus =
+        planData.status === 'archived' ? 'archived' : 'active';
+      const planCurrency = String(planData.currency ?? 'USD').toUpperCase();
+
+      const eligibility = evaluatePlanEligibilityForBranch({
+        planBranchId,
+        planCurrency,
+        planStatus,
+        targetBranchId: branchId,
+        targetBranchCurrency: branchCurrency,
+      });
+      if (!eligibility.eligible) {
+        throw new ConflictException({
+          code: 'CONFLICT',
+          message: eligibility.message,
+        });
+      }
+
+      const planSnapshot = buildPlanSnapshotFromDoc(
+        params.input.planId,
+        planData,
+        now
+      );
+      const period = computeEnrollmentPeriod({
+        durationMonths: planSnapshot.durationMonths,
+        branchTimeZone,
+        startDate: params.input.startDate,
+        now: now.toDate(),
+      });
+
+      const existingMemberships = existingMembershipsSnap.docs.map((doc) => ({
+        status: parseStoredStatus(doc.get('status')),
+        startDate: String(doc.get('startDate') ?? ''),
+        endDate: String(doc.get('endDate') ?? ''),
+      }));
+      if (
+        hasOverlappingCurrentMembership({
+          existingMemberships,
+          branchTimeZone,
+          proposedStartDate: period.startDate,
+          proposedEndDate: period.endDate,
+          now: now.toDate(),
+        })
+      ) {
+        throw new ConflictException({
+          code: 'CONFLICT',
+          message:
+            'Customer already has an active, scheduled, or overlapping membership; renew or cancel it first',
+        });
+      }
+
+      const previousLockVersion =
+        customerLockSnap.exists &&
+        typeof customerLockSnap.get('version') === 'number'
+          ? (customerLockSnap.get('version') as number)
+          : 0;
+
+      const membershipId = randomUUID();
+      const eventId = randomUUID();
+      const auditId = randomUUID();
+      const membershipRef = db.doc(
+        `tenants/${params.tenantId}/gymMemberships/${membershipId}`
+      );
+      const eventRef = db.doc(
+        `tenants/${params.tenantId}/gymMemberships/${membershipId}/events/${eventId}`
+      );
+
+      const membershipDoc = {
+        membershipId,
+        tenantId: params.tenantId,
+        customerId: params.input.customerId,
+        branchId,
+        branchTimeZone,
+        planId: params.input.planId,
+        planSnapshot,
+        status: period.storedStatus,
+        startDate: period.startDate,
+        endDate: period.endDate,
+        renewalCount: 0,
+        eventCount: 1,
+        canceledAt: null,
+        canceledByUid: null,
+        cancelReason: null,
+        createdByUid: params.actorUid,
+        updatedByUid: params.actorUid,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const membershipRecord = mapGymMembership(
+        params.tenantId,
+        membershipId,
+        membershipDoc,
+        now.toDate()
+      );
+
+      tx.set(customerLockRef, {
+        customerId: params.input.customerId,
+        tenantId: params.tenantId,
+        version: previousLockVersion + 1,
+        lastMembershipId: membershipId,
+        updatedAt: now,
+      });
+      tx.set(membershipRef, membershipDoc);
+      tx.set(eventRef, {
+        eventId,
+        membershipId,
+        tenantId: params.tenantId,
+        customerId: params.input.customerId,
+        branchId,
+        sequence: 1,
+        kind: 'enrolled' as const,
+        planSnapshot,
+        periodStart: period.startDate,
+        periodEnd: period.endDate,
+        previousEndDate: null,
+        reason: null,
+        actorUid: params.actorUid,
+        createdAt: now,
+      });
+      tx.set(idemRef, {
+        scopeHash,
+        requestHash,
+        statusCode: 201,
+        responseBody: { membership: membershipRecord },
+        createdAt: now,
+        expiresAt: Timestamp.fromMillis(now.toMillis() + IDEMPOTENCY_TTL_MS),
+      });
+      tx.set(db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`), {
+        eventId: auditId,
+        tenantId: params.tenantId,
+        actorUid: params.actorUid,
+        action: 'gym_membership.enrolled',
+        targetType: 'gymMembership',
+        targetId: membershipId,
+        requestId: params.requestId,
+        metadata: {
+          branchId,
+          customerId: params.input.customerId,
+          planId: params.input.planId,
+          startDate: period.startDate,
+          endDate: period.endDate,
+          durationMonths: planSnapshot.durationMonths,
+          priceMinor: planSnapshot.priceMinor,
+          currency: planSnapshot.currency,
+        },
+        createdAt: now,
+      });
+
+      return { membership: membershipRecord, replayed: false };
+    });
+  }
+
+  async renewMembership(params: {
+    tenantId: string;
+    membershipId: string;
+    actorUid: string;
+    requestId: string;
+    idempotencyKey: string;
+    input: {
+      planId?: string;
+      mode?: MembershipRenewalMode;
+      reason?: string;
+      expectedRenewalCount?: number;
+    };
+  }): Promise<{ membership: GymMembershipRecord; replayed: boolean }> {
+    const mode: MembershipRenewalMode = params.input.mode ?? 'extend';
+    const normalizedReason =
+      typeof params.input.reason === 'string' && params.input.reason.trim()
+        ? params.input.reason.trim()
+        : null;
+    const db = this.firebase.firestore;
+    const scopeHash = computeIdempotencyScopeHash({
+      actorUid: params.actorUid,
+      routeKey:
+        'POST /v1/tenants/:tenantId/gym/memberships/:membershipId/renew',
+      scopeId: `${params.tenantId}:${params.membershipId}`,
+      idempotencyKey: params.idempotencyKey,
+    });
+    const requestHash = computeCanonicalRequestHash({
+      planId: params.input.planId ?? null,
+      mode,
+      reason: normalizedReason,
+      expectedRenewalCount: params.input.expectedRenewalCount ?? null,
+    });
+    const idemRef = db.doc(`idempotencyKeys/${scopeHash}`);
+    const membershipRef = db.doc(
+      `tenants/${params.tenantId}/gymMemberships/${params.membershipId}`
+    );
+
+    return db.runTransaction(async (tx) => {
+      const actor = await revalidateTenantActorInTransaction(
+        db,
+        tx,
+        params.tenantId,
+        params.actorUid,
+        'gym:memberships:write'
+      );
+
+      const [idemSnap, membershipSnap] = await Promise.all([
+        tx.get(idemRef),
+        tx.get(membershipRef),
+      ]);
+
+      const now = Timestamp.now();
+      if (isActiveIdempotencyRecord(idemSnap, now.toMillis())) {
+        const idemData = idemSnap.data() as Record<string, unknown>;
+        if (idemData.requestHash !== requestHash) {
+          throw new ConflictException({
+            code: 'IDEMPOTENCY_CONFLICT',
+            message:
+              'Idempotency-Key was already used with a different request payload',
+          });
+        }
+        const stored = idemData.responseBody as {
+          membership: GymMembershipRecord;
+        };
+        return { membership: stored.membership, replayed: true };
+      }
+
+      if (!membershipSnap.exists) {
+        if (actor.membership.scope.type !== 'tenant') {
+          throw new ForbiddenException({
+            code: 'FORBIDDEN',
+            message: 'Membership is outside caller scope',
+          });
+        }
+        throw new NotFoundException({
+          code: 'NOT_FOUND',
+          message: 'Membership not found',
+        });
+      }
+
+      const rawMembership = membershipSnap.data() as Record<string, unknown>;
+      const branchId = String(rawMembership.branchId ?? '');
+      const customerId = String(rawMembership.customerId ?? '');
+      const storedStatus = parseStoredStatus(rawMembership.status);
+
+      if (
+        !scopeCovers(actor.membership.scope, {
+          type: 'branches',
+          branchIds: [branchId],
+        })
+      ) {
+        throw new ForbiddenException({
+          code: 'FORBIDDEN',
+          message: 'Membership is outside caller branch scope',
+        });
+      }
+
+      if (storedStatus === 'canceled') {
+        throw new ConflictException({
+          code: 'CONFLICT',
+          message:
+            'Canceled memberships cannot be renewed; enroll a new membership instead',
+        });
+      }
+
+      const targetPlanId =
+        params.input.planId ?? String(rawMembership.planId ?? '');
+      const customerLockRef = db.doc(
+        `tenants/${params.tenantId}/gymCustomerMembershipLocks/${customerId}`
+      );
+      const [customerSnap, customerLockSnap, branchSnap, planSnap] =
+        await Promise.all([
+          tx.get(db.doc(`tenants/${params.tenantId}/customers/${customerId}`)),
+          tx.get(customerLockRef),
+          tx.get(db.doc(`tenants/${params.tenantId}/branches/${branchId}`)),
+          tx.get(db.doc(`tenants/${params.tenantId}/gymPlans/${targetPlanId}`)),
+        ]);
+
+      if (!customerSnap.exists || customerSnap.get('status') !== 'active') {
+        throw new ConflictException({
+          code: 'CONFLICT',
+          message: 'Customer must be active to renew a membership',
+        });
+      }
+      if (!branchSnap.exists || branchSnap.get('status') !== 'active') {
+        throw new ConflictException({
+          code: 'CONFLICT',
+          message: 'Branch must be active to renew a membership',
+        });
+      }
+      if (!planSnap.exists) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Target renewal plan does not exist',
+        });
+      }
+
+      const branchTimeZone =
+        typeof branchSnap.get('timezone') === 'string' &&
+        String(branchSnap.get('timezone')).trim()
+          ? String(branchSnap.get('timezone'))
+          : 'UTC';
+      const branchCurrency = String(
+        branchSnap.get('currency') ?? 'USD'
+      ).toUpperCase();
+
+      const planData = planSnap.data() as Record<string, unknown>;
+      const planBranchId =
+        typeof planData.branchId === 'string' && planData.branchId.trim()
+          ? planData.branchId
+          : null;
+      const planStatus: GymPlanStatus =
+        planData.status === 'archived' ? 'archived' : 'active';
+      const planCurrency = String(planData.currency ?? 'USD').toUpperCase();
+
+      const eligibility = evaluatePlanEligibilityForBranch({
+        planBranchId,
+        planCurrency,
+        planStatus,
+        targetBranchId: branchId,
+        targetBranchCurrency: branchCurrency,
+      });
+      if (!eligibility.eligible) {
+        throw new ConflictException({
+          code: 'CONFLICT',
+          message: eligibility.message,
+        });
+      }
+
+      const currentStartDate = String(rawMembership.startDate ?? '');
+      const currentEndDate = String(rawMembership.endDate ?? '');
+      const currentRenewalCount =
+        typeof rawMembership.renewalCount === 'number'
+          ? rawMembership.renewalCount
+          : 0;
+      const currentEventCount =
+        typeof rawMembership.eventCount === 'number'
+          ? rawMembership.eventCount
+          : 1;
+
+      if (
+        params.input.expectedRenewalCount !== undefined &&
+        currentRenewalCount !== params.input.expectedRenewalCount
+      ) {
+        throw new ConflictException({
+          code: 'CONFLICT',
+          message:
+            'Membership was modified or renewed concurrently; reload and retry',
+        });
+      }
+
+      const forfeitedDays =
+        mode === 'restart_from_today'
+          ? computeForfeitedDaysOnRestart({
+              currentEndDate,
+              branchTimeZone,
+              now: now.toDate(),
+            })
+          : 0;
+      const actorIsOwner = actor.role.isSystem && actor.role.roleId === 'owner';
+      const overrideAuthorized =
+        forfeitedDays > 0 &&
+        (actorIsOwner ||
+          actor.role.permissions.includes('gym:memberships:override_restart'));
+      if (forfeitedDays > 0) {
+        if (!overrideAuthorized) {
+          throw new ForbiddenException({
+            code: 'FORBIDDEN',
+            message:
+              'Restarting an unexpired membership from today forfeits remaining days and requires gym:memberships:override_restart permission',
+          });
+        }
+        if (!normalizedReason) {
+          throw new BadRequestException({
+            code: 'VALIDATION_ERROR',
+            message:
+              'A reason is required when restart_from_today forfeits remaining membership days',
+          });
+        }
+      }
+
+      const previousLockVersion =
+        customerLockSnap.exists &&
+        typeof customerLockSnap.get('version') === 'number'
+          ? (customerLockSnap.get('version') as number)
+          : 0;
+
+      const planSnapshot = buildPlanSnapshotFromDoc(
+        targetPlanId,
+        planData,
+        now
+      );
+      const renewal = computeRenewalPeriod({
+        currentStartDate,
+        currentEndDate,
+        durationMonths: planSnapshot.durationMonths,
+        branchTimeZone,
+        mode,
+        now: now.toDate(),
+      });
+
+      const nextSequence = currentEventCount + 1;
+      const eventId = randomUUID();
+      const auditId = randomUUID();
+      const eventRef = db.doc(
+        `tenants/${params.tenantId}/gymMemberships/${params.membershipId}/events/${eventId}`
+      );
+
+      const updates = {
+        planId: targetPlanId,
+        planSnapshot,
+        branchTimeZone,
+        status: renewal.nextStoredStatus,
+        startDate: renewal.nextStartDate,
+        endDate: renewal.nextEndDate,
+        renewalCount: currentRenewalCount + 1,
+        eventCount: nextSequence,
+        updatedByUid: params.actorUid,
+        updatedAt: now,
+      };
+      const updatedRecord = mapGymMembership(
+        params.tenantId,
+        params.membershipId,
+        {
+          ...rawMembership,
+          ...updates,
+        },
+        now.toDate()
+      );
+
+      tx.set(customerLockRef, {
+        customerId,
+        tenantId: params.tenantId,
+        version: previousLockVersion + 1,
+        lastMembershipId: params.membershipId,
+        updatedAt: now,
+      });
+      tx.update(membershipRef, updates);
+      tx.set(eventRef, {
+        eventId,
+        membershipId: params.membershipId,
+        tenantId: params.tenantId,
+        customerId,
+        branchId,
+        sequence: nextSequence,
+        kind: 'renewed' as const,
+        planSnapshot,
+        periodStart: renewal.periodStart,
+        periodEnd: renewal.periodEnd,
+        previousEndDate: currentEndDate,
+        reason: normalizedReason,
+        actorUid: params.actorUid,
+        createdAt: now,
+      });
+      tx.set(idemRef, {
+        scopeHash,
+        requestHash,
+        statusCode: 200,
+        responseBody: { membership: updatedRecord },
+        createdAt: now,
+        expiresAt: Timestamp.fromMillis(now.toMillis() + IDEMPOTENCY_TTL_MS),
+      });
+      tx.set(db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`), {
+        eventId: auditId,
+        tenantId: params.tenantId,
+        actorUid: params.actorUid,
+        action: 'gym_membership.renewed',
+        targetType: 'gymMembership',
+        targetId: params.membershipId,
+        requestId: params.requestId,
+        metadata: {
+          branchId,
+          customerId,
+          planId: targetPlanId,
+          mode,
+          previousEndDate: currentEndDate,
+          periodStart: renewal.periodStart,
+          periodEnd: renewal.periodEnd,
+          durationMonths: planSnapshot.durationMonths,
+          priceMinor: planSnapshot.priceMinor,
+          currency: planSnapshot.currency,
+          forfeitedDays,
+          overrideAuthorized,
+          hasReason: normalizedReason !== null,
+        },
+        createdAt: now,
+      });
+
+      return { membership: updatedRecord, replayed: false };
+    });
+  }
+
+  async cancelMembership(params: {
+    tenantId: string;
+    membershipId: string;
+    actorUid: string;
+    requestId: string;
+    reason?: string | null;
+  }): Promise<GymMembershipRecord> {
+    const db = this.firebase.firestore;
+    const membershipRef = db.doc(
+      `tenants/${params.tenantId}/gymMemberships/${params.membershipId}`
+    );
+
+    return db.runTransaction(async (tx) => {
+      const actor = await revalidateTenantActorInTransaction(
+        db,
+        tx,
+        params.tenantId,
+        params.actorUid,
+        'gym:memberships:write'
+      );
+
+      const membershipSnap = await tx.get(membershipRef);
+      if (!membershipSnap.exists) {
+        if (actor.membership.scope.type !== 'tenant') {
+          throw new ForbiddenException({
+            code: 'FORBIDDEN',
+            message: 'Membership is outside caller scope',
+          });
+        }
+        throw new NotFoundException({
+          code: 'NOT_FOUND',
+          message: 'Membership not found',
+        });
+      }
+
+      const rawMembership = membershipSnap.data() as Record<string, unknown>;
+      const branchId = String(rawMembership.branchId ?? '');
+      const customerId = String(rawMembership.customerId ?? '');
+      const storedStatus = parseStoredStatus(rawMembership.status);
+
+      if (
+        !scopeCovers(actor.membership.scope, {
+          type: 'branches',
+          branchIds: [branchId],
+        })
+      ) {
+        throw new ForbiddenException({
+          code: 'FORBIDDEN',
+          message: 'Membership is outside caller branch scope',
+        });
+      }
+
+      if (storedStatus === 'canceled') {
+        throw new ConflictException({
+          code: 'CONFLICT',
+          message: 'Membership is already canceled',
+        });
+      }
+
+      const customerLockRef = db.doc(
+        `tenants/${params.tenantId}/gymCustomerMembershipLocks/${customerId}`
+      );
+      const customerLockSnap = await tx.get(customerLockRef);
+      const previousLockVersion =
+        customerLockSnap.exists &&
+        typeof customerLockSnap.get('version') === 'number'
+          ? (customerLockSnap.get('version') as number)
+          : 0;
+
+      const currentEventCount =
+        typeof rawMembership.eventCount === 'number'
+          ? rawMembership.eventCount
+          : 1;
+      const nextSequence = currentEventCount + 1;
+      const now = Timestamp.now();
+      const eventId = randomUUID();
+      const auditId = randomUUID();
+      const normalizedReason =
+        typeof params.reason === 'string' && params.reason.trim()
+          ? params.reason.trim()
+          : null;
+
+      const updates = {
+        status: 'canceled' as const,
+        canceledAt: now,
+        canceledByUid: params.actorUid,
+        cancelReason: normalizedReason,
+        eventCount: nextSequence,
+        updatedByUid: params.actorUid,
+        updatedAt: now,
+      };
+
+      tx.set(customerLockRef, {
+        customerId,
+        tenantId: params.tenantId,
+        version: previousLockVersion + 1,
+        lastMembershipId: params.membershipId,
+        updatedAt: now,
+      });
+      tx.update(membershipRef, updates);
+      tx.set(
+        db.doc(
+          `tenants/${params.tenantId}/gymMemberships/${params.membershipId}/events/${eventId}`
+        ),
+        {
+          eventId,
+          membershipId: params.membershipId,
+          tenantId: params.tenantId,
+          customerId,
+          branchId,
+          sequence: nextSequence,
+          kind: 'canceled' as const,
+          planSnapshot: null,
+          periodStart: null,
+          periodEnd: null,
+          previousEndDate: String(rawMembership.endDate ?? ''),
+          reason: normalizedReason,
+          actorUid: params.actorUid,
+          createdAt: now,
+        }
+      );
+      tx.set(db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`), {
+        eventId: auditId,
+        tenantId: params.tenantId,
+        actorUid: params.actorUid,
+        action: 'gym_membership.canceled',
+        targetType: 'gymMembership',
+        targetId: params.membershipId,
+        requestId: params.requestId,
+        metadata: {
+          branchId,
+          customerId,
+          hasReason: normalizedReason !== null,
+        },
+        createdAt: now,
+      });
+
+      return mapGymMembership(
+        params.tenantId,
+        params.membershipId,
+        {
+          ...rawMembership,
+          ...updates,
+        },
+        now.toDate()
+      );
+    });
+  }
+
+  async listMembershipHistory(params: {
+    tenantId: string;
+    membershipId: string;
+    actorScope: TenantScope;
+    limit: number;
+    cursor?: string;
+  }): Promise<{
+    items: GymMembershipHistoryEvent[];
+    nextCursor: string | null;
+  }> {
+    await this.getMembership({
+      tenantId: params.tenantId,
+      membershipId: params.membershipId,
+      actorScope: params.actorScope,
+    });
+
+    const db = this.firebase.firestore;
+    const collectionPath = `tenants/${params.tenantId}/gymMemberships/${params.membershipId}/events`;
+    const query = db.collection(collectionPath).orderBy('sequence', 'asc');
+
+    return paginateFirestoreQuery({
+      firestore: db,
+      query,
+      collectionPath,
+      limit: params.limit,
+      cursor: params.cursor,
+      mapDoc: (id, data) =>
+        mapHistoryEvent(params.tenantId, params.membershipId, id, data),
+    });
+  }
+}

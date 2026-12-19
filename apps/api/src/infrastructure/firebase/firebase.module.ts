@@ -8,6 +8,8 @@ import { BusinessSettingsRepository } from './business-settings.repository';
 import { CustomerRepository } from './customer.repository';
 import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
 import { GymCustomerProfileRepository } from './gym-customer-profile.repository';
+import { GymMembershipRepository } from './gym-membership.repository';
+import { GymPlanRepository } from './gym-plan.repository';
 import { GymRepository } from './gym.repository';
 import { IdentityRepository } from './identity.repository';
 import { InvitationRepository } from './invitation.repository';
@@ -33,6 +35,8 @@ export class FirebaseModule {
         CustomerRepository,
         GymRepository,
         GymCustomerProfileRepository,
+        GymPlanRepository,
+        GymMembershipRepository,
         LocalNotificationAdapter,
         {
           provide: NOTIFICATION_PORT,
@@ -52,6 +56,8 @@ export class FirebaseModule {
         CustomerRepository,
         GymRepository,
         GymCustomerProfileRepository,
+        GymPlanRepository,
+        GymMembershipRepository,
         LocalNotificationAdapter,
         NOTIFICATION_PORT,
       ],

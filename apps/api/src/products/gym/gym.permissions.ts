@@ -50,6 +50,40 @@ export const GYM_PERMISSION_ENTRIES: readonly Omit<
     description:
       'Update sensitive gym customer health notes within authorized branch scope',
   },
+  {
+    key: 'gym:plans:read',
+    scope: 'tenant',
+    delegable: true,
+    description: 'Read gym membership plans within authorized branch scope',
+  },
+  {
+    key: 'gym:plans:write',
+    scope: 'tenant',
+    delegable: true,
+    description:
+      'Create, update, archive, or reactivate gym membership plans within authorized scope',
+  },
+  {
+    key: 'gym:memberships:read',
+    scope: 'tenant',
+    delegable: true,
+    description:
+      'Read gym customer memberships and membership history within authorized branch scope',
+  },
+  {
+    key: 'gym:memberships:write',
+    scope: 'tenant',
+    delegable: true,
+    description:
+      'Enroll, renew, and cancel gym customer memberships within authorized branch scope',
+  },
+  {
+    key: 'gym:memberships:override_restart',
+    scope: 'tenant',
+    delegable: true,
+    description:
+      'Restart an unexpired gym membership from today when remaining membership days would be forfeited',
+  },
 ];
 
 export function registerGymPermissions(): void {

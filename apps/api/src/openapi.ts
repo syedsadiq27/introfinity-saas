@@ -101,13 +101,27 @@ import {
   readinessResponseSchema,
 } from './health/health.schemas';
 import {
+  cancelGymMembershipBodySchema,
+  createGymPlanBodySchema,
+  enrollGymMembershipBodySchema,
   gymCustomerProfileRecordSchema,
   gymCustomerProfileResponseSchema,
+  gymMembershipHistoryEventSchema,
+  gymMembershipPlanSnapshotSchema,
+  gymMembershipRecordSchema,
+  gymMembershipResponseSchema,
+  gymPlanRecordSchema,
+  gymPlanResponseSchema,
   gymReceiptSettingsSchema,
   gymSettingsRecordSchema,
   gymSettingsResponseSchema,
+  listGymMembershipHistoryResponseSchema,
+  listGymMembershipsResponseSchema,
+  listGymPlansResponseSchema,
   patchGymCustomerProfileBodySchema,
   patchGymSettingsBodySchema,
+  renewGymMembershipBodySchema,
+  updateGymPlanBodySchema,
 } from './products/gym/gym.schemas';
 
 const COMPONENT_SCHEMAS: ReadonlyArray<{
@@ -417,6 +431,68 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     schema: patchGymCustomerProfileBodySchema,
     io: 'input',
   },
+  { name: 'GymPlanRecord', schema: gymPlanRecordSchema, io: 'output' },
+  {
+    name: 'ListGymPlansResponse',
+    schema: listGymPlansResponseSchema,
+    io: 'output',
+  },
+  { name: 'GymPlanResponse', schema: gymPlanResponseSchema, io: 'output' },
+  {
+    name: 'CreateGymPlanRequest',
+    schema: createGymPlanBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'UpdateGymPlanRequest',
+    schema: updateGymPlanBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'GymMembershipPlanSnapshot',
+    schema: gymMembershipPlanSnapshotSchema,
+    io: 'output',
+  },
+  {
+    name: 'GymMembershipRecord',
+    schema: gymMembershipRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListGymMembershipsResponse',
+    schema: listGymMembershipsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'GymMembershipResponse',
+    schema: gymMembershipResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'EnrollGymMembershipRequest',
+    schema: enrollGymMembershipBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'RenewGymMembershipRequest',
+    schema: renewGymMembershipBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'CancelGymMembershipRequest',
+    schema: cancelGymMembershipBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'GymMembershipHistoryEvent',
+    schema: gymMembershipHistoryEventSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListGymMembershipHistoryResponse',
+    schema: listGymMembershipHistoryResponseSchema,
+    io: 'output',
+  },
 ];
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
@@ -703,6 +779,79 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     method: 'patch',
     path: '/v1/tenants/{tenantId}/gym/customers/{customerId}/profile',
     expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/gym/customers/me/memberships',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/gym/plans',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/plans',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/gym/plans/{planId}',
+    successStatus: '200',
+  },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}/gym/plans/{planId}',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/plans/{planId}/archive',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/plans/{planId}/reactivate',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/gym/memberships',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/memberships',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/gym/memberships/{membershipId}',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/memberships/{membershipId}/renew',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/memberships/{membershipId}/cancel',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/gym/memberships/{membershipId}/history',
     successStatus: '200',
   },
 ];
