@@ -71,6 +71,7 @@ export default function BillingInvoicesPage() {
   const [createOpen, setCreateOpen] = React.useState(false);
 
   const [customerId, setCustomerId] = React.useState(initialCustomerId);
+  const [invoicePrefix, setInvoicePrefix] = React.useState('');
   const [dueDate, setDueDate] = React.useState('');
   const [notes, setNotes] = React.useState('');
   const [taxMode, setTaxMode] = React.useState<'exclusive' | 'inclusive'>(
@@ -156,10 +157,16 @@ export default function BillingInvoicesPage() {
   );
   const customers = customersQuery.data?.data ?? [];
   const selectedCustomer = customers.find((c) => c.customerId === customerId);
-  const selectedCurrency =
-    (selectedCustomer
-      ? branchMap.get(selectedCustomer.branchId)?.currency
-      : undefined) ?? 'USD';
+  const selectedBranch = selectedCustomer
+    ? branchMap.get(selectedCustomer.branchId)
+    : undefined;
+  const selectedCurrency = selectedBranch?.currency ?? 'USD';
+
+  React.useEffect(() => {
+    if (selectedBranch?.code) {
+      setInvoicePrefix(selectedBranch.code.toUpperCase().slice(0, 12));
+    }
+  }, [selectedBranch?.code]);
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -209,6 +216,9 @@ export default function BillingInvoicesPage() {
 
       const body = {
         customerId,
+        ...(invoicePrefix.trim()
+          ? { invoicePrefix: invoicePrefix.trim().toUpperCase().slice(0, 12) }
+          : {}),
         ...(dueDate ? { dueDate } : {}),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
         lineItems: parsedItems,
@@ -509,18 +519,32 @@ export default function BillingInvoicesPage() {
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="inv-tax-mode">Tax Mode</Label>
-              <Select
-                id="inv-tax-mode"
-                value={taxMode}
-                onChange={(e) =>
-                  setTaxMode(e.target.value as 'exclusive' | 'inclusive')
-                }
-              >
-                <option value="exclusive">Exclusive</option>
-                <option value="inclusive">Inclusive</option>
-              </Select>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="inv-tax-mode">Tax Mode</Label>
+                <Select
+                  id="inv-tax-mode"
+                  value={taxMode}
+                  onChange={(e) =>
+                    setTaxMode(e.target.value as 'exclusive' | 'inclusive')
+                  }
+                >
+                  <option value="exclusive">Exclusive</option>
+                  <option value="inclusive">Inclusive</option>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="inv-prefix">Invoice Prefix (optional)</Label>
+                <Input
+                  id="inv-prefix"
+                  value={invoicePrefix}
+                  maxLength={12}
+                  onChange={(e) =>
+                    setInvoicePrefix(e.target.value.toUpperCase())
+                  }
+                  placeholder="INV"
+                />
+              </div>
             </div>
 
             <div className="space-y-2">

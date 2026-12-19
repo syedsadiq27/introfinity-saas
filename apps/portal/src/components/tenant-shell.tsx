@@ -86,8 +86,7 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
     false;
   const enabledProducts =
     subscriptionQuery.data?.subscription?.enabledProducts ?? [];
-  const hasGymProduct =
-    enabledProducts.length === 0 || enabledProducts.includes('gym');
+  const hasGymProduct = enabledProducts.includes('gym');
   const branches = branchesQuery.data?.data ?? [];
 
   const base = `/t/${tenantId}`;
