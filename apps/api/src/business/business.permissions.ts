@@ -2,6 +2,7 @@ import {
   type PermissionCatalogEntry,
   registerTenantPermissions,
 } from '../foundation/access-control/access-policy';
+import { BILLING_PERMISSION_ENTRIES } from './billing/billing.permissions';
 
 export const BUSINESS_PERMISSION_ENTRIES: readonly PermissionCatalogEntry[] = [
   {
@@ -34,6 +35,7 @@ export const BUSINESS_PERMISSION_ENTRIES: readonly PermissionCatalogEntry[] = [
     description:
       'Create, update, archive, restore, manage photos, and manage portal identity links for business customers within authorized branch scope',
   },
+  ...BILLING_PERMISSION_ENTRIES,
 ];
 
 export function registerBusinessPermissions(): void {

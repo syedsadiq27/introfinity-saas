@@ -13,6 +13,16 @@ import type {
 } from '@nestjs/swagger/dist/interfaces/open-api-spec.interface';
 import type { z } from 'zod';
 import {
+  accountBalanceResponseSchema,
+  createInvoiceBodySchema,
+  invoiceRecordSchema,
+  invoiceResponseSchema,
+  ledgerEntryRecordSchema,
+  listInvoicesResponseSchema,
+  listLedgerResponseSchema,
+  reconstructedAccountBalanceSchema,
+} from './business/billing/billing.schemas';
+import {
   branchRecordSchema,
   branchResponseSchema,
   createBranchBodySchema,
@@ -493,6 +503,38 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     schema: listGymMembershipHistoryResponseSchema,
     io: 'output',
   },
+  { name: 'InvoiceRecord', schema: invoiceRecordSchema, io: 'output' },
+  {
+    name: 'CreateInvoiceRequest',
+    schema: createInvoiceBodySchema,
+    io: 'input',
+  },
+  { name: 'InvoiceResponse', schema: invoiceResponseSchema, io: 'output' },
+  {
+    name: 'ListInvoicesResponse',
+    schema: listInvoicesResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'LedgerEntryRecord',
+    schema: ledgerEntryRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListLedgerResponse',
+    schema: listLedgerResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ReconstructedAccountBalance',
+    schema: reconstructedAccountBalanceSchema,
+    io: 'output',
+  },
+  {
+    name: 'AccountBalanceResponse',
+    schema: accountBalanceResponseSchema,
+    io: 'output',
+  },
 ];
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
@@ -852,6 +894,38 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
   {
     method: 'get',
     path: '/v1/tenants/{tenantId}/gym/memberships/{membershipId}/history',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/customers/me/invoices',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/invoices',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/billing/invoices',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/invoices/{invoiceId}',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/ledger',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/accounts/{customerId}/balance',
     successStatus: '200',
   },
 ];

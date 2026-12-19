@@ -1,0 +1,233 @@
+import { z } from 'zod';
+import {
+  cursorPaginationQueryShape,
+  pageMetadataSchema,
+  resourceIdSchema,
+} from '../../common/api-schemas';
+import { isValidCalendarDateOnly } from '../customers/customer-policy';
+import {
+  INVOICE_STATUSES,
+  LEDGER_ACCOUNTS,
+  LEDGER_DIRECTIONS,
+  LEDGER_SOURCE_TYPES,
+  TAX_MODES,
+} from './billing.types';
+
+const calendarDateSchema = z
+  .string()
+  .trim()
+  .refine((val) => isValidCalendarDateOnly(val), {
+    message: 'Must be a valid YYYY-MM-DD calendar date',
+  });
+
+export const taxComponentInputSchema = z
+  .object({
+    code: z
+      .string()
+      .trim()
+      .min(1)
+      .max(24)
+      .regex(/^[A-Za-z0-9_-]+$/),
+    name: z.string().trim().min(1).max(80),
+    rateBps: z.number().int().min(0).max(10000),
+  })
+  .strict();
+
+export const taxComponentSnapshotSchema = z.object({
+  code: z.string(),
+  name: z.string(),
+  rateBps: z.number().int().min(0).max(10000),
+  taxableMinor: z.number().int().min(0),
+  taxMinor: z.number().int().min(0),
+});
+
+export const invoiceSourceRefSchema = z
+  .object({
+    productKey: z.string().trim().min(1).max(32),
+    resourceType: z.string().trim().min(1).max(64),
+    resourceId: resourceIdSchema,
+    membershipId: resourceIdSchema.nullable().optional(),
+    eventId: resourceIdSchema.nullable().optional(),
+    planId: resourceIdSchema.nullable().optional(),
+    periodStart: calendarDateSchema.nullable().optional(),
+    periodEnd: calendarDateSchema.nullable().optional(),
+  })
+  .strict();
+
+export const invoiceLineItemInputSchema = z
+  .object({
+    description: z.string().trim().min(1).max(200),
+    quantity: z.number().int().min(1).max(10000).default(1),
+    unitPriceMinor: z.number().int().min(0),
+    discountMinor: z.number().int().min(0).optional(),
+    discountReason: z.string().trim().min(1).max(200).nullable().optional(),
+    taxMode: z.enum(TAX_MODES).optional(),
+    taxComponents: z.array(taxComponentInputSchema).max(6).optional(),
+    sourceRef: invoiceSourceRefSchema.nullable().optional(),
+  })
+  .strict();
+
+export const invoiceLineItemSnapshotSchema = z.object({
+  lineId: z.string(),
+  description: z.string(),
+  quantity: z.number().int().min(1),
+  unitPriceMinor: z.number().int().min(0),
+  grossMinor: z.number().int().min(0),
+  discountMinor: z.number().int().min(0),
+  discountReason: z.string().nullable(),
+  taxMode: z.enum(TAX_MODES),
+  taxableMinor: z.number().int().min(0),
+  taxMinor: z.number().int().min(0),
+  totalMinor: z.number().int().min(0),
+  taxComponents: z.array(taxComponentSnapshotSchema),
+  sourceRef: invoiceSourceRefSchema.nullable(),
+});
+
+export const invoiceRecordSchema = z.object({
+  invoiceId: z.string(),
+  invoiceNumber: z.string(),
+  tenantId: z.string(),
+  branchId: z.string(),
+  branchTimeZone: z.string(),
+  customerId: z.string(),
+  accountKey: z.string(),
+  currency: z.string(),
+  effectiveDate: z.string(),
+  dueDate: z.string(),
+  issuerSnapshot: z.object({
+    tenantName: z.string(),
+    branchName: z.string(),
+    branchCode: z.string(),
+    branchLocation: z.string().nullable(),
+  }),
+  customerSnapshot: z.object({
+    customerId: z.string(),
+    fullName: z.string(),
+  }),
+  lineItems: z.array(invoiceLineItemSnapshotSchema),
+  subtotalMinor: z.number().int().min(0),
+  discountTotalMinor: z.number().int().min(0),
+  taxableTotalMinor: z.number().int().min(0),
+  taxTotalMinor: z.number().int().min(0),
+  taxSummary: z.array(taxComponentSnapshotSchema),
+  totalMinor: z.number().int().min(0),
+  sourceRef: invoiceSourceRefSchema.nullable(),
+  notes: z.string().nullable(),
+  backdated: z.boolean(),
+  backdateReason: z.string().nullable(),
+  issuedByUid: z.string(),
+  issuedAt: z.string(),
+  status: z.enum(INVOICE_STATUSES),
+  allocatedMinor: z.number().int().min(0),
+  creditedMinor: z.number().int().min(0),
+  balanceDueMinor: z.number().int().min(0),
+  version: z.number().int().min(1),
+  voidedAt: z.string().nullable(),
+  voidedByUid: z.string().nullable(),
+  voidReason: z.string().nullable(),
+});
+
+export const createInvoiceBodySchema = z
+  .object({
+    customerId: resourceIdSchema,
+    effectiveDate: calendarDateSchema.optional(),
+    dueDate: calendarDateSchema.optional(),
+    backdateReason: z.string().trim().min(1).max(300).optional(),
+    invoicePrefix: z
+      .string()
+      .trim()
+      .min(1)
+      .max(12)
+      .regex(/^[A-Za-z0-9-]+$/)
+      .optional(),
+    lineItems: z.array(invoiceLineItemInputSchema).min(1).max(50),
+    sourceRef: invoiceSourceRefSchema.nullable().optional(),
+    notes: z.string().trim().min(1).max(500).nullable().optional(),
+  })
+  .strict();
+
+export const invoiceResponseSchema = z.object({
+  invoice: invoiceRecordSchema,
+  subscriptionWarning: z.boolean(),
+});
+
+export const listInvoicesQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+  customerId: resourceIdSchema.optional(),
+  status: z.enum(INVOICE_STATUSES).optional(),
+  ...cursorPaginationQueryShape,
+});
+
+export const listInvoicesResponseSchema = z.object({
+  data: z.array(invoiceRecordSchema),
+  page: pageMetadataSchema,
+  subscriptionWarning: z.boolean(),
+});
+
+export const ledgerEntryLineSchema = z.object({
+  account: z.enum(LEDGER_ACCOUNTS),
+  direction: z.enum(LEDGER_DIRECTIONS),
+  amountMinor: z.number().int().min(1),
+  taxComponentCode: z.string().nullable().optional(),
+  invoiceId: z.string().nullable().optional(),
+  paymentId: z.string().nullable().optional(),
+  creditNoteId: z.string().nullable().optional(),
+  refundId: z.string().nullable().optional(),
+});
+
+export const ledgerEntryRecordSchema = z.object({
+  entryId: z.string(),
+  tenantId: z.string(),
+  branchId: z.string(),
+  customerId: z.string(),
+  accountKey: z.string(),
+  currency: z.string(),
+  sequence: z.number().int().min(1),
+  sourceType: z.enum(LEDGER_SOURCE_TYPES),
+  sourceId: z.string(),
+  effectiveDate: z.string(),
+  postedAt: z.string(),
+  actorUid: z.string(),
+  requestId: z.string(),
+  description: z.string(),
+  lines: z.array(ledgerEntryLineSchema),
+});
+
+export const listLedgerQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+  customerId: resourceIdSchema.optional(),
+  ...cursorPaginationQueryShape,
+});
+
+export const listLedgerResponseSchema = z.object({
+  data: z.array(ledgerEntryRecordSchema),
+  page: pageMetadataSchema,
+  subscriptionWarning: z.boolean(),
+});
+
+export const accountBalanceQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+  asOfDate: calendarDateSchema.optional(),
+});
+
+export const reconstructedAccountBalanceSchema = z.object({
+  accountKey: z.string(),
+  customerId: z.string(),
+  branchId: z.string(),
+  currency: z.string(),
+  asOfDate: z.string().nullable(),
+  entryCount: z.number().int().min(0),
+  receivableMinor: z.number().int(),
+  creditBalanceMinor: z.number().int(),
+  deferredRevenueMinor: z.number().int(),
+  earnedRevenueMinor: z.number().int(),
+  taxLiabilityMinor: z.number().int(),
+  netCashMinor: z.number().int(),
+  contraRevenueMinor: z.number().int(),
+  balanced: z.boolean(),
+});
+
+export const accountBalanceResponseSchema = z.object({
+  balance: reconstructedAccountBalanceSchema,
+  subscriptionWarning: z.boolean(),
+});
