@@ -363,6 +363,7 @@ export class GymMembershipRepository {
       customerId: string;
       planId: string;
       startDate?: string;
+      reason?: string;
     };
   }): Promise<{ membership: GymMembershipRecord; replayed: boolean }> {
     const db = this.firebase.firestore;
@@ -517,6 +518,36 @@ export class GymMembershipRepository {
         planData,
         now
       );
+
+      const actorIsOwner = actor.role.isSystem && actor.role.roleId === 'owner';
+      const normalizedReason = params.input.reason?.trim() || null;
+      const isComplimentaryPlan = planSnapshot.priceMinor === 0;
+      const requiredFinancialPermission = isComplimentaryPlan
+        ? 'gym:memberships:grant_complimentary'
+        : 'gym:memberships:activate_unpaid';
+      const hasFinancialAuthorization =
+        actorIsOwner ||
+        actor.role.permissions.includes(requiredFinancialPermission);
+      if (!hasFinancialAuthorization) {
+        throw new ForbiddenException({
+          code: 'FORBIDDEN',
+          message: isComplimentaryPlan
+            ? 'Standalone complimentary enrollment without billing requires gym:memberships:grant_complimentary permission'
+            : 'Standalone unpaid enrollment without billing requires gym:memberships:activate_unpaid permission (or use /gym/memberships/enroll-and-bill with payment)',
+        });
+      }
+      if (!normalizedReason) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: isComplimentaryPlan
+            ? 'reason is required when activating a complimentary membership without billing'
+            : 'reason is required when activating a paid membership without payment',
+        });
+      }
+      const activationBasis = isComplimentaryPlan
+        ? 'complimentary_authorized'
+        : 'zero_payment_authorized';
+
       const period = computeEnrollmentPeriod({
         durationMonths: planSnapshot.durationMonths,
         branchTimeZone,
@@ -609,7 +640,7 @@ export class GymMembershipRepository {
         periodStart: period.startDate,
         periodEnd: period.endDate,
         previousEndDate: null,
-        reason: null,
+        reason: normalizedReason,
         actorUid: params.actorUid,
         createdAt: now,
       });
@@ -630,9 +661,12 @@ export class GymMembershipRepository {
         targetId: membershipId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
           branchId,
           customerId: params.input.customerId,
           planId: params.input.planId,
+          activationBasis,
+          hasReason: true,
           startDate: period.startDate,
           endDate: period.endDate,
           durationMonths: planSnapshot.durationMonths,
@@ -878,6 +912,34 @@ export class GymMembershipRepository {
         planData,
         now
       );
+
+      const isComplimentaryPlan = planSnapshot.priceMinor === 0;
+      const requiredFinancialPermission = isComplimentaryPlan
+        ? 'gym:memberships:grant_complimentary'
+        : 'gym:memberships:activate_unpaid';
+      const hasFinancialAuthorization =
+        actorIsOwner ||
+        actor.role.permissions.includes(requiredFinancialPermission);
+      if (!hasFinancialAuthorization) {
+        throw new ForbiddenException({
+          code: 'FORBIDDEN',
+          message: isComplimentaryPlan
+            ? 'Standalone complimentary renewal without billing requires gym:memberships:grant_complimentary permission'
+            : 'Standalone unpaid renewal without billing requires gym:memberships:activate_unpaid permission (or use /gym/memberships/:membershipId/renew-and-bill with payment)',
+        });
+      }
+      if (!normalizedReason) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: isComplimentaryPlan
+            ? 'reason is required when renewing a complimentary membership without billing'
+            : 'reason is required when renewing a paid membership without payment',
+        });
+      }
+      const activationBasis = isComplimentaryPlan
+        ? 'complimentary_authorized'
+        : 'zero_payment_authorized';
+
       const renewal = computeRenewalPeriod({
         currentStartDate,
         currentEndDate,
@@ -957,9 +1019,11 @@ export class GymMembershipRepository {
         targetId: params.membershipId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
           branchId,
           customerId,
           planId: targetPlanId,
+          activationBasis,
           mode,
           previousEndDate: currentEndDate,
           periodStart: renewal.periodStart,

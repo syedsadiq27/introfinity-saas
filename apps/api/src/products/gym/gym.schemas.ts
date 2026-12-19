@@ -228,6 +228,7 @@ export const enrollGymMembershipBodySchema = z
     customerId: resourceIdSchema,
     planId: resourceIdSchema,
     startDate: calendarDateSchema.optional(),
+    reason: z.string().trim().min(3).max(300).optional(),
   })
   .strict();
 

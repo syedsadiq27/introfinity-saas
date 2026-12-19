@@ -653,10 +653,13 @@ export class GymBillingRepository {
         });
       }
       if (extRefSnap && extRefSnap.exists) {
+        const refStatus = String(extRefSnap.get('status') ?? 'active');
         throw new ConflictException({
           code: 'DUPLICATE_EXTERNAL_REFERENCE',
           message:
-            'A payment with this providerScope and externalTransactionId has already been recorded',
+            refStatus === 'reversed'
+              ? 'External transaction reference belongs to a previously reversed payment and cannot be reused'
+              : 'A payment with this providerScope and externalTransactionId has already been recorded',
         });
       }
 
@@ -961,6 +964,8 @@ export class GymBillingRepository {
             providerScope,
             externalTransactionId: externalTxId,
             paymentId,
+            branchId,
+            status: 'active' as const,
             createdAt: now,
           });
         }
@@ -1041,7 +1046,7 @@ export class GymBillingRepository {
             accountKey,
             currency,
             sequence: ledgerSequence,
-            sourceType: 'payment_recorded',
+            sourceType: 'payment_posted' as const,
             sourceId: paymentId,
             effectiveDate: datePolicy.effectiveDate,
             postedAt: now,
@@ -1120,20 +1125,23 @@ export class GymBillingRepository {
 
       const auditId = randomUUID();
       tx.create(db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`), {
-        auditId,
+        eventId: auditId,
         tenantId: params.tenantId,
         actorUid: params.actorUid,
-        actorRole: actor.role.roleId,
         action: 'gym.membership.enrolled_and_billed',
-        resourceType: 'gym_membership',
-        resourceId: membershipId,
+        targetType: 'gymMembership',
+        targetId: membershipId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
           branchId,
           customerId: params.input.customerId,
           planId: params.input.planId,
           invoiceId,
+          invoiceNumber,
           paymentId,
+          currency,
+          effectiveDate: datePolicy.effectiveDate,
           activationBasis: auth.activationBasis,
           invoiceTotalMinor: totals.totalMinor,
           initialPaymentMinor: initialPay?.amountMinor ?? 0,
@@ -1485,10 +1493,13 @@ export class GymBillingRepository {
         });
       }
       if (extRefSnap && extRefSnap.exists) {
+        const refStatus = String(extRefSnap.get('status') ?? 'active');
         throw new ConflictException({
           code: 'DUPLICATE_EXTERNAL_REFERENCE',
           message:
-            'A payment with this providerScope and externalTransactionId has already been recorded',
+            refStatus === 'reversed'
+              ? 'External transaction reference belongs to a previously reversed payment and cannot be reused'
+              : 'A payment with this providerScope and externalTransactionId has already been recorded',
         });
       }
 
@@ -1784,6 +1795,8 @@ export class GymBillingRepository {
             providerScope,
             externalTransactionId: externalTxId,
             paymentId,
+            branchId,
+            status: 'active' as const,
             createdAt: now,
           });
         }
@@ -1864,7 +1877,7 @@ export class GymBillingRepository {
             accountKey,
             currency,
             sequence: ledgerSequence,
-            sourceType: 'payment_recorded',
+            sourceType: 'payment_posted' as const,
             sourceId: paymentId,
             effectiveDate: datePolicy.effectiveDate,
             postedAt: now,
@@ -1945,22 +1958,25 @@ export class GymBillingRepository {
 
       const auditId = randomUUID();
       tx.create(db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`), {
-        auditId,
+        eventId: auditId,
         tenantId: params.tenantId,
         actorUid: params.actorUid,
-        actorRole: actor.role.roleId,
         action: 'gym.membership.renewed_and_billed',
-        resourceType: 'gym_membership',
-        resourceId: params.membershipId,
+        targetType: 'gymMembership',
+        targetId: params.membershipId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
           branchId,
           customerId,
           planId: targetPlanId,
           renewalCount: nextRenewalCount,
           mode,
           invoiceId,
+          invoiceNumber,
           paymentId,
+          currency,
+          effectiveDate: datePolicy.effectiveDate,
           activationBasis: auth.activationBasis,
           invoiceTotalMinor: totals.totalMinor,
           initialPaymentMinor: initialPay?.amountMinor ?? 0,
@@ -2218,15 +2234,15 @@ export class GymBillingRepository {
 
       const auditId = randomUUID();
       tx.create(db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`), {
-        auditId,
+        eventId: auditId,
         tenantId: params.tenantId,
         actorUid: params.actorUid,
-        actorRole: actor.role.roleId,
         action: 'gym.membership.correction_impact_recorded',
-        resourceType: 'gym_membership',
-        resourceId: params.membershipId,
+        targetType: 'gymMembership',
+        targetId: params.membershipId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
           branchId,
           customerId,
           decision: params.input.decision,
@@ -2234,6 +2250,7 @@ export class GymBillingRepository {
           paymentId: params.input.paymentId ?? null,
           creditNoteId: params.input.creditNoteId ?? null,
           refundId: params.input.refundId ?? null,
+          hasReason: true,
         },
         createdAt: now,
       });

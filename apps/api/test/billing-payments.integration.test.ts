@@ -2,14 +2,16 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deleteApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import request from 'supertest';
 import {
   applyCustomerCreditResponseSchema,
+  billingReconciliationResponseSchema,
   listAllocationsResponseSchema,
   listPaymentsResponseSchema,
   paymentResponseSchema,
 } from '../src/business/billing/billing.schemas';
+import { todayInTimeZone } from '../src/business/branches/branch-policy';
 import { parseEnv } from '../src/config/env';
 import { createApp } from '../src/create-app';
 import { seedSyntheticEmulator, SYNTHETIC_PASSWORD } from './seed';
@@ -250,6 +252,209 @@ test('Phase 6D.2 partial payments, multi-invoice allocations, overpayments, cust
           .doc(`tenants/ten-alpha/invoices/${invoice1Id}`)
           .get();
         assert.equal(rawInvDoc.get('allocatedMinor'), undefined);
+
+        const recon1 = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/billing/reconciliation')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        billingReconciliationResponseSchema.parse(recon1.body);
+        assert.equal(recon1.body.reconciliation.healthy, true);
+        assert.equal(recon1.body.reconciliation.summary.issueCount, 0);
+
+        const [payRaceA, payRaceB] = await Promise.all([
+          request(app.getHttpServer())
+            .post('/v1/tenants/ten-alpha/billing/payments')
+            .set('Authorization', `Bearer ${ownerAToken}`)
+            .set('Idempotency-Key', 'p6d2-pay-race-a')
+            .send({
+              customerId,
+              amountMinor: 30000,
+              method: 'cash',
+              allocations: [{ invoiceId: invoice2Id, amountMinor: 30000 }],
+            }),
+          request(app.getHttpServer())
+            .post('/v1/tenants/ten-alpha/billing/payments')
+            .set('Authorization', `Bearer ${ownerAToken}`)
+            .set('Idempotency-Key', 'p6d2-pay-race-b')
+            .send({
+              customerId,
+              amountMinor: 30000,
+              method: 'cash',
+              allocations: [{ invoiceId: invoice2Id, amountMinor: 30000 }],
+            }),
+        ]);
+        assert.deepEqual(
+          [payRaceA.status, payRaceB.status].sort((a, b) => a - b),
+          [201, 409]
+        );
+
+        const reconAfterRace = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/billing/reconciliation')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(reconAfterRace.body.reconciliation.healthy, true);
+
+        const shiftDate = (base: string, delta: number) => {
+          const [y = 2026, m = 1, d = 1] = base.split('-').map(Number);
+          return new Date(Date.UTC(y, m - 1, d + delta))
+            .toISOString()
+            .slice(0, 10);
+        };
+        const istToday = todayInTimeZone('Asia/Kolkata');
+        const tenDaysAgo = shiftDate(istToday, -10);
+        const fiveDaysAgo = shiftDate(istToday, -5);
+        const fortyDaysAgo = shiftDate(istToday, -40);
+
+        const histCustRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/customers')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d2-hist-cust')
+          .send({
+            branchId,
+            fullName: 'Meera Nair',
+            phone: '+91 98450 55443',
+          })
+          .expect(201);
+        const histCustId = histCustRes.body.customer.customerId as string;
+
+        const histInvRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/invoices')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d2-hist-inv')
+          .send({
+            customerId: histCustId,
+            effectiveDate: tenDaysAgo,
+            backdateReason: 'Migrated paper invoice',
+            sourceRef: {
+              productKey: 'gym',
+              resourceType: 'membership_cycle',
+              resourceId: 'hist-cycle-1',
+            },
+            lineItems: [
+              {
+                description: 'Backdated Quarterly Plan',
+                quantity: 1,
+                unitPriceMinor: 250000,
+              },
+            ],
+          })
+          .expect(201);
+        const histInvId = histInvRes.body.invoice.invoiceId as string;
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/payments')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d2-hist-pay-too-old')
+          .send({
+            customerId: histCustId,
+            amountMinor: 100000,
+            method: 'bank_transfer',
+            effectiveDate: fortyDaysAgo,
+            backdateReason: 'Beyond 30-day window',
+            allocations: [{ invoiceId: histInvId, amountMinor: 100000 }],
+          })
+          .expect(400);
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/payments')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d2-hist-pay-5d')
+          .send({
+            customerId: histCustId,
+            amountMinor: 100000,
+            method: 'bank_transfer',
+            providerScope: 'hdfc-neft',
+            externalTransactionId: 'NEFT-HIST-001',
+            gatewayConfirmed: true,
+            effectiveDate: fiveDaysAgo,
+            backdateReason: 'Bank statement settlement date',
+            allocations: [{ invoiceId: histInvId, amountMinor: 100000 }],
+          })
+          .expect(201);
+
+        const asOf10 = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/accounts/${histCustId}/balance?asOfDate=${tenDaysAgo}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(asOf10.body.balance.receivableMinor, 250000);
+        assert.equal(asOf10.body.balance.netCashMinor, 0);
+        assert.equal(asOf10.body.balance.balanced, true);
+
+        const asOf5 = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/accounts/${histCustId}/balance?asOfDate=${fiveDaysAgo}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(asOf5.body.balance.receivableMinor, 150000);
+        assert.equal(asOf5.body.balance.netCashMinor, 100000);
+        assert.equal(asOf5.body.balance.balanced, true);
+
+        const idemSnap = await adminDb.collection('idempotencyKeys').get();
+        await Promise.all(
+          idemSnap.docs.map((doc) =>
+            doc.ref.update({
+              expiresAt: Timestamp.fromMillis(Date.now() - 1000),
+            })
+          )
+        );
+
+        const dupInvAfterExpiry = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/invoices')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d2-hist-inv')
+          .send({
+            customerId: histCustId,
+            effectiveDate: tenDaysAgo,
+            backdateReason: 'Migrated paper invoice',
+            sourceRef: {
+              productKey: 'gym',
+              resourceType: 'membership_cycle',
+              resourceId: 'hist-cycle-1',
+            },
+            lineItems: [
+              {
+                description: 'Backdated Quarterly Plan',
+                quantity: 1,
+                unitPriceMinor: 250000,
+              },
+            ],
+          })
+          .expect(409);
+        assert.equal(
+          dupInvAfterExpiry.body.error.code,
+          'DUPLICATE_BILLING_SOURCE'
+        );
+
+        const dupPayAfterExpiry = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/payments')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p6d2-hist-pay-5d')
+          .send({
+            customerId: histCustId,
+            amountMinor: 100000,
+            method: 'bank_transfer',
+            providerScope: 'hdfc-neft',
+            externalTransactionId: 'NEFT-HIST-001',
+            gatewayConfirmed: true,
+            effectiveDate: fiveDaysAgo,
+            backdateReason: 'Bank statement settlement date',
+            allocations: [{ invoiceId: histInvId, amountMinor: 100000 }],
+          })
+          .expect(409);
+        assert.equal(
+          dupPayAfterExpiry.body.error.code,
+          'DUPLICATE_EXTERNAL_REFERENCE'
+        );
+
+        const reconFinal = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/billing/reconciliation')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(reconFinal.body.reconciliation.healthy, true);
+        assert.equal(reconFinal.body.reconciliation.summary.issueCount, 0);
       }
     );
   } finally {

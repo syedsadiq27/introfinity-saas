@@ -174,6 +174,7 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
     let tenantWideAedPlanId = '';
     let tokyoPlanId = '';
     let membershipDubaiId = '';
+    let dubaiManagerRoleId = '';
 
     await t.test(
       'gym plan entitlement gating, creation, currency resolution, branch scope, idempotency, and lifecycle',
@@ -209,6 +210,7 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
             ],
           })
           .expect(201);
+        dubaiManagerRoleId = roleRes.body.role.roleId as string;
         notifications.clear();
         await request(app.getHttpServer())
           .post('/v1/tenants/ten-alpha/invitations')
@@ -377,6 +379,43 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
         const dubaiToday = todayInTimeZone('Asia/Dubai');
         const expectedEnd = addCalendarMonths(dubaiToday, 1);
 
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/gym/memberships')
+          .set('Authorization', `Bearer ${staffDubaiToken}`)
+          .set('Idempotency-Key', 'p6c-enr-dxb-bypass-denied')
+          .send({
+            customerId: custDubaiId,
+            planId: dubaiMonthlyPlanId,
+            reason: 'Unauthorized unpaid bypass attempt',
+          })
+          .expect(403);
+
+        await request(app.getHttpServer())
+          .patch(`/v1/tenants/ten-alpha/roles/${dubaiManagerRoleId}`)
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .send({
+            permissions: [
+              'tenant:customers:read',
+              'gym:plans:read',
+              'gym:plans:write',
+              'gym:memberships:read',
+              'gym:memberships:write',
+              'gym:memberships:activate_unpaid',
+              'gym:memberships:grant_complimentary',
+            ],
+          })
+          .expect(200);
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/gym/memberships')
+          .set('Authorization', `Bearer ${staffDubaiToken}`)
+          .set('Idempotency-Key', 'p6c-enr-dxb-no-reason')
+          .send({
+            customerId: custDubaiId,
+            planId: dubaiMonthlyPlanId,
+          })
+          .expect(400);
+
         const enrollRes = await request(app.getHttpServer())
           .post('/v1/tenants/ten-alpha/gym/memberships')
           .set('Authorization', `Bearer ${staffDubaiToken}`)
@@ -384,6 +423,7 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
           .send({
             customerId: custDubaiId,
             planId: dubaiMonthlyPlanId,
+            reason: 'Authorized corporate net-15 unpaid enrollment',
           })
           .expect(201);
         gymMembershipResponseSchema.parse(enrollRes.body);
@@ -405,6 +445,7 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
           .send({
             customerId: custDubaiId,
             planId: dubaiMonthlyPlanId,
+            reason: 'Authorized corporate net-15 unpaid enrollment',
           })
           .expect(201);
         assert.equal(
@@ -419,6 +460,7 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
           .send({
             customerId: custDubaiId,
             planId: dubaiQuarterlyPlanId,
+            reason: 'Overlap check with authorized reason',
           })
           .expect(409);
 
@@ -480,7 +522,11 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
           )
           .set('Authorization', `Bearer ${staffDubaiToken}`)
           .set('Idempotency-Key', 'p6c-ren-dxb-q3')
-          .send({ planId: dubaiQuarterlyPlanId, mode: 'extend' })
+          .send({
+            planId: dubaiQuarterlyPlanId,
+            mode: 'extend',
+            reason: 'Authorized corporate renewal net-15',
+          })
           .expect(200);
         gymMembershipResponseSchema.parse(renewExtend.body);
         assert.equal(renewExtend.body.membership.endDate, chainedEnd);
@@ -502,6 +548,7 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
             customerId: custTokyoId,
             planId: tokyoPlanId,
             startDate: '2025-01-15',
+            reason: 'Historical migration record',
           })
           .expect(201);
         const tokyoMembershipId = tokyoExpiredEnroll.body.membership
@@ -519,7 +566,7 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
           )
           .set('Authorization', `Bearer ${ownerAToken}`)
           .set('Idempotency-Key', 'p6c-ren-tyo-reactivate')
-          .send({ mode: 'extend' })
+          .send({ mode: 'extend', reason: 'Authorized owner reactivation' })
           .expect(200);
         assert.equal(tokyoRenewed.body.membership.effectiveStatus, 'active');
         assert.equal(
@@ -589,6 +636,7 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
             customerId: custDubaiId,
             planId: tenantWideAedPlanId,
             startDate: addCalendarMonths(todayInTimeZone('Asia/Dubai'), 1),
+            reason: 'Scheduled future start approved by manager',
           })
           .expect(201);
         assert.equal(futureEnroll.body.membership.effectiveStatus, 'scheduled');
@@ -667,12 +715,20 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
             .post('/v1/tenants/ten-alpha/gym/memberships')
             .set('Authorization', `Bearer ${staffDubaiToken}`)
             .set('Idempotency-Key', 'p6c-race-enr-a')
-            .send({ customerId: custRaceId, planId: dubaiQuarterlyPlanId }),
+            .send({
+              customerId: custRaceId,
+              planId: dubaiQuarterlyPlanId,
+              reason: 'Authorized corporate race enrollment A',
+            }),
           request(app.getHttpServer())
             .post('/v1/tenants/ten-alpha/gym/memberships')
             .set('Authorization', `Bearer ${staffDubaiToken}`)
             .set('Idempotency-Key', 'p6c-race-enr-b')
-            .send({ customerId: custRaceId, planId: dubaiQuarterlyPlanId }),
+            .send({
+              customerId: custRaceId,
+              planId: dubaiQuarterlyPlanId,
+              reason: 'Authorized corporate race enrollment B',
+            }),
         ]);
         assert.deepEqual(
           [raceEnrollA.status, raceEnrollB.status].sort((a, b) => a - b),
@@ -698,14 +754,22 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
             )
             .set('Authorization', `Bearer ${staffDubaiToken}`)
             .set('Idempotency-Key', 'p6c-race-ren-same')
-            .send({ planId: dubaiQuarterlyPlanId, mode: 'extend' }),
+            .send({
+              planId: dubaiQuarterlyPlanId,
+              mode: 'extend',
+              reason: 'Authorized corporate renewal',
+            }),
           request(app.getHttpServer())
             .post(
               `/v1/tenants/ten-alpha/gym/memberships/${raceMembershipId}/renew`
             )
             .set('Authorization', `Bearer ${staffDubaiToken}`)
             .set('Idempotency-Key', 'p6c-race-ren-same')
-            .send({ planId: dubaiQuarterlyPlanId, mode: 'extend' }),
+            .send({
+              planId: dubaiQuarterlyPlanId,
+              mode: 'extend',
+              reason: 'Authorized corporate renewal',
+            }),
         ]);
         assert.equal(sameKeyRenewA.status, 200);
         assert.equal(sameKeyRenewB.status, 200);
@@ -727,6 +791,7 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
               planId: tenantWideAedPlanId,
               mode: 'extend',
               expectedRenewalCount: 1,
+              reason: 'Authorized corporate OCC renewal 1',
             }),
           request(app.getHttpServer())
             .post(
@@ -738,6 +803,7 @@ test('Phase 6C gym membership plans, enrollments, immutable snapshots, renewals,
               planId: tenantWideAedPlanId,
               mode: 'extend',
               expectedRenewalCount: 1,
+              reason: 'Authorized corporate OCC renewal 2',
             }),
         ]);
         assert.deepEqual(

@@ -619,10 +619,13 @@ export class BillingPaymentRepository {
       ]);
 
       if (extRefSnap?.exists) {
+        const refStatus = String(extRefSnap.get('status') ?? 'active');
         throw new ConflictException({
           code: 'DUPLICATE_EXTERNAL_REFERENCE',
           message:
-            'External transaction reference has already been recorded for this provider scope',
+            refStatus === 'reversed'
+              ? 'External transaction reference belongs to a previously reversed payment and cannot be reused'
+              : 'External transaction reference has already been recorded for this provider scope',
         });
       }
 
@@ -777,6 +780,7 @@ export class BillingPaymentRepository {
           externalTransactionId: externalTxId,
           paymentId,
           branchId,
+          status: 'active' as const,
           createdAt: now,
         });
       }
@@ -911,6 +915,7 @@ export class BillingPaymentRepository {
         targetId: paymentId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
           branchId,
           customerId: params.input.customerId,
           currency,
@@ -918,6 +923,9 @@ export class BillingPaymentRepository {
           allocatedMinor: totalAllocatedMinor,
           unallocatedCreditMinor,
           method: params.input.method,
+          providerScope,
+          externalTransactionId: externalTxId,
+          allocatedInvoiceIds: invoiceUpdates.map((u) => u.invoiceId),
           gatewayConfirmed: Boolean(params.input.gatewayConfirmed),
           effectiveDate: datePolicy.effectiveDate,
           backdated: datePolicy.backdated,
@@ -1236,8 +1244,11 @@ export class BillingPaymentRepository {
         targetId: params.input.invoiceId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
+          allocationId,
           branchId,
           customerId: params.input.customerId,
+          invoiceId: params.input.invoiceId,
           currency,
           amountMinor: params.input.amountMinor,
           remainingCreditMinor,

@@ -854,6 +854,7 @@ export class BillingInvoiceRepository {
         targetId: invoiceId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
           branchId,
           customerId: params.input.customerId,
           invoiceNumber,
@@ -862,6 +863,7 @@ export class BillingInvoiceRepository {
           taxableTotalMinor: totals.taxableTotalMinor,
           taxTotalMinor: totals.taxTotalMinor,
           discountTotalMinor: totals.discountTotalMinor,
+          sourceRef: params.input.sourceRef ?? null,
           effectiveDate: datePolicy.effectiveDate,
           backdated: datePolicy.backdated,
           hasBackdateReason: backdateReason !== null,

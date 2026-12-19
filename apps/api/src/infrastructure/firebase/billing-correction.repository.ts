@@ -389,10 +389,13 @@ export class BillingCorrectionRepository {
         targetId: params.invoiceId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
           branchId,
           customerId,
+          invoiceNumber: String(invoiceData.invoiceNumber ?? ''),
           currency,
           totalMinor,
+          effectiveDate,
           hasReason: true,
         },
         createdAt: now,
@@ -651,7 +654,13 @@ export class BillingCorrectionRepository {
       }
 
       if (extRefDoc && extRefSnap?.exists) {
-        tx.delete(extRefDoc);
+        tx.update(extRefDoc, {
+          status: 'reversed' as const,
+          reversedAt: now,
+          reversedByUid: params.actorUid,
+          reverseReason: params.reason,
+          updatedAt: now,
+        });
       }
 
       tx.update(paymentProjRef, {
@@ -753,12 +762,17 @@ export class BillingCorrectionRepository {
         targetId: params.paymentId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
           branchId,
           customerId,
           currency,
           amountMinor,
+          originalExternalTransactionId: extTxId,
+          providerScope,
+          allocatedInvoiceIds: invoiceProjRefs.map((e) => e.invoiceId),
           reopenedReceivableMinor: totalAllocatedMinor,
           reversedCreditMinor: unallocatedCreditMinor,
+          effectiveDate,
           hasReason: true,
         },
         createdAt: now,
@@ -1155,9 +1169,11 @@ export class BillingCorrectionRepository {
         targetId: creditNoteId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
           branchId,
           customerId,
           originalInvoiceId: params.input.invoiceId,
+          originalInvoiceNumber: String(invoiceData.invoiceNumber ?? ''),
           creditNoteNumber,
           currency,
           totalMinor: params.input.amountMinor,
@@ -1166,6 +1182,7 @@ export class BillingCorrectionRepository {
           unpaidReductionMinor,
           creditCreatedMinor,
           effectiveDate: datePolicy.effectiveDate,
+          backdated: datePolicy.backdated,
           hasReason: true,
         },
         createdAt: now,
@@ -1393,9 +1410,36 @@ export class BillingCorrectionRepository {
       const accountRef = db.doc(
         `tenants/${params.tenantId}/customerBillingAccounts/${accountKey}`
       );
-      const [accountSnap, extRefSnap] = await Promise.all([
+      const paymentRefundsQuery = db
+        .collection(`tenants/${params.tenantId}/refunds`)
+        .where('paymentId', '==', params.input.paymentId);
+      const paymentAllocationsQuery = creditNoteRef
+        ? db
+            .collection(`tenants/${params.tenantId}/paymentAllocations`)
+            .where('paymentId', '==', params.input.paymentId)
+        : null;
+      const creditNoteRefundsQuery = creditNoteRef
+        ? db
+            .collection(`tenants/${params.tenantId}/refunds`)
+            .where('creditNoteId', '==', params.input.creditNoteId)
+        : null;
+
+      const [
+        accountSnap,
+        extRefSnap,
+        paymentRefundsSnap,
+        paymentAllocationsSnap,
+        creditNoteRefundsSnap,
+      ] = await Promise.all([
         tx.get(accountRef),
         extRefDoc ? tx.get(extRefDoc) : Promise.resolve(null),
+        tx.get(paymentRefundsQuery),
+        paymentAllocationsQuery
+          ? tx.get(paymentAllocationsQuery)
+          : Promise.resolve(null),
+        creditNoteRefundsQuery
+          ? tx.get(creditNoteRefundsQuery)
+          : Promise.resolve(null),
       ]);
 
       if (extRefSnap?.exists) {
@@ -1404,6 +1448,86 @@ export class BillingCorrectionRepository {
           message:
             'External refund reference has already been recorded for this provider scope',
         });
+      }
+
+      if (creditNoteRef && creditNoteSnap) {
+        const creditCreatedMinor = Number(
+          creditNoteSnap.get('creditCreatedMinor') ?? 0
+        );
+        if (creditCreatedMinor <= 0) {
+          throw new ConflictException({
+            code: 'INSUFFICIENT_REFUNDABLE_CREDIT',
+            message:
+              'Referenced credit note reduced unpaid balance and created no refundable customer credit',
+          });
+        }
+        const creditedInvoiceId = String(
+          creditNoteSnap.get('originalInvoiceId') ?? ''
+        );
+        const netAllocatedToCreditedInvoice = (
+          paymentAllocationsSnap?.docs ?? []
+        ).reduce((sum, doc) => {
+          if (doc.get('invoiceId') !== creditedInvoiceId) {
+            return sum;
+          }
+          const kind = String(doc.get('kind') ?? '');
+          if (kind === 'payment' || kind === 'reversal') {
+            return sum + Number(doc.get('amountMinor') ?? 0);
+          }
+          return sum;
+        }, 0);
+        if (netAllocatedToCreditedInvoice <= 0) {
+          throw new ConflictException({
+            code: 'REFUND_SOURCE_MISMATCH',
+            message:
+              'Referenced payment was not allocated to the invoice associated with this credit note',
+          });
+        }
+        const refundedAgainstCreditNote = (
+          creditNoteRefundsSnap?.docs ?? []
+        ).reduce(
+          (sum, doc) => safeAddMinor(sum, Number(doc.get('amountMinor') ?? 0)),
+          0
+        );
+        const remainingCreditNoteRefundable = safeSubMinor(
+          creditCreatedMinor,
+          refundedAgainstCreditNote
+        );
+        if (params.input.amountMinor > remainingCreditNoteRefundable) {
+          throw new ConflictException({
+            code: 'OVER_REFUND',
+            message: `Refund (${params.input.amountMinor}) exceeds remaining refundable credit on credit note (${remainingCreditNoteRefundable})`,
+          });
+        }
+        if (params.input.amountMinor > netAllocatedToCreditedInvoice) {
+          throw new ConflictException({
+            code: 'OVER_REFUND',
+            message: `Refund (${params.input.amountMinor}) exceeds payment allocation to credited invoice (${netAllocatedToCreditedInvoice})`,
+          });
+        }
+      } else {
+        const paymentUnallocatedCredit = Number(
+          projData.unallocatedCreditMinor ?? 0
+        );
+        const priorDirectRefunds = paymentRefundsSnap.docs.reduce(
+          (sum, doc) => {
+            if (doc.get('creditNoteId')) {
+              return sum;
+            }
+            return safeAddMinor(sum, Number(doc.get('amountMinor') ?? 0));
+          },
+          0
+        );
+        const remainingDirectRefundable = safeSubMinor(
+          paymentUnallocatedCredit,
+          priorDirectRefunds
+        );
+        if (params.input.amountMinor > remainingDirectRefundable) {
+          throw new ConflictException({
+            code: 'INSUFFICIENT_REFUNDABLE_CREDIT',
+            message: `Direct refund (${params.input.amountMinor}) exceeds remaining unallocated overpayment credit on this payment (${remainingDirectRefundable}); issue and reference a credit note to refund allocated invoice payments`,
+          });
+        }
       }
 
       const prevAccount = accountSnap.exists
@@ -1470,6 +1594,7 @@ export class BillingCorrectionRepository {
           externalTransactionId: externalRefundRef,
           refundId,
           branchId,
+          status: 'active' as const,
           createdAt: now,
         });
       }
@@ -1545,10 +1670,13 @@ export class BillingCorrectionRepository {
         targetId: refundId,
         requestId: params.requestId,
         metadata: {
+          actorRole: actor.role.roleId,
           branchId,
           customerId,
           paymentId: params.input.paymentId,
+          originalExternalTransactionId: origExtTx,
           creditNoteId: params.input.creditNoteId ?? null,
+          externalRefundRef,
           currency,
           amountMinor: params.input.amountMinor,
           method: params.input.method,

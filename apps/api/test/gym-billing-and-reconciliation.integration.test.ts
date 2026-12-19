@@ -4,9 +4,13 @@ import test from 'node:test';
 import { deleteApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import request from 'supertest';
-import { billingReconciliationResponseSchema } from '../src/business/billing/billing.schemas';
+import {
+  billingReconciliationResponseSchema,
+  listLedgerResponseSchema,
+} from '../src/business/billing/billing.schemas';
 import { parseEnv } from '../src/config/env';
 import { createApp } from '../src/create-app';
+import { listTenantAuditResponseSchema } from '../src/foundation/tenants/tenant.schemas';
 import {
   gymMembershipBilledResponseSchema,
   gymMembershipCorrectionImpactResponseSchema,
@@ -216,6 +220,27 @@ test('Phase 6D.4 coupled gym membership billing, activation gates, non-auto-canc
         assert.equal(dupCycleBill.body.error.code, 'DUPLICATE_BILLING_SOURCE');
 
         await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/gym/memberships')
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .set('Idempotency-Key', 'p6d4-bypass-standalone-enroll')
+          .send({
+            customerId: custUnpaid,
+            planId,
+            reason: 'Attempted standalone unpaid bypass',
+          })
+          .expect(403);
+
+        await request(app.getHttpServer())
+          .post(`/v1/tenants/ten-alpha/gym/memberships/${membershipId}/renew`)
+          .set('Authorization', `Bearer ${staffAToken}`)
+          .set('Idempotency-Key', 'p6d4-bypass-standalone-renew')
+          .send({
+            planId,
+            reason: 'Attempted standalone renewal bypass',
+          })
+          .expect(403);
+
+        await request(app.getHttpServer())
           .post('/v1/tenants/ten-alpha/gym/memberships/enroll-and-bill')
           .set('Authorization', `Bearer ${staffAToken}`)
           .set('Idempotency-Key', 'p6d4-unpaid-denied')
@@ -378,6 +403,42 @@ test('Phase 6D.4 coupled gym membership billing, activation gates, non-auto-canc
         assert.ok(
           reconHealthy.body.reconciliation.summary.ledgerEntriesChecked >= 6
         );
+
+        const ledgerRes = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/ledger?customerId=${custPartial}&limit=50`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        listLedgerResponseSchema.parse(ledgerRes.body);
+        assert.ok(ledgerRes.body.data.length >= 6);
+        for (const entry of ledgerRes.body.data) {
+          assert.ok(entry.actorUid);
+          assert.ok(entry.requestId);
+          assert.ok(entry.effectiveDate);
+          assert.ok(entry.postedAt);
+          assert.equal(entry.currency, 'INR');
+        }
+
+        const auditRes = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/audit?limit=50')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        listTenantAuditResponseSchema.parse(auditRes.body);
+        const gymBillAudit = (
+          auditRes.body.data as Array<{
+            action: string;
+            requestId: string;
+            metadata: Record<string, unknown>;
+          }>
+        ).find(
+          (entry) => entry.action === 'gym.membership.enrolled_and_billed'
+        );
+        assert.ok(gymBillAudit, 'enrolled_and_billed audit entry must exist');
+        assert.ok(gymBillAudit.requestId);
+        assert.ok(gymBillAudit.metadata.actorRole);
+        assert.equal(gymBillAudit.metadata.currency, 'INR');
+        assert.ok(gymBillAudit.metadata.effectiveDate);
 
         const accountKey = `${custPartial}__${branchId}__INR`;
         await adminDb
