@@ -17,6 +17,7 @@
     "openapi:export": "pnpm --filter @saas/api openapi:export",
     "api-client:generate": "pnpm --filter @saas/api-client generate",
     "seed:local": "pnpm --filter @saas/api seed:local",
+    "seed:demo": "pnpm --filter @saas/api seed:demo",
     "dev:api": "pnpm --filter @saas/api dev",
     "dev:website": "pnpm --filter @saas/website dev",
     "dev:portal": "pnpm --filter @saas/portal dev",
