@@ -1,0 +1,239 @@
+import createClient, { type Middleware } from 'openapi-fetch';
+import type { components, paths } from './generated/openapi';
+
+export type { components, paths };
+
+export type ApiErrorEnvelope = {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+    requestId?: string;
+  };
+};
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly requestId: string | null;
+  readonly details: unknown;
+
+  constructor(params: {
+    status: number;
+    code: string;
+    message: string;
+    requestId?: string | null;
+    details?: unknown;
+  }) {
+    super(params.message);
+    this.name = 'ApiClientError';
+    this.status = params.status;
+    this.code = params.code;
+    this.requestId = params.requestId ?? null;
+    this.details = params.details;
+  }
+}
+
+export function normalizeApiError(
+  status: number,
+  body: unknown
+): ApiClientError {
+  if (
+    body &&
+    typeof body === 'object' &&
+    'error' in body &&
+    body.error &&
+    typeof body.error === 'object'
+  ) {
+    const err = body.error as Record<string, unknown>;
+    return new ApiClientError({
+      status,
+      code: typeof err.code === 'string' ? err.code : 'API_ERROR',
+      message:
+        typeof err.message === 'string'
+          ? err.message
+          : `Request failed with status ${status}`,
+      requestId: typeof err.requestId === 'string' ? err.requestId : null,
+      details: err.details,
+    });
+  }
+  return new ApiClientError({
+    status,
+    code: 'API_ERROR',
+    message: `Request failed with status ${status}`,
+  });
+}
+
+export function unwrapApiResponse<T>(result: {
+  data?: T;
+  error?: unknown;
+  response: Response;
+}): T {
+  if (result.error !== undefined || !result.response.ok) {
+    throw normalizeApiError(result.response.status, result.error);
+  }
+  return result.data as T;
+}
+
+export function createIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export type CreateApiClientOptions = {
+  baseUrl: string;
+  getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
+  onUnauthorized?: () => void;
+};
+
+export function createApiClient(options: CreateApiClientOptions) {
+  const client = createClient<paths>({
+    baseUrl: options.baseUrl.replace(/\/+$/, ''),
+  });
+
+  const authMiddleware: Middleware = {
+    async onRequest({ request }) {
+      const token = await options.getAccessToken(false);
+      if (token) {
+        request.headers.set('Authorization', `Bearer ${token}`);
+      }
+      return request;
+    },
+    async onResponse({ request, response }) {
+      if (response.status !== 401 || request.headers.get('X-Auth-Retried')) {
+        return response;
+      }
+      const refreshedToken = await options.getAccessToken(true);
+      if (!refreshedToken) {
+        options.onUnauthorized?.();
+        return response;
+      }
+      const retryHeaders = new Headers(request.headers);
+      retryHeaders.set('Authorization', `Bearer ${refreshedToken}`);
+      retryHeaders.set('X-Auth-Retried', '1');
+      const retried = await fetch(new Request(request, { headers: retryHeaders }));
+      if (retried.status === 401) {
+        options.onUnauthorized?.();
+      }
+      return retried;
+    },
+  };
+
+  client.use(authMiddleware);
+  return client;
+}
+
+export type SaasApiClient = ReturnType<typeof createApiClient>;
+
+export async function fetchCustomerPhotoBlob(params: {
+  baseUrl: string;
+  getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
+  tenantId: string;
+  customerId: string;
+  signal?: AbortSignal;
+}): Promise<Blob | null> {
+  const token = await params.getAccessToken(false);
+  if (!token) {
+    return null;
+  }
+  const url = `${params.baseUrl.replace(/\/+$/, '')}/v1/tenants/${encodeURIComponent(params.tenantId)}/customers/${encodeURIComponent(params.customerId)}/photo`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+    signal: params.signal,
+  });
+  if (res.status === 404) {
+    return null;
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw normalizeApiError(res.status, body);
+  }
+  return res.blob();
+}
+
+export async function fetchSelfPhotoBlob(params: {
+  baseUrl: string;
+  getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
+  tenantId: string;
+  signal?: AbortSignal;
+}): Promise<Blob | null> {
+  const token = await params.getAccessToken(false);
+  if (!token) {
+    return null;
+  }
+  const url = `${params.baseUrl.replace(/\/+$/, '')}/v1/tenants/${encodeURIComponent(params.tenantId)}/customers/me/photo`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+    signal: params.signal,
+  });
+  if (res.status === 404) {
+    return null;
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw normalizeApiError(res.status, body);
+  }
+  return res.blob();
+}
+
+export async function uploadCustomerPhoto(params: {
+  baseUrl: string;
+  getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
+  tenantId: string;
+  customerId: string;
+  file: File;
+}): Promise<components['schemas']['CustomerResponse']> {
+  const token = await params.getAccessToken(false);
+  const url = `${params.baseUrl.replace(/\/+$/, '')}/v1/tenants/${encodeURIComponent(params.tenantId)}/customers/${encodeURIComponent(params.customerId)}/photo`;
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'Content-Type': params.file.type || 'application/octet-stream',
+    },
+    body: params.file,
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw normalizeApiError(res.status, body);
+  }
+  return body as components['schemas']['CustomerResponse'];
+}
+
+export function tenantQueryKeys(tenantId: string) {
+  return {
+    all: ['tenant', tenantId] as const,
+    overview: () => ['tenant', tenantId, 'overview'] as const,
+    subscription: () => ['tenant', tenantId, 'subscription'] as const,
+    branches: () => ['tenant', tenantId, 'branches'] as const,
+    customers: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'customers', filters ?? {}] as const,
+    customer: (customerId: string) =>
+      ['tenant', tenantId, 'customers', customerId] as const,
+    gymPlans: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'gym', 'plans', filters ?? {}] as const,
+    gymMemberships: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'gym', 'memberships', filters ?? {}] as const,
+    invoices: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'billing', 'invoices', filters ?? {}] as const,
+    reconciliation: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'billing', 'reconciliation', filters ?? {}] as const,
+    selfProfile: () => ['tenant', tenantId, 'self', 'profile'] as const,
+    selfMemberships: () => ['tenant', tenantId, 'self', 'memberships'] as const,
+    selfInvoices: () => ['tenant', tenantId, 'self', 'invoices'] as const,
+  };
+}
+
+export const platformQueryKeys = {
+  all: ['platform'] as const,
+  tenants: (filters?: Record<string, unknown>) =>
+    ['platform', 'tenants', filters ?? {}] as const,
+  admins: (filters?: Record<string, unknown>) =>
+    ['platform', 'admins', filters ?? {}] as const,
+  audit: (filters?: Record<string, unknown>) =>
+    ['platform', 'audit', filters ?? {}] as const,
+};

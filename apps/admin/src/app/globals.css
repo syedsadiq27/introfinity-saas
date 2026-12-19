@@ -1,0 +1,16 @@
+@import 'tailwindcss';
+@import '@saas/ui/tokens.css';
+@source '../../../../packages/ui/src';
+
+:root {
+  --brand-primary: #1e293b;
+  --brand-primary-hover: #0f172a;
+  --brand-soft: #f1f5f9;
+  --brand-soft-border: #cbd5e1;
+  --brand-ring: #475569;
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}

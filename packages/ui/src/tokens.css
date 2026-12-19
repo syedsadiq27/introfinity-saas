@@ -1,0 +1,34 @@
+:root {
+  --surface-canvas: #f7f7f5;
+  --surface-card: #ffffff;
+  --surface-subtle: #f1f0ec;
+  --ink-primary: #111315;
+  --ink-secondary: #4b5563;
+  --ink-muted: #6b7280;
+  --border-hairline: #e5e4df;
+  --border-strong: #d4d3cd;
+  --brand-primary: #0f766e;
+  --brand-primary-hover: #115e59;
+  --brand-primary-foreground: #ffffff;
+  --brand-soft: #f0fdfa;
+  --brand-soft-border: #99f6e4;
+  --brand-ring: #14b8a6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+body {
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  -webkit-font-smoothing: antialiased;
+}

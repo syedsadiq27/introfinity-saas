@@ -6,16 +6,21 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "build": "pnpm --filter @saas/api build",
-    "typecheck": "pnpm --filter @saas/api typecheck",
-    "lint": "eslint apps/api/src apps/api/test",
-    "lint:fix": "eslint --fix apps/api/src apps/api/test",
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "eslint apps/api/src apps/api/test packages/ui/src packages/api-client/src/index.ts apps/portal/src apps/admin/src apps/website/src",
+    "lint:fix": "eslint --fix apps/api/src apps/api/test packages/ui/src packages/api-client/src/index.ts apps/portal/src apps/admin/src apps/website/src",
     "format": "prettier --write \"apps/api/**/*.{ts,json}\" \"*.{json,cjs,mjs,yml,yaml}\" \".github/**/*.yml\"",
     "format:check": "prettier --check \"apps/api/**/*.{ts,json}\" \"*.{json,cjs,mjs,yml,yaml}\" \".github/**/*.yml\"",
     "test": "pnpm --filter @saas/api test",
     "test:integration": "pnpm --filter @saas/api test:integration",
     "openapi:export": "pnpm --filter @saas/api openapi:export",
+    "api-client:generate": "pnpm --filter @saas/api-client generate",
     "seed:local": "pnpm --filter @saas/api seed:local",
+    "dev:api": "pnpm --filter @saas/api dev",
+    "dev:website": "pnpm --filter @saas/website dev",
+    "dev:portal": "pnpm --filter @saas/portal dev",
+    "dev:admin": "pnpm --filter @saas/admin dev",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm openapi:export"
   },
   "devDependencies": {
