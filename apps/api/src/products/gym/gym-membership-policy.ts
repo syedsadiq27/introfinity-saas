@@ -105,6 +105,7 @@ export function resolveMembershipEffectiveState(params: {
   startDate: string;
   endDate: string;
   branchTimeZone: string;
+  customerArchived?: boolean;
   now?: Date;
 }): {
   effectiveStatus: EffectiveMembershipStatus;
@@ -112,6 +113,10 @@ export function resolveMembershipEffectiveState(params: {
 } {
   if (params.status === 'canceled') {
     return { effectiveStatus: 'canceled', daysRemaining: 0 };
+  }
+
+  if (params.customerArchived) {
+    return { effectiveStatus: 'archived', daysRemaining: 0 };
   }
 
   const today = todayInTimeZone(params.branchTimeZone, params.now);

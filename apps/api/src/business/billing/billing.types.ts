@@ -353,6 +353,47 @@ export type ReconciliationIssue = {
   details: Record<string, unknown>;
 };
 
+export const HISTORICAL_RECEIPT_RESOLUTION_STATUSES = [
+  'linked',
+  'unresolved_orphan_customer',
+  'unresolved_quarantined_customer',
+] as const;
+export type HistoricalReceiptResolutionStatus =
+  (typeof HISTORICAL_RECEIPT_RESOLUTION_STATUSES)[number];
+
+export type HistoricalReceiptLegacyPlanSnapshot = {
+  planId: string | null;
+  planName: string | null;
+  durationMonths: number | null;
+};
+
+export type HistoricalReceiptRecord = {
+  receiptId: string;
+  tenantId: string;
+  branchId: string;
+  currency: string;
+  sourceSystem: string;
+  legacyPaymentId: string;
+  legacyTransactionId: string | null;
+  customerId: string | null;
+  legacyCustomerId: string;
+  resolutionStatus: HistoricalReceiptResolutionStatus;
+  planId: string | null;
+  legacyPlanId: string;
+  legacyMembershipSnapshot: HistoricalReceiptLegacyPlanSnapshot | null;
+  amountMinor: number;
+  amountPaidMinor: number;
+  method: PaymentMethod;
+  legacyStatus: string;
+  paidAt: string | null;
+  effectiveDate: string | null;
+  periodStart: string | null;
+  periodEnd: string | null;
+  notes: string | null;
+  readOnly: true;
+  importedAt: string;
+};
+
 export type BillingReconciliationReport = {
   checkedAt: string;
   branchId: string | null;

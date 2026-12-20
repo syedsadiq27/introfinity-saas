@@ -71,6 +71,7 @@ export const EFFECTIVE_MEMBERSHIP_STATUSES = [
   'active',
   'expired',
   'canceled',
+  'archived',
 ] as const;
 export type EffectiveMembershipStatus =
   (typeof EFFECTIVE_MEMBERSHIP_STATUSES)[number];

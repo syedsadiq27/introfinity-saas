@@ -367,6 +367,7 @@ function mapGymMembership(
     startDate,
     endDate,
     branchTimeZone,
+    customerArchived: Boolean(data.customerArchived),
     now,
   });
 

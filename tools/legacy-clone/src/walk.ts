@@ -27,32 +27,17 @@ async function walkCollection(
   sanitizeSecret: string | null
 ): Promise<void> {
   collections.add(collection.path);
-  const refs = await collection.listDocuments();
-  for (const ref of refs) {
-    await walkDocument(ref, documents, collections, sanitizeSecret);
-  }
-}
-
-async function walkDocument(
-  ref: DocumentReference,
-  documents: SnapshotDocument[],
-  collections: Set<string>,
-  sanitizeSecret: string | null
-): Promise<void> {
-  const snapshot = await ref.get();
-  let data: EncodedValue | null = null;
-  if (snapshot.exists) {
-    const encoded = encodeValue(snapshot.data() ?? {});
-    data = sanitizeSecret ? sanitizeEncoded(sanitizeSecret, encoded) : encoded;
-  }
-  documents.push({
-    path: ref.path,
-    id: ref.id,
-    exists: snapshot.exists,
-    data,
-  });
-  const subcollections = await ref.listCollections();
-  for (const subcollection of subcollections) {
-    await walkCollection(subcollection, documents, collections, sanitizeSecret);
+  const snap = await collection.get();
+  for (const docSnap of snap.docs) {
+    const encoded = encodeValue(docSnap.data() ?? {});
+    const data = sanitizeSecret
+      ? sanitizeEncoded(sanitizeSecret, encoded, '', collection.path)
+      : encoded;
+    documents.push({
+      path: docSnap.ref.path,
+      id: docSnap.id,
+      exists: true,
+      data,
+    });
   }
 }

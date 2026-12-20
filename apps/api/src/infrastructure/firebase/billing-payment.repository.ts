@@ -19,6 +19,8 @@ import {
 } from '../../business/billing/billing-policy';
 import type {
   AllocationKind,
+  HistoricalReceiptRecord,
+  HistoricalReceiptResolutionStatus,
   InvoiceStatus,
   PaymentAllocationRecord,
   PaymentMethod,
@@ -263,6 +265,170 @@ export class BillingPaymentRepository {
       paged.items
     );
     return { items, nextCursor: paged.nextCursor };
+  }
+
+  async listHistoricalReceipts(params: {
+    tenantId: string;
+    actorScope: TenantScope;
+    branchId?: string;
+    customerId?: string;
+    method?: PaymentMethod;
+    resolutionStatus?: HistoricalReceiptResolutionStatus;
+    limit: number;
+    cursor?: string;
+  }): Promise<{ items: HistoricalReceiptRecord[]; nextCursor: string | null }> {
+    if (
+      params.branchId &&
+      !scopeCovers(params.actorScope, {
+        type: 'branches',
+        branchIds: [params.branchId],
+      })
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Requested branchId is outside caller scope',
+      });
+    }
+
+    const db = this.firebase.firestore;
+    const collectionPath = `tenants/${params.tenantId}/historicalReceipts`;
+    const baseQuery = db.collection(collectionPath).orderBy('paidAt', 'desc');
+
+    const mapReceipt = (
+      id: string,
+      data: Record<string, unknown>
+    ): HistoricalReceiptRecord => {
+      const rawRes = data.resolutionStatus;
+      const resolutionStatus: HistoricalReceiptResolutionStatus =
+        rawRes === 'unresolved_orphan_customer' ||
+        rawRes === 'unresolved_quarantined_customer'
+          ? rawRes
+          : 'linked';
+      const rawMethod = data.method;
+      const method: PaymentMethod =
+        rawMethod === 'cash' ||
+        rawMethod === 'upi' ||
+        rawMethod === 'card' ||
+        rawMethod === 'bank_transfer'
+          ? rawMethod
+          : 'other';
+      const rawSnap =
+        data.legacyMembershipSnapshot &&
+        typeof data.legacyMembershipSnapshot === 'object' &&
+        !Array.isArray(data.legacyMembershipSnapshot)
+          ? (data.legacyMembershipSnapshot as Record<string, unknown>)
+          : null;
+
+      return {
+        receiptId: id,
+        tenantId: params.tenantId,
+        branchId: typeof data.branchId === 'string' ? data.branchId : '',
+        currency: typeof data.currency === 'string' ? data.currency : 'USD',
+        sourceSystem:
+          typeof data.sourceSystem === 'string' ? data.sourceSystem : 'legacy',
+        legacyPaymentId:
+          typeof data.legacyPaymentId === 'string' ? data.legacyPaymentId : id,
+        legacyTransactionId:
+          typeof data.legacyTransactionId === 'string' &&
+          data.legacyTransactionId.trim()
+            ? data.legacyTransactionId
+            : null,
+        customerId:
+          typeof data.customerId === 'string' && data.customerId.trim()
+            ? data.customerId
+            : null,
+        legacyCustomerId:
+          typeof data.legacyCustomerId === 'string'
+            ? data.legacyCustomerId
+            : '',
+        resolutionStatus,
+        planId:
+          typeof data.planId === 'string' && data.planId.trim()
+            ? data.planId
+            : null,
+        legacyPlanId:
+          typeof data.legacyPlanId === 'string' ? data.legacyPlanId : '',
+        legacyMembershipSnapshot: rawSnap
+          ? {
+              planId:
+                typeof rawSnap.planId === 'string' ? rawSnap.planId : null,
+              planName:
+                typeof rawSnap.planName === 'string' ? rawSnap.planName : null,
+              durationMonths:
+                typeof rawSnap.durationMonths === 'number'
+                  ? rawSnap.durationMonths
+                  : null,
+            }
+          : null,
+        amountMinor:
+          typeof data.amountMinor === 'number' ? data.amountMinor : 0,
+        amountPaidMinor:
+          typeof data.amountPaidMinor === 'number' ? data.amountPaidMinor : 0,
+        method,
+        legacyStatus:
+          typeof data.legacyStatus === 'string' ? data.legacyStatus : 'paid',
+        paidAt: data.paidAt ? toIsoString(data.paidAt) : null,
+        effectiveDate:
+          typeof data.effectiveDate === 'string' && data.effectiveDate.trim()
+            ? data.effectiveDate
+            : null,
+        periodStart:
+          typeof data.periodStart === 'string' && data.periodStart.trim()
+            ? data.periodStart
+            : null,
+        periodEnd:
+          typeof data.periodEnd === 'string' && data.periodEnd.trim()
+            ? data.periodEnd
+            : null,
+        notes:
+          typeof data.notes === 'string' && data.notes.trim()
+            ? data.notes
+            : null,
+        readOnly: true,
+        importedAt: toIsoString(data.importedAt),
+      };
+    };
+
+    const matches = (item: HistoricalReceiptRecord): boolean => {
+      if (
+        !scopeCovers(params.actorScope, {
+          type: 'branches',
+          branchIds: [item.branchId],
+        })
+      ) {
+        return false;
+      }
+      if (params.branchId && item.branchId !== params.branchId) {
+        return false;
+      }
+      if (params.customerId) {
+        if (item.customerId !== params.customerId) {
+          return false;
+        }
+      }
+      if (params.method && item.method !== params.method) {
+        return false;
+      }
+      if (
+        params.resolutionStatus &&
+        item.resolutionStatus !== params.resolutionStatus
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    return paginateFilteredFirestoreQuery({
+      firestore: db,
+      baseQuery,
+      collectionPath,
+      limit: params.limit,
+      cursor: params.cursor,
+      mapDoc: mapReceipt,
+      isAuthorized: matches,
+      matchesFilter: matches,
+      getItemId: (item) => item.receiptId,
+    });
   }
 
   async getPayment(params: {

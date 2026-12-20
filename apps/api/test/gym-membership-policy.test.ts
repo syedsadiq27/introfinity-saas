@@ -377,4 +377,27 @@ test('inclusive expiry boundaries, exact renewal transitions, remaining days pre
     }),
     0
   );
+
+  assert.deepEqual(
+    resolveMembershipEffectiveState({
+      status: 'active',
+      startDate: '2026-05-15',
+      endDate: '2026-08-15',
+      branchTimeZone: 'UTC',
+      customerArchived: true,
+      now: exactExpiryInstant,
+    }),
+    { effectiveStatus: 'archived', daysRemaining: 0 }
+  );
+  assert.deepEqual(
+    resolveMembershipEffectiveState({
+      status: 'canceled',
+      startDate: '2026-05-15',
+      endDate: '2026-08-15',
+      branchTimeZone: 'UTC',
+      customerArchived: true,
+      now: exactExpiryInstant,
+    }),
+    { effectiveStatus: 'canceled', daysRemaining: 0 }
+  );
 });

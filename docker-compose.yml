@@ -5,12 +5,12 @@ services:
       dockerfile: Dockerfile
     image: gym-app-firebase-emulator:16.0.1
     ports:
-      - '3001:3001'
-      - '4000:4000'
-      - '4400:4400'
-      - '8080:8080'
-      - '9099:9099'
-      - '9199:9199'
+      - '127.0.0.1:3001:3001'
+      - '127.0.0.1:4000:4000'
+      - '127.0.0.1:4400:4400'
+      - '127.0.0.1:8080:8080'
+      - '127.0.0.1:9099:9099'
+      - '127.0.0.1:9199:9199'
     volumes:
       - ./infrastructure/emulator/firebase.json:/firebase/firebase.json:ro
       - ./infrastructure/emulator/firestore.rules:/firebase/firestore.rules:ro
@@ -58,7 +58,7 @@ services:
     depends_on:
       - api
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
     command: pnpm --filter @saas/website exec next dev --hostname 0.0.0.0 --port 3000
     environment:
       NEXT_PUBLIC_PORTAL_URL: http://localhost:3002
@@ -70,7 +70,7 @@ services:
     depends_on:
       - api
     ports:
-      - '3002:3002'
+      - '127.0.0.1:3002:3002'
     command: pnpm --filter @saas/portal exec next dev --hostname 0.0.0.0 --port 3002
     environment:
       NEXT_PUBLIC_API_BASE_URL: http://localhost:3001
@@ -84,7 +84,7 @@ services:
     depends_on:
       - api
     ports:
-      - '3003:3003'
+      - '127.0.0.1:3003:3003'
     command: pnpm --filter @saas/admin exec next dev --hostname 0.0.0.0 --port 3003
     environment:
       NEXT_PUBLIC_API_BASE_URL: http://localhost:3001

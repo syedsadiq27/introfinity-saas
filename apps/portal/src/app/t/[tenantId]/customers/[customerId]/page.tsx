@@ -13,9 +13,14 @@ import {
   FileText,
   History,
   Link2,
+  Mail,
+  MapPin,
+  Pencil,
+  Phone,
   Plus,
   RefreshCw,
   RotateCcw,
+  StickyNote,
   Unlink,
   XCircle,
 } from 'lucide-react';
@@ -28,11 +33,6 @@ import {
 import {
   Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   Dialog,
   DialogContent,
   EmptyState,
@@ -41,7 +41,6 @@ import {
   Label,
   Select,
   Skeleton,
-  StatCard,
   Textarea,
   formatCalendarDate,
   formatDateTime,
@@ -55,6 +54,23 @@ import { portalConfig } from '@/lib/config';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
+type ProfileTab = 'overview' | 'memberships' | 'billing' | 'history' | 'notes';
+
+function formatEventKind(kind: string): string {
+  switch (kind) {
+    case 'enrolled':
+      return 'Membership enrolled';
+    case 'renewed':
+      return 'Membership renewed';
+    case 'canceled':
+      return 'Membership canceled';
+    case 'expired':
+      return 'Membership expired';
+    default:
+      return kind.replace(/_/g, ' ');
+  }
+}
+
 export default function CustomerDetailPage() {
   const params = useParams<{ tenantId: string; customerId: string }>();
   const customerId = params.customerId;
@@ -65,13 +81,16 @@ export default function CustomerDetailPage() {
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
   const linkIdem = useIdempotencyKey();
 
+  const [activeTab, setActiveTab] = React.useState<ProfileTab>('overview');
   const [photoRev, setPhotoRev] = React.useState(0);
   const [photoError, setPhotoError] = React.useState<string | null>(null);
-  const [profileSaved, setProfileSaved] = React.useState(false);
-  const [gymSaved, setGymSaved] = React.useState(false);
+  const [statusNotice, setStatusNotice] = React.useState<string | null>(null);
+
+  const [editProfileOpen, setEditProfileOpen] = React.useState(false);
+  const [editGymOpen, setEditGymOpen] = React.useState(false);
+  const [editingNotes, setEditingNotes] = React.useState(false);
   const [linkDialogOpen, setLinkDialogOpen] = React.useState(false);
   const [linkEmail, setLinkEmail] = React.useState('');
-  const [linkNotice, setLinkNotice] = React.useState<string | null>(null);
 
   const [enrollOpen, setEnrollOpen] = React.useState(false);
   const [renewTarget, setRenewTarget] = React.useState<{
@@ -86,9 +105,8 @@ export default function CustomerDetailPage() {
     null
   );
   const [cancelReason, setCancelReason] = React.useState('');
-  const [historyTargetId, setHistoryTargetId] = React.useState<string | null>(
-    null
-  );
+  const [selectedHistoryMembershipId, setSelectedHistoryMembershipId] =
+    React.useState<string | null>(null);
 
   const customerQuery = useQuery({
     queryKey: keys.customer(customerId),
@@ -167,16 +185,48 @@ export default function CustomerDetailPage() {
       ),
   });
 
+  const historicalReceiptsQuery = useQuery({
+    queryKey: keys.historicalReceipts({ customerId, limit: 50 }),
+    enabled: Boolean(customer) && can('tenant:payments:read'),
+    retry: false,
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET(
+          '/v1/tenants/{tenantId}/billing/historical-receipts',
+          {
+            params: { path: { tenantId }, query: { customerId, limit: 50 } },
+          }
+        )
+      ),
+  });
+
+  const memberships = React.useMemo(
+    () => membershipsQuery.data?.data ?? [],
+    [membershipsQuery.data]
+  );
+
+  React.useEffect(() => {
+    if (!selectedHistoryMembershipId && memberships.length > 0) {
+      setSelectedHistoryMembershipId(memberships[0].membershipId);
+    }
+  }, [memberships, selectedHistoryMembershipId]);
+
+  const activeHistoryMembershipId =
+    selectedHistoryMembershipId ?? memberships[0]?.membershipId ?? null;
+
   const historyQuery = useQuery({
-    queryKey: keys.gymMembershipHistory(historyTargetId ?? 'none'),
-    enabled: Boolean(historyTargetId),
+    queryKey: keys.gymMembershipHistory(activeHistoryMembershipId ?? 'none'),
+    enabled:
+      Boolean(activeHistoryMembershipId) &&
+      activeTab === 'history' &&
+      can('gym:memberships:read'),
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET(
           '/v1/tenants/{tenantId}/gym/memberships/{membershipId}/history',
           {
             params: {
-              path: { tenantId, membershipId: historyTargetId! },
+              path: { tenantId, membershipId: activeHistoryMembershipId! },
               query: { limit: 50 },
             },
           }
@@ -230,7 +280,8 @@ export default function CustomerDetailPage() {
         })
       ),
     onSuccess: async () => {
-      setProfileSaved(true);
+      setEditProfileOpen(false);
+      setStatusNotice('Member profile updated.');
       await queryClient.invalidateQueries({ queryKey: keys.all });
     },
   });
@@ -255,7 +306,9 @@ export default function CustomerDetailPage() {
         )
       ),
     onSuccess: async () => {
-      setGymSaved(true);
+      setEditGymOpen(false);
+      setEditingNotes(false);
+      setStatusNotice('Gym profile saved.');
       await queryClient.invalidateQueries({
         queryKey: keys.customerGymProfile(customerId),
       });
@@ -322,12 +375,10 @@ export default function CustomerDetailPage() {
         )
       );
     },
-    onSuccess: async (res) => {
+    onSuccess: async () => {
       linkIdem.resetKey();
       setLinkDialogOpen(false);
-      setLinkNotice(
-        `Portal link invitation issued for ${res.invitation.recipientEmail} (expires ${formatDateTime(res.invitation.expiresAt)}).`
-      );
+      setStatusNotice(`Portal invitation sent to ${linkEmail.trim()}.`);
       await queryClient.invalidateQueries({
         queryKey: keys.customer(customerId),
       });
@@ -343,6 +394,7 @@ export default function CustomerDetailPage() {
         )
       ),
     onSuccess: async () => {
+      setStatusNotice('Member portal access unlinked.');
       await queryClient.invalidateQueries({
         queryKey: keys.customer(customerId),
       });
@@ -350,698 +402,1349 @@ export default function CustomerDetailPage() {
   });
 
   const cancelMembershipMutation = useMutation({
-    mutationFn: async () =>
-      unwrapApiResponse(
+    mutationFn: async () => {
+      if (!cancelTargetId) {
+        throw new Error('Missing membership reference');
+      }
+      return unwrapApiResponse(
         await apiClient.POST(
           '/v1/tenants/{tenantId}/gym/memberships/{membershipId}/cancel',
           {
-            params: { path: { tenantId, membershipId: cancelTargetId! } },
-            body: { reason: cancelReason.trim() || null },
+            params: { path: { tenantId, membershipId: cancelTargetId } },
+            body: { reason: cancelReason.trim() },
           }
         )
-      ),
+      );
+    },
     onSuccess: async () => {
       setCancelTargetId(null);
       setCancelReason('');
+      setStatusNotice('Membership canceled.');
       await queryClient.invalidateQueries({ queryKey: keys.all });
     },
   });
 
   if (customerQuery.isLoading) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-8 w-56" />
-        <div className="grid gap-4 md:grid-cols-3">
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-24 w-full" />
-        </div>
-        <Skeleton className="h-64 w-full" />
+      <div className="space-y-6">
+        <Skeleton className="h-24 w-full rounded-2xl" />
+        <Skeleton className="h-20 w-full rounded-2xl" />
+        <Skeleton className="h-64 w-full rounded-2xl" />
       </div>
     );
   }
 
   if (customerQuery.isError || !customer) {
     const err = customerQuery.error;
+    const apiErr = err instanceof ApiClientError ? err : null;
     return (
       <div className="space-y-4">
-        <Button asChild variant="ghost" size="sm">
+        <ErrorAlert
+          title="Unable to load member"
+          message={apiErr?.message ?? 'Member not found'}
+          code={apiErr?.code}
+          requestId={apiErr?.requestId}
+        />
+        <Button asChild variant="secondary" size="sm">
           <Link href={`/t/${tenantId}/customers`}>
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-3.5 w-3.5" />
             Back to customers
           </Link>
         </Button>
-        <ErrorAlert
-          title="Unable to load customer"
-          message={err instanceof Error ? err.message : 'Customer not found'}
-          code={err instanceof ApiClientError ? err.code : undefined}
-          requestId={err instanceof ApiClientError ? err.requestId : null}
-        />
       </div>
     );
   }
 
-  const memberships = membershipsQuery.data?.data ?? [];
   const invoices = invoicesQuery.data?.data ?? [];
   const balance = balanceQuery.data?.balance ?? null;
-  const currency = branch?.currency ?? balance?.currency ?? 'USD';
+  const gymProfile = gymProfileQuery.data?.profile ?? null;
+  const activeMembership =
+    memberships.find((m) => m.effectiveStatus === 'active') ??
+    memberships.find((m) => m.effectiveStatus === 'scheduled') ??
+    null;
   const base = `/t/${tenantId}`;
+
+  const tabs: Array<{ id: ProfileTab; label: string; count?: number }> = [
+    { id: 'overview', label: 'Overview' },
+    ...(can('gym:memberships:read')
+      ? [{ id: 'memberships' as const, label: 'Memberships', count: memberships.length }]
+      : []),
+    ...(can('tenant:invoices:read')
+      ? [{ id: 'billing' as const, label: 'Billing', count: invoices.length }]
+      : []),
+    ...(can('gym:memberships:read')
+      ? [{ id: 'history' as const, label: 'History' }]
+      : []),
+    ...(can('gym:customers:read')
+      ? [{ id: 'notes' as const, label: 'Notes' }]
+      : []),
+  ];
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-start gap-4">
-          <div className="relative">
-            <CustomerAvatar
-              tenantId={tenantId}
-              customerId={customer.customerId}
-              fullName={customer.fullName}
-              hasPhoto={Boolean(customer.photoAssetPath)}
-              photoVersion={`${customer.updatedAt}-${photoRev}`}
-              size="lg"
-            />
-            {can('tenant:customers:write') && customer.status === 'active' ? (
-              <label
-                htmlFor="customer-photo-upload"
-                title="Upload private profile photo"
-                className="absolute -bottom-1 -right-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--ink-secondary)] shadow-xs hover:text-[var(--ink-primary)]"
-              >
-                <Camera className="h-3.5 w-3.5" />
-                <input
-                  id="customer-photo-upload"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="sr-only"
-                  disabled={photoMutation.isPending}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      photoMutation.mutate(file);
-                      e.target.value = '';
-                    }
-                  }}
-                />
-              </label>
-            ) : null}
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button asChild variant="ghost" size="sm" className="-ml-2 h-7 px-2">
-                <Link href={`${base}/customers`}>
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  Directory
-                </Link>
-              </Button>
-              <Badge
-                tone={customer.status === 'active' ? 'success' : 'neutral'}
-              >
-                {customer.status}
-              </Badge>
-              {customer.linkedUid ? (
-                <Badge tone="brand">
-                  <Link2 className="h-3 w-3" />
-                  Portal Linked
-                </Badge>
-              ) : (
-                <Badge tone="neutral">Portal Unlinked</Badge>
-              )}
-            </div>
-            <h1 className="mt-1 text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-              {customer.fullName}
-            </h1>
-            <p className="text-xs text-[var(--ink-muted)]">
-              {branch?.name ?? customer.branchId} · Joined{' '}
-              {formatCalendarDate(customer.dateJoined ?? customer.createdAt)} ·{' '}
-              <span className="font-mono">{customer.customerId}</span>
-            </p>
-          </div>
-        </div>
+      <div className="space-y-4">
+        <Link
+          href={`${base}/customers`}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Customers
+        </Link>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {can('gym:memberships:write') && customer.status === 'active' ? (
-            <Button size="sm" onClick={() => setEnrollOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Enroll & Bill
-            </Button>
-          ) : null}
-          {can('tenant:customers:write') && customer.status === 'active' ? (
-            customer.linkedUid ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={unlinkMutation.isPending}
-                onClick={() => unlinkMutation.mutate()}
-              >
-                <Unlink className="h-3.5 w-3.5" />
-                Unlink portal
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-4">
+            <div className="relative shrink-0">
+              <CustomerAvatar
+                tenantId={tenantId}
+                customerId={customer.customerId}
+                fullName={customer.fullName}
+                hasPhoto={Boolean(customer.photoAssetPath)}
+                photoVersion={`${customer.updatedAt}-${photoRev}`}
+                size="lg"
+              />
+              {can('tenant:customers:write') && customer.status === 'active' ? (
+                <label
+                  htmlFor="customer-photo-upload"
+                  title="Update photo"
+                  className="absolute -bottom-1 -right-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--ink-secondary)] shadow-xs hover:text-[var(--ink-primary)]"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <input
+                    id="customer-photo-upload"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="sr-only"
+                    disabled={photoMutation.isPending}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        photoMutation.mutate(file);
+                        e.target.value = '';
+                      }
+                    }}
+                  />
+                </label>
+              ) : null}
+            </div>
+
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl font-semibold tracking-tight text-[var(--ink-primary)]">
+                  {customer.fullName}
+                </h1>
+                <Badge
+                  tone={customer.status === 'active' ? 'success' : 'neutral'}
+                >
+                  {customer.status}
+                </Badge>
+                {gymProfile?.memberCode ? (
+                  <Badge tone="neutral" className="font-mono">
+                    {gymProfile.memberCode}
+                  </Badge>
+                ) : null}
+                {customer.linkedUid ? (
+                  <Badge tone="brand">Portal Active</Badge>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--ink-muted)]">
+                {branch ? (
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3.5 w-3.5" />
+                    {branch.name}
+                  </span>
+                ) : null}
+                {customer.phone ? (
+                  <span className="inline-flex items-center gap-1">
+                    <Phone className="h-3.5 w-3.5" />
+                    {customer.phone}
+                  </span>
+                ) : null}
+                {customer.email ? (
+                  <span className="inline-flex items-center gap-1">
+                    <Mail className="h-3.5 w-3.5" />
+                    {customer.email}
+                  </span>
+                ) : null}
+                <span>
+                  Member since{' '}
+                  {formatCalendarDate(customer.dateJoined ?? customer.createdAt)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {can('gym:memberships:write') && customer.status === 'active' ? (
+              <Button size="sm" onClick={() => setEnrollOpen(true)}>
+                <Plus className="h-4 w-4" />
+                Enroll & Bill
               </Button>
-            ) : (
+            ) : null}
+            {can('tenant:customers:write') && customer.status === 'active' ? (
               <Button
                 variant="secondary"
                 size="sm"
                 onClick={() => {
-                  linkInviteMutation.reset();
-                  setLinkDialogOpen(true);
+                  updateCustomerMutation.reset();
+                  setEditProfileOpen(true);
                 }}
               >
-                <Link2 className="h-3.5 w-3.5" />
-                Invite to portal
+                <Pencil className="h-3.5 w-3.5" />
+                Edit profile
               </Button>
-            )
-          ) : null}
-          {can('tenant:customers:write') ? (
-            customer.status === 'active' ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={transitionMutation.isPending}
-                onClick={() => transitionMutation.mutate('archive')}
-              >
-                <Archive className="h-3.5 w-3.5" />
-                Archive
-              </Button>
-            ) : (
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={transitionMutation.isPending}
-                onClick={() => transitionMutation.mutate('restore')}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Restore
-              </Button>
-            )
-          ) : null}
+            ) : null}
+            {can('tenant:customers:write') ? (
+              customer.status === 'active' ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={transitionMutation.isPending}
+                  onClick={() => transitionMutation.mutate('archive')}
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  Archive
+                </Button>
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={transitionMutation.isPending}
+                  onClick={() => transitionMutation.mutate('restore')}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Restore
+                </Button>
+              )
+            ) : null}
+          </div>
         </div>
       </div>
 
-      {photoError ? <ErrorAlert title="Photo upload failed" message={photoError} /> : null}
-      {linkNotice ? (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-          {linkNotice}
+      {photoError ? (
+        <ErrorAlert title="Photo upload failed" message={photoError} />
+      ) : null}
+      {statusNotice ? (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">
+          <span>{statusNotice}</span>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="text-xs font-medium text-emerald-800 hover:underline cursor-pointer"
+          >
+            Dismiss
+          </button>
         </div>
       ) : null}
 
-      <section className="grid gap-4 sm:grid-cols-3">
-        <StatCard
-          label="Receivable Due"
-          value={
-            balanceQuery.isLoading ? (
-              <Skeleton className="h-7 w-24" />
-            ) : balance ? (
-              formatMinorCurrency(balance.receivableMinor, balance.currency)
-            ) : (
-              '—'
-            )
-          }
-          hint="Unpaid invoice balance"
-          tone={(balance?.receivableMinor ?? 0) > 0 ? 'warning' : 'default'}
-        />
-        <StatCard
-          label="Available Credit"
-          value={
-            balanceQuery.isLoading ? (
-              <Skeleton className="h-7 w-24" />
-            ) : balance ? (
-              formatMinorCurrency(balance.creditBalanceMinor, balance.currency)
-            ) : (
-              '—'
-            )
-          }
-          hint="Unallocated payments & credit notes"
-          tone={(balance?.creditBalanceMinor ?? 0) > 0 ? 'brand' : 'default'}
-        />
-        <StatCard
-          label="Active Memberships"
-          value={
-            membershipsQuery.isLoading ? (
-              <Skeleton className="h-7 w-12" />
-            ) : (
-              memberships.filter((m) => m.effectiveStatus === 'active').length
-            )
-          }
-          hint={`${memberships.length} total membership records`}
-        />
-      </section>
+      <div className="grid divide-y divide-[var(--border-hairline)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <div className="p-4 sm:px-5">
+          <p className="text-xs font-medium text-[var(--ink-muted)]">
+            Active Membership
+          </p>
+          {membershipsQuery.isLoading ? (
+            <Skeleton className="mt-1.5 h-6 w-36" />
+          ) : activeMembership ? (
+            <div className="mt-1">
+              <p className="truncate text-base font-semibold text-[var(--ink-primary)]">
+                {activeMembership.planSnapshot.name}
+              </p>
+              <p className="text-xs text-[var(--ink-muted)]">
+                Through {formatCalendarDate(activeMembership.endDate)}
+              </p>
+            </div>
+          ) : (
+            <p className="mt-1 text-base font-medium text-[var(--ink-muted)]">
+              No active plan
+            </p>
+          )}
+        </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Customer Profile</CardTitle>
-            <CardDescription>
-              Core contact details and branch assignment
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setProfileSaved(false);
-                updateCustomerMutation.mutate();
-              }}
-              className="space-y-3"
-            >
-              {updateCustomerMutation.isError ? (
-                <ErrorAlert
-                  message={updateCustomerMutation.error.message}
-                  code={
-                    updateCustomerMutation.error instanceof ApiClientError
-                      ? updateCustomerMutation.error.code
-                      : undefined
-                  }
-                />
-              ) : null}
-              {profileSaved ? (
-                <p className="text-xs font-medium text-emerald-700">
-                  Profile updated.
-                </p>
-              ) : null}
-              <div className="space-y-1.5">
-                <Label htmlFor="edit-full-name">Full Name</Label>
-                <Input
-                  id="edit-full-name"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  disabled={
-                    !can('tenant:customers:write') ||
-                    customer.status !== 'active'
-                  }
-                  required
-                />
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="edit-phone">Phone (E.164)</Label>
-                  <Input
-                    id="edit-phone"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    disabled={
-                      !can('tenant:customers:write') ||
-                      customer.status !== 'active'
-                    }
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="edit-email">Email</Label>
-                  <Input
-                    id="edit-email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    disabled={
-                      !can('tenant:customers:write') ||
-                      customer.status !== 'active'
-                    }
-                  />
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="edit-branch">Branch</Label>
-                <Select
-                  id="edit-branch"
-                  value={branchId}
-                  onChange={(e) => setBranchId(e.target.value)}
-                  disabled={
-                    !can('tenant:customers:write') ||
-                    customer.status !== 'active'
-                  }
-                >
-                  {branches.map((b) => (
-                    <option key={b.branchId} value={b.branchId}>
-                      {b.name} ({b.currency})
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              {can('tenant:customers:write') && customer.status === 'active' ? (
-                <div className="pt-1">
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={updateCustomerMutation.isPending}
-                  >
-                    {updateCustomerMutation.isPending
-                      ? 'Saving…'
-                      : 'Save profile'}
-                  </Button>
-                </div>
-              ) : null}
-            </form>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Dumbbell className="h-4 w-4 text-[var(--brand-primary)]" />
-              Gym Member Profile
-            </CardTitle>
-            <CardDescription>
-              Emergency contact, member code, and fitness notes
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {gymProfileQuery.isLoading ? (
-              <div className="space-y-3">
-                <Skeleton className="h-9 w-full" />
-                <Skeleton className="h-9 w-full" />
-                <Skeleton className="h-20 w-full" />
-              </div>
-            ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setGymSaved(false);
-                  updateGymProfileMutation.mutate();
-                }}
-                className="space-y-3"
+        <div className="p-4 sm:px-5">
+          <p className="text-xs font-medium text-[var(--ink-muted)]">
+            Balance Due
+          </p>
+          {balanceQuery.isLoading ? (
+            <Skeleton className="mt-1.5 h-6 w-24" />
+          ) : balance ? (
+            <div className="mt-1">
+              <p
+                className={`text-base font-semibold tabular-nums ${
+                  balance.receivableMinor > 0
+                    ? 'text-amber-700'
+                    : 'text-[var(--ink-primary)]'
+                }`}
               >
-                {updateGymProfileMutation.isError ? (
-                  <ErrorAlert
-                    message={updateGymProfileMutation.error.message}
-                    code={
-                      updateGymProfileMutation.error instanceof ApiClientError
-                        ? updateGymProfileMutation.error.code
-                        : undefined
-                    }
-                  />
-                ) : null}
-                {gymSaved ? (
-                  <p className="text-xs font-medium text-emerald-700">
-                    Gym profile saved.
-                  </p>
-                ) : null}
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="gym-member-code">Member Code</Label>
-                    <Input
-                      id="gym-member-code"
-                      value={memberCode}
-                      onChange={(e) => setMemberCode(e.target.value)}
-                      placeholder="GYM-001"
-                      disabled={!can('gym:customers:write')}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="gym-goal">Fitness Goal</Label>
-                    <Input
-                      id="gym-goal"
-                      value={fitnessGoal}
-                      onChange={(e) => setFitnessGoal(e.target.value)}
-                      placeholder="Strength & conditioning"
-                      disabled={!can('gym:customers:write')}
-                    />
-                  </div>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="gym-ec-name">Emergency Contact Name</Label>
-                    <Input
-                      id="gym-ec-name"
-                      value={emergencyContactName}
-                      onChange={(e) => setEmergencyContactName(e.target.value)}
-                      disabled={!can('gym:customers:write')}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="gym-ec-phone">
-                      Emergency Contact Phone
-                    </Label>
-                    <Input
-                      id="gym-ec-phone"
-                      value={emergencyContactPhone}
-                      onChange={(e) => setEmergencyContactPhone(e.target.value)}
-                      placeholder="+971505550199"
-                      disabled={!can('gym:customers:write')}
-                    />
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="gym-health-notes">Health Notes</Label>
-                  <Textarea
-                    id="gym-health-notes"
-                    value={healthNotes}
-                    onChange={(e) => setHealthNotes(e.target.value)}
-                    placeholder="Optional injuries, allergies, or training notes"
-                    disabled={!can('gym:customers:write')}
-                  />
-                </div>
-                {can('gym:customers:write') ? (
-                  <div className="pt-1">
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={updateGymProfileMutation.isPending}
-                    >
-                      {updateGymProfileMutation.isPending
-                        ? 'Saving…'
-                        : 'Save gym profile'}
-                    </Button>
-                  </div>
-                ) : null}
-              </form>
-            )}
-          </CardContent>
-        </Card>
+                {formatMinorCurrency(balance.receivableMinor, balance.currency)}
+              </p>
+              <p className="text-xs text-[var(--ink-muted)]">
+                {balance.receivableMinor > 0
+                  ? 'Open invoice balance'
+                  : 'All settled'}
+              </p>
+            </div>
+          ) : (
+            <p className="mt-1 text-base font-medium text-[var(--ink-muted)]">
+              —
+            </p>
+          )}
+        </div>
+
+        <div className="p-4 sm:px-5">
+          <p className="text-xs font-medium text-[var(--ink-muted)]">
+            Account Credit
+          </p>
+          {balanceQuery.isLoading ? (
+            <Skeleton className="mt-1.5 h-6 w-24" />
+          ) : balance ? (
+            <div className="mt-1">
+              <p
+                className={`text-base font-semibold tabular-nums ${
+                  balance.creditBalanceMinor > 0
+                    ? 'text-emerald-700'
+                    : 'text-[var(--ink-primary)]'
+                }`}
+              >
+                {formatMinorCurrency(
+                  balance.creditBalanceMinor,
+                  balance.currency
+                )}
+              </p>
+              <p className="text-xs text-[var(--ink-muted)]">
+                {balance.creditBalanceMinor > 0
+                  ? 'Available for future billing'
+                  : 'No credit balance'}
+              </p>
+            </div>
+          ) : (
+            <p className="mt-1 text-base font-medium text-[var(--ink-muted)]">
+              —
+            </p>
+          )}
+        </div>
       </div>
 
-      <Card>
-        <CardHeader className="flex-row items-center justify-between">
-          <div>
-            <CardTitle>Memberships</CardTitle>
-            <CardDescription>
-              Active, scheduled, expired, and canceled gym memberships
-            </CardDescription>
-          </div>
-          {can('gym:memberships:write') && customer.status === 'active' ? (
-            <Button size="sm" onClick={() => setEnrollOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Enroll & Bill
-            </Button>
+      <div className="border-b border-[var(--border-hairline)]">
+        <nav
+          aria-label="Member profile sections"
+          className="-mb-px flex gap-1 overflow-x-auto"
+        >
+          {tabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'border-[var(--brand-primary)] text-[var(--ink-primary)]'
+                    : 'border-transparent text-[var(--ink-muted)] hover:border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {tab.label}
+                {typeof tab.count === 'number' ? (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+                      active
+                        ? 'bg-[var(--brand-subtle)] text-[var(--brand-primary)]'
+                        : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {activeTab === 'overview' ? (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-5">
+            <div className="flex items-center justify-between gap-2 pb-4">
+              <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                Contact & Account
+              </h2>
+              {can('tenant:customers:write') && customer.status === 'active' ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    updateCustomerMutation.reset();
+                    setEditProfileOpen(true);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit
+                </Button>
+              ) : null}
+            </div>
+            <dl className="divide-y divide-[var(--border-hairline)] text-sm">
+              <div className="flex justify-between gap-4 py-2.5">
+                <dt className="text-[var(--ink-muted)]">Phone</dt>
+                <dd className="font-medium text-[var(--ink-primary)]">
+                  {customer.phone ?? '—'}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4 py-2.5">
+                <dt className="text-[var(--ink-muted)]">Email</dt>
+                <dd className="font-medium text-[var(--ink-primary)]">
+                  {customer.email ?? '—'}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4 py-2.5">
+                <dt className="text-[var(--ink-muted)]">Home Branch</dt>
+                <dd className="font-medium text-[var(--ink-primary)]">
+                  {branch?.name ?? '—'}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4 py-2.5">
+                <dt className="text-[var(--ink-muted)]">Member Since</dt>
+                <dd className="font-medium text-[var(--ink-primary)]">
+                  {formatCalendarDate(customer.dateJoined ?? customer.createdAt)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <dt className="text-[var(--ink-muted)]">Member Portal</dt>
+                <dd className="flex items-center gap-2">
+                  <Badge tone={customer.linkedUid ? 'brand' : 'neutral'}>
+                    {customer.linkedUid ? 'Linked' : 'Not linked'}
+                  </Badge>
+                  {can('tenant:customers:write') &&
+                  customer.status === 'active' ? (
+                    customer.linkedUid ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={unlinkMutation.isPending}
+                        onClick={() => unlinkMutation.mutate()}
+                      >
+                        <Unlink className="h-3.5 w-3.5" />
+                        Unlink
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          linkInviteMutation.reset();
+                          setLinkDialogOpen(true);
+                        }}
+                      >
+                        <Link2 className="h-3.5 w-3.5" />
+                        Invite
+                      </Button>
+                    )
+                  ) : null}
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          {can('gym:customers:read') ? (
+            <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-5">
+              <div className="flex items-center justify-between gap-2 pb-4">
+                <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Gym Profile
+                </h2>
+                {can('gym:customers:write') ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      updateGymProfileMutation.reset();
+                      setEditGymOpen(true);
+                    }}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit gym profile
+                  </Button>
+                ) : null}
+              </div>
+              {gymProfileQuery.isLoading ? (
+                <div className="space-y-2.5">
+                  <Skeleton className="h-8 w-full" />
+                  <Skeleton className="h-8 w-full" />
+                  <Skeleton className="h-8 w-full" />
+                </div>
+              ) : (
+                <dl className="divide-y divide-[var(--border-hairline)] text-sm">
+                  <div className="flex justify-between gap-4 py-2.5">
+                    <dt className="text-[var(--ink-muted)]">Member Code</dt>
+                    <dd className="font-mono text-xs font-medium text-[var(--ink-primary)]">
+                      {gymProfile?.memberCode ?? '—'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-4 py-2.5">
+                    <dt className="text-[var(--ink-muted)]">Fitness Goal</dt>
+                    <dd className="text-right font-medium text-[var(--ink-primary)]">
+                      {gymProfile?.fitnessGoal ?? '—'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-4 py-2.5">
+                    <dt className="text-[var(--ink-muted)]">
+                      Emergency Contact
+                    </dt>
+                    <dd className="text-right font-medium text-[var(--ink-primary)]">
+                      {gymProfile?.emergencyContactName ?? '—'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-4 py-2.5">
+                    <dt className="text-[var(--ink-muted)]">Emergency Phone</dt>
+                    <dd className="font-medium text-[var(--ink-primary)]">
+                      {gymProfile?.emergencyContactPhone ?? '—'}
+                    </dd>
+                  </div>
+                </dl>
+              )}
+            </section>
           ) : null}
-        </CardHeader>
-        <CardContent className="p-0">
+        </div>
+      ) : null}
+
+      {activeTab === 'memberships' ? (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+              Memberships
+            </h2>
+            {can('gym:memberships:write') && customer.status === 'active' ? (
+              <Button size="sm" onClick={() => setEnrollOpen(true)}>
+                <Plus className="h-4 w-4" />
+                Enroll & Bill
+              </Button>
+            ) : null}
+          </div>
+
           {membershipsQuery.isLoading ? (
-            <div className="space-y-3 p-5">
-              <Skeleton className="h-12 w-full" />
-              <Skeleton className="h-12 w-full" />
+            <div className="space-y-3">
+              <Skeleton className="h-16 w-full rounded-xl" />
+              <Skeleton className="h-16 w-full rounded-xl" />
             </div>
           ) : memberships.length === 0 ? (
-            <div className="p-6">
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6">
               <EmptyState
-                icon={<Activity className="h-5 w-5" />}
+                icon={<Dumbbell className="h-5 w-5" />}
                 title="No memberships yet"
-                description="Enroll this customer in a gym plan to start tracking cycles and billing."
+                description="Enroll this member in a plan to begin their membership."
+                action={
+                  can('gym:memberships:write') && customer.status === 'active' ? (
+                    <Button size="sm" onClick={() => setEnrollOpen(true)}>
+                      <Plus className="h-4 w-4" />
+                      Enroll & Bill
+                    </Button>
+                  ) : undefined
+                }
               />
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                    <th className="px-5 py-3">Plan</th>
-                    <th className="px-4 py-3">Period</th>
-                    <th className="px-4 py-3">Price</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-5 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-hairline)]">
-                  {memberships.map((m) => (
-                    <tr key={m.membershipId}>
-                      <td className="px-5 py-3.5">
-                        <p className="font-medium text-[var(--ink-primary)]">
+            <>
+              <div className="hidden overflow-x-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] md:block">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                      <th className="px-5 py-3">Plan</th>
+                      <th className="px-4 py-3">Period</th>
+                      <th className="px-4 py-3">Price</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-5 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)]">
+                    {memberships.map((m) => (
+                      <tr key={m.membershipId}>
+                        <td className="px-5 py-3.5">
+                          <p className="font-medium text-[var(--ink-primary)]">
+                            {m.planSnapshot.name}
+                          </p>
+                          <p className="text-xs text-[var(--ink-muted)]">
+                            {m.planSnapshot.durationMonths}{' '}
+                            {m.planSnapshot.durationMonths === 1
+                              ? 'month'
+                              : 'months'}
+                            {m.renewalCount > 0
+                              ? ` · Renewals: ${m.renewalCount}`
+                              : ''}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-[var(--ink-secondary)]">
+                          {formatCalendarDate(m.startDate)} –{' '}
+                          {formatCalendarDate(m.endDate)}
+                        </td>
+                        <td className="px-4 py-3.5 font-medium tabular-nums">
+                          {formatMinorCurrency(
+                            m.planSnapshot.priceMinor,
+                            m.planSnapshot.currency
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <Badge
+                            tone={
+                              m.effectiveStatus === 'active'
+                                ? 'success'
+                                : m.effectiveStatus === 'scheduled'
+                                  ? 'brand'
+                                  : m.effectiveStatus === 'canceled'
+                                    ? 'danger'
+                                    : 'neutral'
+                            }
+                          >
+                            {m.effectiveStatus}
+                          </Badge>
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setSelectedHistoryMembershipId(m.membershipId);
+                                setActiveTab('history');
+                              }}
+                            >
+                              <History className="h-3.5 w-3.5" />
+                              History
+                            </Button>
+                          {can('gym:memberships:write') &&
+                          m.effectiveStatus !== 'canceled' &&
+                          m.effectiveStatus !== 'archived' ? (
+                              <>
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() =>
+                                    setRenewTarget({
+                                      membershipId: m.membershipId,
+                                      customerId: m.customerId,
+                                      branchId: m.branchId,
+                                      planId: m.planId,
+                                      renewalCount: m.renewalCount,
+                                      effectiveStatus: m.effectiveStatus,
+                                    })
+                                  }
+                                >
+                                  <RefreshCw className="h-3.5 w-3.5" />
+                                  Renew
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    setCancelTargetId(m.membershipId);
+                                    setCancelReason('');
+                                  }}
+                                >
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  Cancel
+                                </Button>
+                              </>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="space-y-3 md:hidden">
+                {memberships.map((m) => (
+                  <div
+                    key={m.membershipId}
+                    className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="font-semibold text-[var(--ink-primary)]">
                           {m.planSnapshot.name}
                         </p>
                         <p className="text-xs text-[var(--ink-muted)]">
-                          {m.planSnapshot.durationMonths} mo · Renewals:{' '}
-                          {m.renewalCount}
+                          {formatCalendarDate(m.startDate)} –{' '}
+                          {formatCalendarDate(m.endDate)}
                         </p>
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-[var(--ink-secondary)]">
-                        {formatCalendarDate(m.startDate)} →{' '}
-                        {formatCalendarDate(m.endDate)}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs font-medium tabular-nums">
+                      </div>
+                      <Badge
+                        tone={
+                          m.effectiveStatus === 'active'
+                            ? 'success'
+                            : m.effectiveStatus === 'scheduled'
+                              ? 'brand'
+                              : m.effectiveStatus === 'canceled'
+                                ? 'danger'
+                                : 'neutral'
+                        }
+                      >
+                        {m.effectiveStatus}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-[var(--ink-secondary)]">
+                      <span>
+                        {m.planSnapshot.durationMonths} mo
+                        {m.renewalCount > 0
+                          ? ` · Renewals: ${m.renewalCount}`
+                          : ''}
+                      </span>
+                      <span className="text-sm font-semibold tabular-nums text-[var(--ink-primary)]">
                         {formatMinorCurrency(
                           m.planSnapshot.priceMinor,
                           m.planSnapshot.currency
                         )}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <Badge
-                          tone={
-                            m.effectiveStatus === 'active'
-                              ? 'success'
-                              : m.effectiveStatus === 'scheduled'
-                                ? 'brand'
-                                : m.effectiveStatus === 'canceled'
-                                  ? 'danger'
-                                  : 'neutral'
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2 border-t border-[var(--border-hairline)] pt-3">
+                          {can('gym:memberships:write') &&
+                          m.effectiveStatus !== 'canceled' &&
+                          m.effectiveStatus !== 'archived' ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() =>
+                            setRenewTarget({
+                              membershipId: m.membershipId,
+                              customerId: m.customerId,
+                              branchId: m.branchId,
+                              planId: m.planId,
+                              renewalCount: m.renewalCount,
+                              effectiveStatus: m.effectiveStatus,
+                            })
                           }
                         >
-                          {m.effectiveStatus}
-                        </Badge>
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <div className="inline-flex flex-wrap justify-end gap-1.5">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setHistoryTargetId(m.membershipId)}
-                          >
-                            <History className="h-3.5 w-3.5" />
-                            History
-                          </Button>
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Renew
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedHistoryMembershipId(m.membershipId);
+                          setActiveTab('history');
+                        }}
+                      >
+                        <History className="h-3.5 w-3.5" />
+                        History
+                      </Button>
                           {can('gym:memberships:write') &&
-                          m.effectiveStatus !== 'canceled' ? (
-                            <>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() =>
-                                  setRenewTarget({
-                                    membershipId: m.membershipId,
-                                    customerId: m.customerId,
-                                    branchId: m.branchId,
-                                    planId: m.planId,
-                                    renewalCount: m.renewalCount,
-                                    effectiveStatus: m.effectiveStatus,
-                                  })
-                                }
-                              >
-                                <RefreshCw className="h-3.5 w-3.5" />
-                                Renew
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => {
-                                  cancelMembershipMutation.reset();
-                                  setCancelTargetId(m.membershipId);
-                                }}
-                              >
-                                <XCircle className="h-3.5 w-3.5" />
-                                Cancel
-                              </Button>
-                            </>
-                          ) : null}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                          m.effectiveStatus !== 'canceled' &&
+                          m.effectiveStatus !== 'archived' ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setCancelTargetId(m.membershipId);
+                            setCancelReason('');
+                          }}
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          Cancel
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
-        </CardContent>
-      </Card>
+        </section>
+      ) : null}
 
-      <Card>
-        <CardHeader className="flex-row items-center justify-between">
-          <div>
-            <CardTitle>Invoices</CardTitle>
-            <CardDescription>
-              Customer billing history and outstanding balances ({currency})
-            </CardDescription>
-          </div>
-          <Button asChild variant="secondary" size="sm">
-            <Link href={`${base}/billing/invoices?customerId=${customerId}`}>
-              Open Billing
-            </Link>
-          </Button>
-        </CardHeader>
-        <CardContent className="p-0">
+      {activeTab === 'billing' ? (
+        <section className="space-y-4">
+          <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+            Invoices
+          </h2>
+
           {invoicesQuery.isLoading ? (
-            <div className="space-y-3 p-5">
-              <Skeleton className="h-12 w-full" />
+            <div className="space-y-3">
+              <Skeleton className="h-14 w-full rounded-xl" />
+              <Skeleton className="h-14 w-full rounded-xl" />
             </div>
           ) : invoices.length === 0 ? (
-            <div className="p-6">
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6">
               <EmptyState
                 icon={<FileText className="h-5 w-5" />}
-                title="No invoices for this customer"
-                description="Invoices generated from enrollment or manual billing will appear here."
+                title="No invoices yet"
+                description="Invoices from membership enrollments or billing appear here."
               />
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                    <th className="px-5 py-3">Invoice #</th>
-                    <th className="px-4 py-3">Date</th>
-                    <th className="px-4 py-3">Total</th>
-                    <th className="px-4 py-3">Balance Due</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-5 py-3 text-right">Details</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-hairline)]">
-                  {invoices.map((inv) => (
-                    <tr key={inv.invoiceId}>
-                      <td className="px-5 py-3.5 font-mono text-xs font-medium">
-                        {inv.invoiceNumber}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-[var(--ink-muted)]">
-                        {formatCalendarDate(inv.effectiveDate)}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs font-medium tabular-nums">
-                        {formatMinorCurrency(inv.totalMinor, inv.currency)}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs font-medium tabular-nums">
-                        {formatMinorCurrency(inv.balanceDueMinor, inv.currency)}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <Badge
-                          tone={
-                            inv.status === 'paid'
-                              ? 'success'
-                              : inv.status === 'void'
-                                ? 'neutral'
-                                : 'warning'
-                          }
-                        >
-                          {inv.status.replace('_', ' ')}
-                        </Badge>
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <Button asChild variant="ghost" size="sm">
-                          <Link href={`${base}/billing/invoices/${inv.invoiceId}`}>
-                            View / Pay
-                          </Link>
-                        </Button>
-                      </td>
+            <>
+              <div className="hidden overflow-x-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] md:block">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                      <th className="px-5 py-3">Invoice</th>
+                      <th className="px-4 py-3">Date</th>
+                      <th className="px-4 py-3">Total</th>
+                      <th className="px-4 py-3">Balance Due</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-5 py-3 text-right">Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)]">
+                    {invoices.map((inv) => (
+                      <tr key={inv.invoiceId}>
+                        <td className="px-5 py-3.5 font-mono text-xs font-medium text-[var(--ink-primary)]">
+                          {inv.invoiceNumber}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-[var(--ink-muted)]">
+                          {formatCalendarDate(inv.effectiveDate)}
+                        </td>
+                        <td className="px-4 py-3.5 font-medium tabular-nums">
+                          {formatMinorCurrency(inv.totalMinor, inv.currency)}
+                        </td>
+                        <td className="px-4 py-3.5 tabular-nums">
+                          {formatMinorCurrency(
+                            inv.balanceDueMinor,
+                            inv.currency
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <Badge
+                            tone={
+                              inv.status === 'paid'
+                                ? 'success'
+                                : inv.status === 'void'
+                                  ? 'neutral'
+                                  : 'warning'
+                            }
+                          >
+                            {inv.status.replace('_', ' ')}
+                          </Badge>
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          <Button asChild variant="ghost" size="sm">
+                            <Link
+                              href={`${base}/billing/invoices/${inv.invoiceId}`}
+                            >
+                              View / Pay
+                            </Link>
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="space-y-3 md:hidden">
+                {invoices.map((inv) => (
+                  <div
+                    key={inv.invoiceId}
+                    className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="font-mono text-xs font-semibold text-[var(--ink-primary)]">
+                          {inv.invoiceNumber}
+                        </p>
+                        <p className="text-xs text-[var(--ink-muted)]">
+                          {formatCalendarDate(inv.effectiveDate)}
+                        </p>
+                      </div>
+                      <Badge
+                        tone={
+                          inv.status === 'paid'
+                            ? 'success'
+                            : inv.status === 'void'
+                              ? 'neutral'
+                              : 'warning'
+                        }
+                      >
+                        {inv.status.replace('_', ' ')}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between text-sm tabular-nums">
+                      <span className="text-xs text-[var(--ink-muted)]">
+                        Total{' '}
+                        <strong className="text-[var(--ink-primary)]">
+                          {formatMinorCurrency(inv.totalMinor, inv.currency)}
+                        </strong>
+                      </span>
+                      {inv.balanceDueMinor > 0 ? (
+                        <span className="text-xs font-medium text-amber-700">
+                          Due{' '}
+                          {formatMinorCurrency(
+                            inv.balanceDueMinor,
+                            inv.currency
+                          )}
+                        </span>
+                      ) : null}
+                    </div>
+                    <Button
+                      asChild
+                      variant="secondary"
+                      size="sm"
+                      className="w-full"
+                    >
+                      <Link href={`${base}/billing/invoices/${inv.invoiceId}`}>
+                        View / Pay
+                      </Link>
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
-        </CardContent>
-      </Card>
+
+          {can('tenant:payments:read') ? (
+            <div className="space-y-3 pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                    Historical Receipts (Legacy · Read-Only)
+                  </h2>
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    Migrated pre-cutover receipts preserved for reference only.
+                    Excluded from operational balance, credits, refunds, and
+                    ledger.
+                  </p>
+                </div>
+                <Badge tone="neutral">
+                  {(historicalReceiptsQuery.data?.data ?? []).length} legacy
+                </Badge>
+              </div>
+
+              {historicalReceiptsQuery.isError ? (
+                <ErrorAlert message={historicalReceiptsQuery.error.message} />
+              ) : historicalReceiptsQuery.isLoading ? (
+                <Skeleton className="h-14 w-full rounded-xl" />
+              ) : (historicalReceiptsQuery.data?.data ?? []).length === 0 ? (
+                <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-5 text-xs text-[var(--ink-muted)]">
+                  No migrated historical receipts recorded for this member.
+                </div>
+              ) : (
+                <>
+                  <div className="hidden overflow-x-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] md:block">
+                    <table className="w-full border-collapse text-left text-sm">
+                      <thead>
+                        <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                          <th className="px-5 py-3">Legacy Receipt</th>
+                          <th className="px-4 py-3">Paid Date</th>
+                          <th className="px-4 py-3">Period</th>
+                          <th className="px-4 py-3">Method</th>
+                          <th className="px-4 py-3 text-right">Amount Paid</th>
+                          <th className="px-5 py-3 text-right">Source</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-hairline)]">
+                        {(historicalReceiptsQuery.data?.data ?? []).map((r) => (
+                          <tr key={r.receiptId}>
+                            <td className="px-5 py-3.5">
+                              <p className="font-mono text-xs font-medium text-[var(--ink-primary)]">
+                                {r.legacyTransactionId ?? r.legacyPaymentId}
+                              </p>
+                              {r.legacyMembershipSnapshot?.planName ? (
+                                <p className="text-xs text-[var(--ink-muted)]">
+                                  {r.legacyMembershipSnapshot.planName}
+                                </p>
+                              ) : null}
+                            </td>
+                            <td className="px-4 py-3.5 text-xs text-[var(--ink-muted)]">
+                              {formatCalendarDate(r.effectiveDate)}
+                            </td>
+                            <td className="px-4 py-3.5 text-xs text-[var(--ink-muted)]">
+                              {formatCalendarDate(r.periodStart)} →{' '}
+                              {formatCalendarDate(r.periodEnd)}
+                            </td>
+                            <td className="px-4 py-3.5 text-xs uppercase text-[var(--ink-secondary)]">
+                              {r.method.replace('_', ' ')}
+                            </td>
+                            <td className="px-4 py-3.5 text-right font-medium tabular-nums">
+                              {formatMinorCurrency(
+                                r.amountPaidMinor,
+                                r.currency
+                              )}
+                            </td>
+                            <td className="px-5 py-3.5 text-right">
+                              <Badge tone="neutral">Legacy · Read-only</Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="space-y-3 md:hidden">
+                    {(historicalReceiptsQuery.data?.data ?? []).map((r) => (
+                      <div
+                        key={r.receiptId}
+                        className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-mono text-xs font-semibold text-[var(--ink-primary)]">
+                              {r.legacyTransactionId ?? r.legacyPaymentId}
+                            </p>
+                            <p className="text-xs text-[var(--ink-muted)]">
+                              {formatCalendarDate(r.effectiveDate)} ·{' '}
+                              <span className="uppercase">
+                                {r.method.replace('_', ' ')}
+                              </span>
+                            </p>
+                          </div>
+                          <Badge tone="neutral">Legacy</Badge>
+                        </div>
+                        <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
+                          <span>
+                            {formatCalendarDate(r.periodStart)} →{' '}
+                            {formatCalendarDate(r.periodEnd)}
+                          </span>
+                          <span className="text-sm font-semibold tabular-nums text-[var(--ink-primary)]">
+                            {formatMinorCurrency(r.amountPaidMinor, r.currency)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {activeTab === 'history' ? (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+              Membership Timeline
+            </h2>
+            {memberships.length > 1 ? (
+              <Select
+                aria-label="Select membership history"
+                value={activeHistoryMembershipId ?? ''}
+                onChange={(e) => setSelectedHistoryMembershipId(e.target.value)}
+                className="h-8 w-56 text-xs"
+              >
+                {memberships.map((m) => (
+                  <option key={m.membershipId} value={m.membershipId}>
+                    {m.planSnapshot.name} ({formatCalendarDate(m.startDate)})
+                  </option>
+                ))}
+              </Select>
+            ) : null}
+          </div>
+
+          {!activeHistoryMembershipId ? (
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6">
+              <EmptyState
+                icon={<Activity className="h-5 w-5" />}
+                title="No activity yet"
+                description="Enrollment, renewal, and cancellation events appear here."
+              />
+            </div>
+          ) : historyQuery.isLoading ? (
+            <div className="space-y-2.5">
+              <Skeleton className="h-14 w-full rounded-xl" />
+              <Skeleton className="h-14 w-full rounded-xl" />
+            </div>
+          ) : (historyQuery.data?.data ?? []).length === 0 ? (
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6">
+              <EmptyState
+                icon={<Activity className="h-5 w-5" />}
+                title="No events recorded"
+                description="Lifecycle updates for this membership appear here."
+              />
+            </div>
+          ) : (
+            <ol className="divide-y divide-[var(--border-hairline)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)]">
+              {(historyQuery.data?.data ?? []).map((ev) => (
+                <li
+                  key={ev.eventId}
+                  className="flex flex-col gap-1 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Badge tone="neutral">{ev.kind}</Badge>
+                      <span className="text-sm font-medium text-[var(--ink-primary)]">
+                        {formatEventKind(ev.kind)}
+                      </span>
+                    </div>
+                    {ev.periodStart && ev.periodEnd ? (
+                      <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+                        {formatCalendarDate(ev.periodStart)} –{' '}
+                        {formatCalendarDate(ev.periodEnd)}
+                      </p>
+                    ) : null}
+                    {ev.reason ? (
+                      <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                        {ev.reason}
+                      </p>
+                    ) : null}
+                  </div>
+                  <span className="text-xs text-[var(--ink-muted)]">
+                    {formatDateTime(ev.createdAt)}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      ) : null}
+
+      {activeTab === 'notes' ? (
+        <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+              Health & Training Notes
+            </h2>
+            {can('gym:customers:write') && !editingNotes ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  updateGymProfileMutation.reset();
+                  setEditingNotes(true);
+                }}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit notes
+              </Button>
+            ) : null}
+          </div>
+
+          {editingNotes ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateGymProfileMutation.mutate();
+              }}
+              className="space-y-3"
+            >
+              {updateGymProfileMutation.isError ? (
+                <ErrorAlert message={updateGymProfileMutation.error.message} />
+              ) : null}
+              <Textarea
+                aria-label="Health & Training Notes"
+                rows={5}
+                value={healthNotes}
+                onChange={(e) => setHealthNotes(e.target.value)}
+                placeholder="Injuries, medical considerations, or coaching preferences…"
+              />
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setHealthNotes(gymProfile?.healthNotes ?? '');
+                    setEditingNotes(false);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={updateGymProfileMutation.isPending}
+                >
+                  {updateGymProfileMutation.isPending
+                    ? 'Saving…'
+                    : 'Save notes'}
+                </Button>
+              </div>
+            </form>
+          ) : gymProfile?.healthNotes ? (
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink-secondary)]">
+              {gymProfile.healthNotes}
+            </p>
+          ) : (
+            <EmptyState
+              icon={<StickyNote className="h-5 w-5" />}
+              title="No notes added"
+              description="Record injuries, allergies, or training preferences for coaches."
+              action={
+                can('gym:customers:write') ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setEditingNotes(true)}
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add note
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+        </section>
+      ) : null}
+
+      <Dialog open={editProfileOpen} onOpenChange={setEditProfileOpen}>
+        <DialogContent title="Edit Member Profile">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateCustomerMutation.mutate();
+            }}
+            className="space-y-4"
+          >
+            {updateCustomerMutation.isError ? (
+              <ErrorAlert message={updateCustomerMutation.error.message} />
+            ) : null}
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-full-name">Full Name</Label>
+              <Input
+                id="edit-full-name"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-phone">Phone</Label>
+                <Input
+                  id="edit-phone"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-email">Email</Label>
+                <Input
+                  id="edit-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-branch">Home Branch</Label>
+              <Select
+                id="edit-branch"
+                value={branchId}
+                onChange={(e) => setBranchId(e.target.value)}
+              >
+                {branches.map((b) => (
+                  <option key={b.branchId} value={b.branchId}>
+                    {b.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setEditProfileOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={updateCustomerMutation.isPending}
+              >
+                {updateCustomerMutation.isPending
+                  ? 'Saving…'
+                  : 'Save changes'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={editGymOpen} onOpenChange={setEditGymOpen}>
+        <DialogContent title="Edit Gym Profile">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateGymProfileMutation.mutate();
+            }}
+            className="space-y-4"
+          >
+            {updateGymProfileMutation.isError ? (
+              <ErrorAlert message={updateGymProfileMutation.error.message} />
+            ) : null}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="gym-member-code">Member Code</Label>
+                <Input
+                  id="gym-member-code"
+                  value={memberCode}
+                  onChange={(e) => setMemberCode(e.target.value)}
+                  placeholder="GYM-001"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="gym-fitness-goal">Fitness Goal</Label>
+                <Input
+                  id="gym-fitness-goal"
+                  value={fitnessGoal}
+                  onChange={(e) => setFitnessGoal(e.target.value)}
+                  placeholder="Strength & conditioning"
+                />
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="gym-ec-name">Emergency Contact</Label>
+                <Input
+                  id="gym-ec-name"
+                  value={emergencyContactName}
+                  onChange={(e) => setEmergencyContactName(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="gym-ec-phone">Emergency Phone</Label>
+                <Input
+                  id="gym-ec-phone"
+                  value={emergencyContactPhone}
+                  onChange={(e) => setEmergencyContactPhone(e.target.value)}
+                  placeholder="+971505550199"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setEditGymOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={updateGymProfileMutation.isPending}
+              >
+                {updateGymProfileMutation.isPending
+                  ? 'Saving…'
+                  : 'Save gym profile'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <MembershipBillingDialog
         open={enrollOpen}
         onOpenChange={setEnrollOpen}
         mode="enroll"
         preselectedCustomerId={customerId}
+        preselectedCustomerName={customer.fullName}
+        onCompleted={() => setActiveTab('memberships')}
       />
 
-      {renewTarget ? (
-        <MembershipBillingDialog
-          open={Boolean(renewTarget)}
-          onOpenChange={(next) => {
-            if (!next) {
-              setRenewTarget(null);
-            }
-          }}
-          mode="renew"
-          membership={renewTarget}
-        />
-      ) : null}
+      <MembershipBillingDialog
+        open={Boolean(renewTarget)}
+        onOpenChange={(next) => {
+          if (!next) {
+            setRenewTarget(null);
+          }
+        }}
+        mode="renew"
+        preselectedCustomerName={customer.fullName}
+        membership={renewTarget ?? undefined}
+      />
 
       <Dialog
         open={Boolean(cancelTargetId)}
@@ -1051,10 +1754,7 @@ export default function CustomerDetailPage() {
           }
         }}
       >
-        <DialogContent
-          title="Cancel membership"
-          description="Marks this membership as canceled. Existing invoices remain immutable in the ledger."
-        >
+        <DialogContent title="Cancel Membership">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1071,10 +1771,11 @@ export default function CustomerDetailPage() {
                 id="cancel-reason"
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
-                placeholder="e.g. Member relocated"
+                placeholder="e.g. Member relocating"
+                required
               />
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2 pt-2">
               <Button
                 type="button"
                 variant="secondary"
@@ -1098,63 +1799,8 @@ export default function CustomerDetailPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={Boolean(historyTargetId)}
-        onOpenChange={(next) => {
-          if (!next) {
-            setHistoryTargetId(null);
-          }
-        }}
-      >
-        <DialogContent
-          title="Membership History"
-          description="Immutable timeline of enrollment, renewals, and status transitions."
-          className="max-w-lg max-h-[85vh] overflow-y-auto"
-        >
-          {historyQuery.isLoading ? (
-            <div className="space-y-2">
-              <Skeleton className="h-12 w-full" />
-              <Skeleton className="h-12 w-full" />
-            </div>
-          ) : historyQuery.isError ? (
-            <ErrorAlert message={historyQuery.error.message} />
-          ) : (historyQuery.data?.data ?? []).length === 0 ? (
-            <p className="text-sm text-[var(--ink-muted)]">
-              No history events recorded.
-            </p>
-          ) : (
-            <ul className="divide-y divide-[var(--border-hairline)]">
-              {(historyQuery.data?.data ?? []).map((evt) => (
-                <li key={evt.eventId} className="py-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <Badge tone="neutral">{evt.kind.replace(/_/g, ' ')}</Badge>
-                    <span className="text-[var(--ink-muted)]">
-                      {formatDateTime(evt.createdAt)}
-                    </span>
-                  </div>
-                  {evt.periodStart || evt.periodEnd ? (
-                    <p className="mt-1.5 text-[var(--ink-secondary)]">
-                      Period: {formatCalendarDate(evt.periodStart)} →{' '}
-                      {formatCalendarDate(evt.periodEnd)}
-                    </p>
-                  ) : null}
-                  {evt.reason ? (
-                    <p className="mt-0.5 text-[var(--ink-muted)]">
-                      Reason: {evt.reason}
-                    </p>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          )}
-        </DialogContent>
-      </Dialog>
-
       <Dialog open={linkDialogOpen} onOpenChange={setLinkDialogOpen}>
-        <DialogContent
-          title="Invite Customer to Self-Service Portal"
-          description="Sends a secure portal link invitation without exposing raw invitation tokens in the UI."
-        >
+        <DialogContent title="Invite to Member Portal">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1166,17 +1812,16 @@ export default function CustomerDetailPage() {
               <ErrorAlert message={linkInviteMutation.error.message} />
             ) : null}
             <div className="space-y-1.5">
-              <Label htmlFor="link-email">Recipient Email</Label>
+              <Label htmlFor="link-email">Member Email</Label>
               <Input
                 id="link-email"
                 type="email"
                 value={linkEmail}
                 onChange={(e) => setLinkEmail(e.target.value)}
-                placeholder="member@example.com"
                 required
               />
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2 pt-2">
               <Button
                 type="button"
                 variant="secondary"
@@ -1190,7 +1835,9 @@ export default function CustomerDetailPage() {
                 size="sm"
                 disabled={linkInviteMutation.isPending}
               >
-                {linkInviteMutation.isPending ? 'Sending…' : 'Send invitation'}
+                {linkInviteMutation.isPending
+                  ? 'Sending…'
+                  : 'Send invitation'}
               </Button>
             </div>
           </form>

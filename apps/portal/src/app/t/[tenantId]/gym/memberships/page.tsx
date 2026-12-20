@@ -312,7 +312,8 @@ export default function GymMembershipsPage() {
                             History
                           </Button>
                           {can('gym:memberships:write') &&
-                          m.effectiveStatus !== 'canceled' ? (
+                          m.effectiveStatus !== 'canceled' &&
+                          m.effectiveStatus !== 'archived' ? (
                             <>
                               <Button
                                 variant="secondary"

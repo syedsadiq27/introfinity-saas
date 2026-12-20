@@ -7,6 +7,7 @@ import {
 import { isValidCalendarDateOnly } from '../customers/customer-policy';
 import {
   ALLOCATION_KINDS,
+  HISTORICAL_RECEIPT_RESOLUTION_STATUSES,
   INVOICE_STATUSES,
   LEDGER_ACCOUNTS,
   LEDGER_DIRECTIONS,
@@ -499,6 +500,54 @@ export const billingReconciliationReportSchema = z.object({
     issueCount: z.number().int().min(0),
   }),
   issues: z.array(reconciliationIssueSchema),
+});
+
+export const historicalReceiptLegacyPlanSnapshotSchema = z.object({
+  planId: z.string().nullable(),
+  planName: z.string().nullable(),
+  durationMonths: z.number().int().nullable(),
+});
+
+export const historicalReceiptRecordSchema = z.object({
+  receiptId: z.string(),
+  tenantId: z.string(),
+  branchId: z.string(),
+  currency: z.string(),
+  sourceSystem: z.string(),
+  legacyPaymentId: z.string(),
+  legacyTransactionId: z.string().nullable(),
+  customerId: z.string().nullable(),
+  legacyCustomerId: z.string(),
+  resolutionStatus: z.enum(HISTORICAL_RECEIPT_RESOLUTION_STATUSES),
+  planId: z.string().nullable(),
+  legacyPlanId: z.string(),
+  legacyMembershipSnapshot:
+    historicalReceiptLegacyPlanSnapshotSchema.nullable(),
+  amountMinor: z.number().int().min(0),
+  amountPaidMinor: z.number().int().min(0),
+  method: z.enum(PAYMENT_METHODS),
+  legacyStatus: z.string(),
+  paidAt: z.string().nullable(),
+  effectiveDate: z.string().nullable(),
+  periodStart: z.string().nullable(),
+  periodEnd: z.string().nullable(),
+  notes: z.string().nullable(),
+  readOnly: z.literal(true),
+  importedAt: z.string(),
+});
+
+export const listHistoricalReceiptsQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+  customerId: resourceIdSchema.optional(),
+  method: z.enum(PAYMENT_METHODS).optional(),
+  resolutionStatus: z.enum(HISTORICAL_RECEIPT_RESOLUTION_STATUSES).optional(),
+  ...cursorPaginationQueryShape,
+});
+
+export const listHistoricalReceiptsResponseSchema = z.object({
+  data: z.array(historicalReceiptRecordSchema),
+  page: pageMetadataSchema,
+  subscriptionWarning: z.boolean(),
 });
 
 export const billingReconciliationResponseSchema = z.object({

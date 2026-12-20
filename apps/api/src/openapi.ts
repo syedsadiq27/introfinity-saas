@@ -21,6 +21,7 @@ import {
   createInvoiceBodySchema,
   creditNoteRecordSchema,
   creditNoteResponseSchema,
+  historicalReceiptRecordSchema,
   invoiceRecordSchema,
   invoiceResponseSchema,
   issueCreditNoteBodySchema,
@@ -28,6 +29,7 @@ import {
   ledgerEntryRecordSchema,
   listAllocationsResponseSchema,
   listCreditNotesResponseSchema,
+  listHistoricalReceiptsResponseSchema,
   listInvoicesResponseSchema,
   listLedgerResponseSchema,
   listPaymentsResponseSchema,
@@ -584,6 +586,16 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     io: 'output',
   },
   {
+    name: 'HistoricalReceiptRecord',
+    schema: historicalReceiptRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListHistoricalReceiptsResponse',
+    schema: listHistoricalReceiptsResponseSchema,
+    io: 'output',
+  },
+  {
     name: 'ApplyCustomerCreditRequest',
     schema: applyCustomerCreditBodySchema,
     io: 'input',
@@ -1084,6 +1096,11 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
   {
     method: 'get',
     path: '/v1/tenants/{tenantId}/billing/payments',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/historical-receipts',
     successStatus: '200',
   },
   {

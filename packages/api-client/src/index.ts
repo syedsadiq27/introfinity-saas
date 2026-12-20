@@ -240,6 +240,8 @@ export function tenantQueryKeys(tenantId: string) {
       ['tenant', tenantId, 'billing', 'invoices', invoiceId, 'allocations'] as const,
     payments: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'billing', 'payments', filters ?? {}] as const,
+    historicalReceipts: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'billing', 'historical-receipts', filters ?? {}] as const,
     payment: (paymentId: string) =>
       ['tenant', tenantId, 'billing', 'payments', paymentId] as const,
     creditNotes: (filters?: Record<string, unknown>) =>

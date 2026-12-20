@@ -129,6 +129,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       page.getByRole('heading', { name: customerName })
     ).toBeVisible();
 
+    await page.getByRole('button', { name: 'Edit gym profile' }).click();
     await page.getByLabel('Member Code').fill(`GYM-${uniqueSuffix}`);
     await page.getByLabel('Fitness Goal').fill('Hypertrophy & mobility');
     await page.getByRole('button', { name: 'Save gym profile' }).click();
@@ -151,6 +152,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(page.locator('table').getByText(planName)).toBeVisible();
     await expect(page.getByText('AED 200.00').first()).toBeVisible();
 
+    await page.getByRole('button', { name: /Billing/ }).click();
     await page.getByRole('link', { name: 'View / Pay' }).first().click();
     await expect(page).toHaveURL(/\/billing\/invoices\//);
     await expect(page.getByText('partially paid')).toBeVisible();
@@ -275,12 +277,12 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
 
     await page.getByRole('button', { name: 'Renew' }).first().click();
     await page.getByRole('button', { name: 'Confirm Renewal' }).click();
-    await expect(page.getByText('Renewals: 1')).toBeVisible();
+    await expect(page.locator('table').getByText('Renewals: 1')).toBeVisible();
 
     await page.getByRole('button', { name: 'History' }).first().click();
-    await expect(page.getByText('renewed')).toBeVisible();
-    await page.getByRole('button', { name: 'Close dialog' }).click();
+    await expect(page.getByText('renewed', { exact: true })).toBeVisible();
 
+    await page.getByRole('button', { name: /Memberships/ }).click();
     await page.getByRole('button', { name: 'Cancel' }).first().click();
     await page.getByLabel('Cancellation Reason').fill('Member traveling');
     await page.getByRole('button', { name: 'Confirm cancel' }).click();
@@ -288,6 +290,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       page.locator('table').getByText('canceled', { exact: true })
     ).toBeVisible();
 
+    await page.getByRole('button', { name: /Billing/ }).click();
     await page.getByRole('link', { name: 'View / Pay' }).first().click();
     await page.getByRole('button', { name: /credit note/i }).click();
     await page.getByLabel(/Credit Amount/).fill('50');

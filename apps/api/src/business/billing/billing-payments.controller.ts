@@ -41,10 +41,15 @@ import {
 import { BillingPaymentRepository } from '../../infrastructure/firebase/billing-payment.repository';
 import {
   applyCustomerCreditBodySchema,
+  listHistoricalReceiptsQuerySchema,
   listPaymentsQuerySchema,
   recordPaymentBodySchema,
 } from './billing.schemas';
-import type { PaymentAllocationRecord, PaymentRecord } from './billing.types';
+import type {
+  HistoricalReceiptRecord,
+  PaymentAllocationRecord,
+  PaymentRecord,
+} from './billing.types';
 
 @ApiTags('billing')
 @ApiBearerAuth('FirebaseBearerAuth')
@@ -80,6 +85,49 @@ export class BillingPaymentsController {
       branchId: query.branchId,
       customerId: query.customerId,
       status: query.status,
+      limit: query.limit,
+      cursor: query.cursor,
+    });
+    return {
+      data: result.items,
+      page: {
+        limit: query.limit,
+        nextCursor: result.nextCursor,
+      },
+      subscriptionWarning: ctx.subscriptionWarning,
+    };
+  }
+
+  @Get('historical-receipts')
+  @RequireTenantPermission('tenant:payments:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiZodQuery(listHistoricalReceiptsQuerySchema)
+  @ApiOperation({
+    summary:
+      'List read-only migrated historical receipts within caller branch scope (cursor-paginated)',
+  })
+  @ApiZodResponse(
+    200,
+    'ListHistoricalReceiptsResponse',
+    'Paginated read-only historical receipts'
+  )
+  @ApiStandardErrors([400, 401, 403])
+  async listHistoricalReceipts(
+    @CurrentTenantContext() ctx: TenantRequestContext,
+    @Query() rawQuery: Record<string, unknown>
+  ): Promise<{
+    data: HistoricalReceiptRecord[];
+    page: { nextCursor: string | null; limit: number };
+    subscriptionWarning: boolean;
+  }> {
+    const query = parseOrThrow(listHistoricalReceiptsQuerySchema, rawQuery);
+    const result = await this.billingPayments.listHistoricalReceipts({
+      tenantId: ctx.tenant.tenantId,
+      actorScope: ctx.membership.scope,
+      branchId: query.branchId,
+      customerId: query.customerId,
+      method: query.method,
+      resolutionStatus: query.resolutionStatus,
       limit: query.limit,
       cursor: query.cursor,
     });

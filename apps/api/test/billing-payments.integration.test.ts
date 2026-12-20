@@ -8,6 +8,7 @@ import {
   applyCustomerCreditResponseSchema,
   billingReconciliationResponseSchema,
   listAllocationsResponseSchema,
+  listHistoricalReceiptsResponseSchema,
   listPaymentsResponseSchema,
   paymentResponseSchema,
 } from '../src/business/billing/billing.schemas';
@@ -455,6 +456,235 @@ test('Phase 6D.2 partial payments, multi-invoice allocations, overpayments, cust
           .expect(200);
         assert.equal(reconFinal.body.reconciliation.healthy, true);
         assert.equal(reconFinal.body.reconciliation.summary.issueCount, 0);
+      }
+    );
+
+    await t.test(
+      'read-only historical receipts enforce tenant/branch/customer isolation, pagination, filters, and zero ledger impact',
+      async () => {
+        const ownerBToken = await signIn('owner-b@synthetic.example');
+        const branchBRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/branches')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'hist-rcpt-branch-b')
+          .send({
+            name: 'Historical Branch B',
+            location: 'South Zone',
+            timezone: 'Asia/Kolkata',
+            currency: 'INR',
+            locale: 'en-IN',
+          })
+          .expect(201);
+        const branchBId = branchBRes.body.branch.branchId as string;
+
+        const paidAt1 = Timestamp.fromDate(
+          new Date('2026-09-10T10:00:00.000Z')
+        );
+        const paidAt2 = Timestamp.fromDate(
+          new Date('2026-09-05T10:00:00.000Z')
+        );
+        const paidAt3 = Timestamp.fromDate(
+          new Date('2026-09-01T10:00:00.000Z')
+        );
+        const importedAt = Timestamp.fromDate(
+          new Date('2026-01-01T00:00:00.000Z')
+        );
+
+        await Promise.all([
+          adminDb.doc('tenants/ten-alpha/historicalReceipts/leg_pay_1').set({
+            receiptId: 'leg_pay_1',
+            tenantId: 'ten-alpha',
+            branchId,
+            currency: 'INR',
+            sourceSystem: 'fast-n-fit-legacy',
+            legacyPaymentId: 'p1',
+            legacyTransactionId: 'FNF-001',
+            customerId,
+            legacyCustomerId: 'lc1',
+            resolutionStatus: 'linked',
+            planId: null,
+            legacyPlanId: 'lp1',
+            legacyMembershipSnapshot: {
+              planId: 'lp1',
+              planName: 'Monthly',
+              durationMonths: 1,
+            },
+            amountMinor: 150000,
+            amountPaidMinor: 150000,
+            method: 'upi',
+            legacyStatus: 'paid',
+            paidAt: paidAt1,
+            effectiveDate: '2026-09-10',
+            periodStart: '2026-09-10',
+            periodEnd: '2026-10-10',
+            notes: null,
+            readOnly: true,
+            importedAt,
+          }),
+          adminDb.doc('tenants/ten-alpha/historicalReceipts/leg_pay_2').set({
+            receiptId: 'leg_pay_2',
+            tenantId: 'ten-alpha',
+            branchId,
+            currency: 'INR',
+            sourceSystem: 'fast-n-fit-legacy',
+            legacyPaymentId: 'p2',
+            legacyTransactionId: 'FNF-002',
+            customerId: null,
+            legacyCustomerId: 'lc-deleted',
+            resolutionStatus: 'unresolved_orphan_customer',
+            planId: null,
+            legacyPlanId: 'lp1',
+            legacyMembershipSnapshot: null,
+            amountMinor: 90000,
+            amountPaidMinor: 90000,
+            method: 'cash',
+            legacyStatus: 'paid',
+            paidAt: paidAt2,
+            effectiveDate: '2026-09-05',
+            periodStart: '2026-09-05',
+            periodEnd: '2026-10-05',
+            notes: null,
+            readOnly: true,
+            importedAt,
+          }),
+          adminDb.doc('tenants/ten-alpha/historicalReceipts/leg_pay_3').set({
+            receiptId: 'leg_pay_3',
+            tenantId: 'ten-alpha',
+            branchId: branchBId,
+            currency: 'INR',
+            sourceSystem: 'fast-n-fit-legacy',
+            legacyPaymentId: 'p3',
+            legacyTransactionId: 'FNF-003',
+            customerId: null,
+            legacyCustomerId: 'lc-branch-b',
+            resolutionStatus: 'unresolved_orphan_customer',
+            planId: null,
+            legacyPlanId: 'lp2',
+            legacyMembershipSnapshot: null,
+            amountMinor: 200000,
+            amountPaidMinor: 200000,
+            method: 'upi',
+            legacyStatus: 'paid',
+            paidAt: paidAt3,
+            effectiveDate: '2026-09-01',
+            periodStart: '2026-09-01',
+            periodEnd: '2026-10-01',
+            notes: null,
+            readOnly: true,
+            importedAt,
+          }),
+        ]);
+
+        const page1 = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/billing/historical-receipts?limit=2')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        const parsedPage1 = listHistoricalReceiptsResponseSchema.parse(
+          page1.body
+        );
+        assert.equal(parsedPage1.data.length, 2);
+        assert.equal(parsedPage1.data[0]?.receiptId, 'leg_pay_1');
+        assert.equal(parsedPage1.data[1]?.receiptId, 'leg_pay_2');
+        assert.ok(parsedPage1.page.nextCursor);
+
+        const page2 = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/historical-receipts?limit=2&cursor=${parsedPage1.page.nextCursor}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        const parsedPage2 = listHistoricalReceiptsResponseSchema.parse(
+          page2.body
+        );
+        assert.equal(parsedPage2.data.length, 1);
+        assert.equal(parsedPage2.data[0]?.receiptId, 'leg_pay_3');
+        assert.equal(parsedPage2.page.nextCursor, null);
+
+        const byCustomer = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/historical-receipts?customerId=${customerId}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(byCustomer.body.data.length, 1);
+        assert.equal(byCustomer.body.data[0].receiptId, 'leg_pay_1');
+        assert.equal(byCustomer.body.data[0].readOnly, true);
+
+        const unresolvedOnly = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/historical-receipts?branchId=${branchId}&resolutionStatus=unresolved_orphan_customer`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(unresolvedOnly.body.data.length, 1);
+        assert.equal(unresolvedOnly.body.data[0].receiptId, 'leg_pay_2');
+        assert.equal(unresolvedOnly.body.data[0].customerId, null);
+
+        const methodFiltered = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/billing/historical-receipts?method=cash')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(methodFiltered.body.data.length, 1);
+        assert.equal(methodFiltered.body.data[0].receiptId, 'leg_pay_2');
+
+        await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/billing/historical-receipts')
+          .set('Authorization', `Bearer ${ownerBToken}`)
+          .expect(403);
+
+        const dualToken = await signIn('dual@synthetic.example');
+        await adminDb.doc('tenants/ten-alpha/memberships/syn-dual-user').set({
+          uid: 'syn-dual-user',
+          tenantId: 'ten-alpha',
+          roleId: 'owner',
+          status: 'active',
+          scope: { type: 'branches', branchIds: [branchId] },
+          invitedByUid: 'syn-owner-a',
+          createdAt: importedAt,
+          updatedAt: importedAt,
+        });
+
+        const branchScopedList = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/billing/historical-receipts')
+          .set('Authorization', `Bearer ${dualToken}`)
+          .expect(200);
+        assert.equal(branchScopedList.body.data.length, 2);
+        assert.ok(
+          branchScopedList.body.data.every(
+            (r: { branchId: string }) => r.branchId === branchId
+          )
+        );
+
+        await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/historical-receipts?branchId=${branchBId}`
+          )
+          .set('Authorization', `Bearer ${dualToken}`)
+          .expect(403);
+
+        await adminDb.doc('tenants/ten-alpha/roles/no-billing').set({
+          roleId: 'no-billing',
+          name: 'No Billing',
+          system: false,
+          permissions: ['tenant:customers:read'],
+          createdAt: importedAt,
+          updatedAt: importedAt,
+        });
+        await adminDb
+          .doc('tenants/ten-alpha/memberships/syn-dual-user')
+          .update({ roleId: 'no-billing' });
+
+        await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/billing/historical-receipts')
+          .set('Authorization', `Bearer ${dualToken}`)
+          .expect(403);
+
+        const reconAfter = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/billing/reconciliation')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(reconAfter.body.reconciliation.healthy, true);
+        assert.equal(reconAfter.body.reconciliation.summary.issueCount, 0);
       }
     );
   } finally {

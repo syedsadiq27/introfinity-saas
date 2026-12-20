@@ -23,8 +23,16 @@ const NAME_FIELDS = new Set([
   'fullname',
   'customername',
   'membername',
+  'actorname',
+  'manager',
 ]);
-const ADDRESS_FIELDS = new Set(['address', 'addressline1', 'addressline2', 'street']);
+const ADDRESS_FIELDS = new Set([
+  'address',
+  'addressline1',
+  'addressline2',
+  'street',
+  'location',
+]);
 const SECRET_FIELDS = new Set([
   'password',
   'passwordhash',
@@ -36,8 +44,22 @@ const SECRET_FIELDS = new Set([
   'secret',
   'credential',
 ]);
-const NOTE_FIELDS = new Set(['notes', 'note', 'comment', 'comments', 'remarks']);
-const PHOTO_FIELDS = new Set(['photourl', 'photo', 'avatar', 'avatarurl']);
+const NOTE_FIELDS = new Set([
+  'notes',
+  'note',
+  'comment',
+  'comments',
+  'remarks',
+  'summary',
+]);
+const PHOTO_FIELDS = new Set([
+  'photourl',
+  'photo',
+  'avatar',
+  'avatarurl',
+  'image',
+  'logourl',
+]);
 
 function normalizeField(field: string): string {
   return field.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
@@ -52,8 +74,16 @@ export function sanitizeEmail(secret: string, value: string): string {
 }
 
 export function sanitizePhone(secret: string, value: string): string {
-  const digits = digest(secret, value).replace(/[a-f]/g, '1').slice(0, 10);
-  return `+1${digits}`;
+  const trimmed = value.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  const hashDigits = digest(secret, trimmed).replace(/[a-f]/g, '1');
+  if (trimmed.startsWith('+') && digits.length >= 10 && digits.length <= 15) {
+    return `+1${hashDigits.slice(0, 10)}`;
+  }
+  if (digits.length === 10) {
+    return `9${hashDigits.slice(0, 9)}`;
+  }
+  return `invalid-${digits.length}-${hashDigits.slice(0, 6)}`;
 }
 
 export function sanitizeName(secret: string, value: string): string {
@@ -87,18 +117,25 @@ export function sanitizeScalar(
 export function sanitizeEncoded(
   secret: string,
   value: EncodedValue,
-  field = ''
+  field = '',
+  collectionPath = ''
 ): EncodedValue {
   if (typeof value === 'string') {
+    const key = normalizeField(field);
+    if (key === 'name' && collectionPath === 'customers') {
+      return sanitizeName(secret, value);
+    }
     return sanitizeScalar(secret, field, value);
   }
   if (Array.isArray(value)) {
-    return value.map((entry) => sanitizeEncoded(secret, entry, field));
+    return value.map((entry) =>
+      sanitizeEncoded(secret, entry, field, collectionPath)
+    );
   }
   if (value && typeof value === 'object' && !('__type' in value)) {
     const sanitized: { [key: string]: EncodedValue } = {};
     for (const [key, entry] of Object.entries(value)) {
-      sanitized[key] = sanitizeEncoded(secret, entry, key);
+      sanitized[key] = sanitizeEncoded(secret, entry, key, collectionPath);
     }
     return sanitized;
   }

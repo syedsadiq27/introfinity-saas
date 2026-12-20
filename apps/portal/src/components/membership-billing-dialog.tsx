@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Calendar, Check, CreditCard, Dumbbell, Sparkles } from 'lucide-react';
 import {
   ApiClientError,
   tenantQueryKeys,
@@ -16,6 +17,7 @@ import {
   Input,
   Label,
   Select,
+  formatCalendarDate,
   formatMinorCurrency,
   formatMinorToMajorInput,
   parseMajorToMinor,
@@ -27,11 +29,20 @@ import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 type PaymentMethod = 'cash' | 'upi' | 'card' | 'bank_transfer' | 'other';
 type BillingMode = 'collect_payment' | 'unpaid_receivable' | 'complimentary';
 
+const PAYMENT_METHODS: Array<{ value: PaymentMethod; label: string }> = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'card', label: 'Card' },
+  { value: 'upi', label: 'UPI' },
+  { value: 'bank_transfer', label: 'Bank' },
+  { value: 'other', label: 'Other' },
+];
+
 export type MembershipBillingDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   mode: 'enroll' | 'renew';
   preselectedCustomerId?: string;
+  preselectedCustomerName?: string;
   membership?: {
     membershipId: string;
     customerId: string;
@@ -51,6 +62,7 @@ export function MembershipBillingDialog({
   onOpenChange,
   mode,
   preselectedCustomerId,
+  preselectedCustomerName,
   membership,
   onCompleted,
 }: MembershipBillingDialogProps) {
@@ -125,6 +137,12 @@ export function MembershipBillingDialog({
     () => plans.find((p) => p.planId === planId) ?? null,
     [plans, planId]
   );
+  const selectedCustomerName = React.useMemo(() => {
+    if (preselectedCustomerName) {
+      return preselectedCustomerName;
+    }
+    return customers.find((c) => c.customerId === customerId)?.fullName ?? null;
+  }, [preselectedCustomerName, customers, customerId]);
 
   React.useEffect(() => {
     if (!open) {
@@ -183,7 +201,9 @@ export function MembershipBillingDialog({
         taxRate > 0
           ? [
               {
-                code: taxName.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'TAX',
+                code:
+                  taxName.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') ||
+                  'TAX',
                 name: taxName.trim() || 'Tax',
                 rateBps: Math.round(taxRate * 100),
               },
@@ -213,18 +233,14 @@ export function MembershipBillingDialog({
       }
 
       if (billingMode === 'unpaid_receivable' && reason.trim().length < 3) {
-        throw new Error(
-          'Provide an unpaid activation reason (at least 3 characters)'
-        );
+        throw new Error('Provide a reason for pay-later activation');
       }
       if (
         billingMode === 'complimentary' &&
         selectedPlan.priceMinor > 0 &&
         reason.trim().length < 3
       ) {
-        throw new Error(
-          'Provide a complimentary grant reason (at least 3 characters)'
-        );
+        throw new Error('Provide a reason for complimentary membership');
       }
 
       const sharedBilling = {
@@ -246,7 +262,7 @@ export function MembershipBillingDialog({
 
       if (mode === 'enroll') {
         if (!customerId) {
-          throw new Error('Select a customer');
+          throw new Error('Select a member');
         }
         const body = {
           customerId,
@@ -314,18 +330,26 @@ export function MembershipBillingDialog({
     submitMutation.mutate();
   };
 
+  const hasAdjustments =
+    (discountAmount.trim() !== '' && Number(discountAmount) > 0) ||
+    (taxRatePercent.trim() !== '' && Number(taxRatePercent) > 0);
+  const enteredPaymentMinor =
+    selectedPlan && billingMode === 'collect_payment'
+      ? parseMajorToMinor(paymentAmount, selectedPlan.currency)
+      : null;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title={
-          mode === 'enroll'
-            ? 'Enroll & Bill Membership'
-            : 'Renew & Bill Membership'
+        title={mode === 'enroll' ? 'Membership Checkout' : 'Renew Membership'}
+        description={
+          selectedCustomerName
+            ? `For ${selectedCustomerName}`
+            : undefined
         }
-        description="Creates the membership cycle, immutable invoice, and optional payment atomically with idempotency protection."
-        className="max-w-xl max-h-[90vh] overflow-y-auto"
+        className="max-w-3xl max-h-[90vh] overflow-y-auto p-6"
       >
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-5">
           {validationError ? <ErrorAlert message={validationError} /> : null}
           {submitMutation.isError ? (
             <ErrorAlert
@@ -343,270 +367,438 @@ export function MembershipBillingDialog({
             />
           ) : null}
 
-          {mode === 'enroll' && !preselectedCustomerId ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="enroll-customer">Customer</Label>
-              <Select
-                id="enroll-customer"
-                value={customerId}
-                onChange={(e) => setCustomerId(e.target.value)}
-                required
-              >
-                <option value="">Select customer…</option>
-                {customers.map((c) => (
-                  <option key={c.customerId} value={c.customerId}>
-                    {c.fullName} {c.phone ? `(${c.phone})` : ''}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          ) : null}
-
-          <div className="space-y-1.5">
-            <Label htmlFor="enroll-plan">Membership Plan</Label>
-            <Select
-              id="enroll-plan"
-              value={planId}
-              onChange={(e) => setPlanId(e.target.value)}
-              required
-            >
-              <option value="">Select active plan…</option>
-              {plans.map((p) => (
-                <option key={p.planId} value={p.planId}>
-                  {p.name} — {formatMinorCurrency(p.priceMinor, p.currency)} /{' '}
-                  {p.durationMonths} mo
-                </option>
-              ))}
-            </Select>
-            {selectedPlan ? (
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-[var(--ink-muted)]">
-                <Badge tone="neutral">
-                  {formatMinorCurrency(
-                    selectedPlan.priceMinor,
-                    selectedPlan.currency
-                  )}
-                </Badge>
-                <span>{selectedPlan.durationMonths} month(s)</span>
-                <span>Currency: {selectedPlan.currency}</span>
-              </div>
-            ) : null}
-          </div>
-
-          {mode === 'enroll' ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="enroll-start-date">
-                Start Date (optional — defaults to branch today)
-              </Label>
-              <Input
-                id="enroll-start-date"
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-              />
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              <Label htmlFor="renew-mode">Renewal Mode</Label>
-              <Select
-                id="renew-mode"
-                value={renewalMode}
-                onChange={(e) =>
-                  setRenewalMode(
-                    e.target.value as 'extend' | 'restart_from_today'
-                  )
-                }
-              >
-                <option value="extend">
-                  Extend from current expiry (preserves remaining days)
-                </option>
-                <option value="restart_from_today">
-                  Restart from branch today
-                </option>
-              </Select>
-            </div>
-          )}
-
-          <div className="space-y-1.5">
-            <Label htmlFor="billing-mode">Billing & Payment Mode</Label>
-            <Select
-              id="billing-mode"
-              value={billingMode}
-              onChange={(e) => setBillingMode(e.target.value as BillingMode)}
-            >
-              <option value="collect_payment">
-                Issue invoice & collect payment (full or partial)
-              </option>
-              <option value="unpaid_receivable">
-                Issue invoice & activate unpaid (creates receivable)
-              </option>
-              <option value="complimentary">
-                Complimentary grant (zero-charge)
-              </option>
-            </Select>
-          </div>
-
-          {billingMode === 'collect_payment' ? (
-            <div className="grid gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-canvas)]/60 p-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="pay-amount">
-                  Payment Amount ({selectedPlan?.currency ?? 'Currency'})
-                </Label>
-                <Input
-                  id="pay-amount"
-                  type="number"
-                  step="any"
-                  min="0.01"
-                  value={paymentAmount}
-                  onChange={(e) => setPaymentAmount(e.target.value)}
-                  placeholder="0.00"
-                  required
-                />
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  Enter less than invoice total for partial payment, or more to
-                  credit the customer account.
-                </p>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="pay-method">Payment Method</Label>
-                <Select
-                  id="pay-method"
-                  value={paymentMethod}
-                  onChange={(e) =>
-                    setPaymentMethod(e.target.value as PaymentMethod)
-                  }
-                >
-                  <option value="cash">Cash</option>
-                  <option value="card">Card</option>
-                  <option value="upi">UPI</option>
-                  <option value="bank_transfer">Bank transfer</option>
-                  <option value="other">Other</option>
-                </Select>
-              </div>
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="pay-ext-ref">
-                  External Reference / Receipt # (optional)
-                </Label>
-                <Input
-                  id="pay-ext-ref"
-                  value={externalRef}
-                  onChange={(e) => setExternalRef(e.target.value)}
-                  placeholder="e.g. POS-2026-0041"
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              <Label htmlFor="activation-reason">
-                {billingMode === 'complimentary'
-                  ? 'Complimentary Reason'
-                  : 'Unpaid Activation Reason'}
-              </Label>
-              <Input
-                id="activation-reason"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder={
-                  billingMode === 'complimentary'
-                    ? 'e.g. Staff benefit or VIP promo'
-                    : 'e.g. Approved 7-day invoice terms'
-                }
-                required={
-                  billingMode === 'unpaid_receivable' ||
-                  (selectedPlan?.priceMinor ?? 0) > 0
-                }
-              />
-            </div>
-          )}
-
-          {billingMode !== 'complimentary' ? (
-            <details className="rounded-lg border border-[var(--border-hairline)] px-3 py-2">
-              <summary className="cursor-pointer text-xs font-medium text-[var(--ink-secondary)]">
-                Optional tax & discount
-              </summary>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-6 lg:grid-cols-12">
+            <div className="space-y-5 lg:col-span-7">
+              {mode === 'enroll' && !preselectedCustomerId ? (
                 <div className="space-y-1.5">
-                  <Label htmlFor="enroll-tax-name">Tax Label</Label>
-                  <Input
-                    id="enroll-tax-name"
-                    value={taxName}
-                    onChange={(e) => setTaxName(e.target.value)}
-                    placeholder="VAT"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="enroll-tax-rate">Tax Rate (%)</Label>
-                  <Input
-                    id="enroll-tax-rate"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="100"
-                    value={taxRatePercent}
-                    onChange={(e) => setTaxRatePercent(e.target.value)}
-                    placeholder="0"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="enroll-tax-mode">Tax Mode</Label>
+                  <Label htmlFor="enroll-customer">Member</Label>
                   <Select
-                    id="enroll-tax-mode"
-                    value={taxMode}
-                    onChange={(e) =>
-                      setTaxMode(e.target.value as 'exclusive' | 'inclusive')
-                    }
+                    id="enroll-customer"
+                    value={customerId}
+                    onChange={(e) => setCustomerId(e.target.value)}
+                    required
                   >
-                    <option value="exclusive">Exclusive (added on top)</option>
-                    <option value="inclusive">Inclusive (within price)</option>
+                    <option value="">Select a member…</option>
+                    {customers.map((c) => (
+                      <option key={c.customerId} value={c.customerId}>
+                        {c.fullName} {c.phone ? `· ${c.phone}` : ''}
+                      </option>
+                    ))}
                   </Select>
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="enroll-discount">
-                    Discount ({selectedPlan?.currency ?? 'Amount'})
-                  </Label>
-                  <Input
-                    id="enroll-discount"
-                    type="number"
-                    step="any"
-                    min="0"
-                    value={discountAmount}
-                    onChange={(e) => setDiscountAmount(e.target.value)}
-                    placeholder="0.00"
-                  />
-                </div>
-                {discountAmount.trim() && Number(discountAmount) > 0 ? (
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="enroll-discount-reason">
-                      Discount Reason
-                    </Label>
-                    <Input
-                      id="enroll-discount-reason"
-                      value={discountReason}
-                      onChange={(e) => setDiscountReason(e.target.value)}
-                      placeholder="e.g. Opening week discount"
-                      required
-                    />
+              ) : null}
+
+              <div className="space-y-2.5">
+                <Label htmlFor="enroll-plan">Membership Plan</Label>
+                <Select
+                  id="enroll-plan"
+                  value={planId}
+                  onChange={(e) => setPlanId(e.target.value)}
+                  required
+                >
+                  <option value="">Choose a plan…</option>
+                  {plans.map((p) => (
+                    <option key={p.planId} value={p.planId}>
+                      {p.name} — {formatMinorCurrency(p.priceMinor, p.currency)}{' '}
+                      / {p.durationMonths}{' '}
+                      {p.durationMonths === 1 ? 'month' : 'months'}
+                    </option>
+                  ))}
+                </Select>
+
+                {selectedPlan ? (
+                  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 p-3.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-[var(--ink-primary)]">
+                            {selectedPlan.name}
+                          </span>
+                          {selectedPlan.category ? (
+                            <Badge tone="neutral">{selectedPlan.category}</Badge>
+                          ) : null}
+                        </div>
+                        {selectedPlan.description ? (
+                          <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                            {selectedPlan.description}
+                          </p>
+                        ) : null}
+                      </div>
+                      <div className="shrink-0 text-right tabular-nums">
+                        <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                          {formatMinorCurrency(
+                            selectedPlan.priceMinor,
+                            selectedPlan.currency
+                          )}
+                        </p>
+                        <p className="text-[11px] text-[var(--ink-muted)]">
+                          {selectedPlan.durationMonths}{' '}
+                          {selectedPlan.durationMonths === 1
+                            ? 'month'
+                            : 'months'}
+                        </p>
+                      </div>
+                    </div>
+                    {selectedPlan.features && selectedPlan.features.length > 0 ? (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {selectedPlan.features.map((feat) => (
+                          <span
+                            key={feat}
+                            className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-card)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)]"
+                          >
+                            <Check className="h-3 w-3 text-[var(--brand-primary)]" />
+                            {feat}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
-            </details>
-          ) : null}
 
-          <div className="flex justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => onOpenChange(false)}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={submitMutation.isPending}>
-              {submitMutation.isPending
-                ? 'Processing…'
-                : mode === 'enroll'
-                  ? 'Confirm Enrollment'
-                  : 'Confirm Renewal'}
-            </Button>
+              {mode === 'enroll' ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="enroll-start-date">Start Date</Label>
+                  <Input
+                    id="enroll-start-date"
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                  />
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    Leave blank to start today.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <Label>Renewal Timing</Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setRenewalMode('extend')}
+                      className={`rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                        renewalMode === 'extend'
+                          ? 'border-[var(--brand-primary)] bg-[var(--brand-subtle)]/60'
+                          : 'border-[var(--border-hairline)] bg-[var(--surface-card)] hover:bg-[var(--surface-subtle)]'
+                      }`}
+                    >
+                      <p className="text-xs font-semibold text-[var(--ink-primary)]">
+                        Extend current cycle
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                        Keeps remaining days
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRenewalMode('restart_from_today')}
+                      className={`rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                        renewalMode === 'restart_from_today'
+                          ? 'border-[var(--brand-primary)] bg-[var(--brand-subtle)]/60'
+                          : 'border-[var(--border-hairline)] bg-[var(--surface-card)] hover:bg-[var(--surface-subtle)]'
+                      }`}
+                    >
+                      <p className="text-xs font-semibold text-[var(--ink-primary)]">
+                        Start from today
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                        Begins a fresh period
+                      </p>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <Label>Payment</Label>
+                <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-1">
+                  {(
+                    [
+                      { id: 'collect_payment', label: 'Pay now' },
+                      { id: 'unpaid_receivable', label: 'Pay later' },
+                      { id: 'complimentary', label: 'Complimentary' },
+                    ] as const
+                  ).map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => setBillingMode(option.id)}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                        billingMode === option.id
+                          ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-2xs'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+
+                {billingMode === 'collect_payment' ? (
+                  <div className="space-y-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)]/50 p-3.5">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <Label htmlFor="pay-amount">
+                          Payment Amount ({selectedPlan?.currency ?? 'Currency'})
+                        </Label>
+                        {selectedPlan && selectedPlan.priceMinor > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPaymentAmount(
+                                formatMinorToMajorInput(
+                                  selectedPlan.priceMinor,
+                                  selectedPlan.currency
+                                )
+                              )
+                            }
+                            className="text-[11px] font-medium text-[var(--brand-primary)] hover:underline cursor-pointer"
+                          >
+                            Full price
+                          </button>
+                        ) : null}
+                      </div>
+                      <Input
+                        id="pay-amount"
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        value={paymentAmount}
+                        onChange={(e) => setPaymentAmount(e.target.value)}
+                        placeholder="0.00"
+                        required
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label>Payment Method</Label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {PAYMENT_METHODS.map((m) => (
+                          <button
+                            key={m.value}
+                            type="button"
+                            onClick={() => setPaymentMethod(m.value)}
+                            className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                              paymentMethod === m.value
+                                ? 'border-[var(--brand-primary)] bg-[var(--brand-subtle)] text-[var(--brand-primary)]'
+                                : 'border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)]'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="pay-ext-ref">
+                        Receipt or Reference # (optional)
+                      </Label>
+                      <Input
+                        id="pay-ext-ref"
+                        value={externalRef}
+                        onChange={(e) => setExternalRef(e.target.value)}
+                        placeholder="e.g. POS-0041"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="activation-reason">
+                      {billingMode === 'complimentary'
+                        ? 'Complimentary Reason'
+                        : 'Reason for Deferred Payment'}
+                    </Label>
+                    <Input
+                      id="activation-reason"
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder={
+                        billingMode === 'complimentary'
+                          ? 'e.g. Staff benefit or VIP pass'
+                          : 'e.g. Approved 7-day invoice terms'
+                      }
+                      required={
+                        billingMode === 'unpaid_receivable' ||
+                        (selectedPlan?.priceMinor ?? 0) > 0
+                      }
+                    />
+                  </div>
+                )}
+
+                {billingMode !== 'complimentary' ? (
+                  <details className="rounded-xl border border-[var(--border-hairline)] px-3.5 py-2.5">
+                    <summary className="cursor-pointer text-xs font-medium text-[var(--ink-secondary)]">
+                      Add tax or discount
+                    </summary>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="enroll-tax-name">Tax Label</Label>
+                        <Input
+                          id="enroll-tax-name"
+                          value={taxName}
+                          onChange={(e) => setTaxName(e.target.value)}
+                          placeholder="VAT"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="enroll-tax-rate">Tax Rate (%)</Label>
+                        <Input
+                          id="enroll-tax-rate"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="100"
+                          value={taxRatePercent}
+                          onChange={(e) => setTaxRatePercent(e.target.value)}
+                          placeholder="0"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="enroll-tax-mode">Tax Mode</Label>
+                        <Select
+                          id="enroll-tax-mode"
+                          value={taxMode}
+                          onChange={(e) =>
+                            setTaxMode(
+                              e.target.value as 'exclusive' | 'inclusive'
+                            )
+                          }
+                        >
+                          <option value="exclusive">Exclusive (added)</option>
+                          <option value="inclusive">Inclusive</option>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="enroll-discount">
+                          Discount ({selectedPlan?.currency ?? 'Amount'})
+                        </Label>
+                        <Input
+                          id="enroll-discount"
+                          type="number"
+                          step="any"
+                          min="0"
+                          value={discountAmount}
+                          onChange={(e) => setDiscountAmount(e.target.value)}
+                          placeholder="0.00"
+                        />
+                      </div>
+                      <div className="space-y-1.5 sm:col-span-2">
+                        <Label htmlFor="enroll-discount-reason">
+                          Discount Reason
+                        </Label>
+                        <Input
+                          id="enroll-discount-reason"
+                          value={discountReason}
+                          onChange={(e) => setDiscountReason(e.target.value)}
+                          placeholder="e.g. Corporate rate or seasonal offer"
+                        />
+                      </div>
+                    </div>
+                  </details>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="lg:col-span-5">
+              <div className="sticky top-0 flex flex-col justify-between rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)] p-5">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                      Summary
+                    </h3>
+                    <Badge tone="neutral">
+                      {mode === 'enroll' ? 'New' : 'Renewal'}
+                    </Badge>
+                  </div>
+
+                  {selectedPlan ? (
+                    <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3.5 text-sm">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Dumbbell className="h-4 w-4 shrink-0 text-[var(--brand-primary)]" />
+                          <span className="truncate font-medium text-[var(--ink-primary)]">
+                            {selectedPlan.name}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-semibold tabular-nums text-[var(--ink-primary)]">
+                          {formatMinorCurrency(
+                            selectedPlan.priceMinor,
+                            selectedPlan.currency
+                          )}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Calendar className="h-3.5 w-3.5" />
+                          Validity
+                        </span>
+                        <span className="font-medium text-[var(--ink-secondary)]">
+                          {mode === 'enroll'
+                            ? `${startDate ? formatCalendarDate(startDate) : 'Today'} · ${selectedPlan.durationMonths} mo`
+                            : `${renewalMode === 'extend' ? 'Extends cycle' : 'From today'} · ${selectedPlan.durationMonths} mo`}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
+                        <span className="inline-flex items-center gap-1.5">
+                          {billingMode === 'complimentary' ? (
+                            <Sparkles className="h-3.5 w-3.5" />
+                          ) : (
+                            <CreditCard className="h-3.5 w-3.5" />
+                          )}
+                          Payment
+                        </span>
+                        <span className="font-medium text-[var(--ink-secondary)]">
+                          {billingMode === 'collect_payment'
+                            ? enteredPaymentMinor && enteredPaymentMinor > 0
+                              ? `${formatMinorCurrency(enteredPaymentMinor, selectedPlan.currency)} · ${PAYMENT_METHODS.find((m) => m.value === paymentMethod)?.label}`
+                              : 'Enter amount'
+                            : billingMode === 'unpaid_receivable'
+                              ? 'Invoice · Pay later'
+                              : 'Complimentary'}
+                        </span>
+                      </div>
+
+                      {hasAdjustments ? (
+                        <p className="rounded-lg bg-[var(--surface-card)] px-3 py-2 text-[11px] text-[var(--ink-muted)] ring-1 ring-inset ring-[var(--border-hairline)]">
+                          Tax, discount, and final invoice total are calculated
+                          upon confirmation.
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div className="border-t border-[var(--border-hairline)] pt-4 text-xs text-[var(--ink-muted)]">
+                      Select a membership plan to review pricing and validity.
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-6 space-y-2 border-t border-[var(--border-hairline)] pt-4">
+                  <Button
+                    type="submit"
+                    className="w-full"
+                    disabled={submitMutation.isPending || !selectedPlan}
+                  >
+                    {submitMutation.isPending
+                      ? 'Processing…'
+                      : mode === 'enroll'
+                        ? 'Confirm Enrollment'
+                        : 'Confirm Renewal'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => onOpenChange(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            </div>
           </div>
         </form>
       </DialogContent>

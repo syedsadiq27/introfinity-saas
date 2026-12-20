@@ -7,6 +7,7 @@ import {
 import { extractSnapshot } from './extract.js';
 import { inventorySource } from './inventory.js';
 import { loadSnapshot } from './load.js';
+import { runRehearsal } from './rehearse.js';
 import { verifyClone } from './verify.js';
 
 async function main(): Promise<void> {
@@ -35,7 +36,14 @@ async function main(): Promise<void> {
     await verifyClone(config);
     return;
   }
-  throw new Error('Usage: tsx src/cli.ts <inventory|extract|load|verify>');
+  if (command === 'rehearse') {
+    const config = loadTargetConfig();
+    assertLocalEmulatorTarget();
+    assertDemoProject(config.targetProjectId);
+    await runRehearsal(config.snapshotDir);
+    return;
+  }
+  throw new Error('Usage: tsx src/cli.ts <inventory|extract|load|verify|rehearse>');
 }
 
 main().catch((error: unknown) => {

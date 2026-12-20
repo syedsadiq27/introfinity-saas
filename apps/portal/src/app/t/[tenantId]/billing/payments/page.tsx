@@ -40,8 +40,18 @@ import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
-type FinancialTab = 'payments' | 'credit_notes' | 'refunds' | 'ledger';
+type FinancialTab =
+  | 'payments'
+  | 'historical_receipts'
+  | 'credit_notes'
+  | 'refunds'
+  | 'ledger';
 type PaymentMethod = 'cash' | 'upi' | 'card' | 'bank_transfer' | 'other';
+type ResolutionFilter =
+  | 'all'
+  | 'linked'
+  | 'unresolved_orphan_customer'
+  | 'unresolved_quarantined_customer';
 
 export default function BillingPaymentsPage() {
   const { apiClient } = useAuth();
@@ -55,6 +65,23 @@ export default function BillingPaymentsPage() {
   const refundIdem = useIdempotencyKey();
 
   const [tab, setTab] = React.useState<FinancialTab>('payments');
+  const [resolutionFilter, setResolutionFilter] =
+    React.useState<ResolutionFilter>('all');
+  const [historicalMethodFilter, setHistoricalMethodFilter] = React.useState<
+    'all' | PaymentMethod
+  >('all');
+  const [historicalCursorStack, setHistoricalCursorStack] = React.useState<
+    string[]
+  >([]);
+
+  const historicalCursor =
+    historicalCursorStack.length > 0
+      ? historicalCursorStack[historicalCursorStack.length - 1]
+      : undefined;
+
+  React.useEffect(() => {
+    setHistoricalCursorStack([]);
+  }, [selectedBranchId, resolutionFilter, historicalMethodFilter]);
 
   const [recordOpen, setRecordOpen] = React.useState(false);
   const [customerId, setCustomerId] = React.useState('');
@@ -141,6 +168,41 @@ export default function BillingPaymentsPage() {
             },
           },
         })
+      ),
+  });
+
+  const historicalReceiptsQuery = useQuery({
+    queryKey: keys.historicalReceipts({
+      branchId: selectedBranchId ?? undefined,
+      method:
+        historicalMethodFilter === 'all' ? undefined : historicalMethodFilter,
+      resolutionStatus:
+        resolutionFilter === 'all' ? undefined : resolutionFilter,
+      cursor: historicalCursor,
+      limit: 25,
+    }),
+    enabled: tab === 'historical_receipts' && can('tenant:payments:read'),
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET(
+          '/v1/tenants/{tenantId}/billing/historical-receipts',
+          {
+            params: {
+              path: { tenantId },
+              query: {
+                branchId: selectedBranchId ?? undefined,
+                method:
+                  historicalMethodFilter === 'all'
+                    ? undefined
+                    : historicalMethodFilter,
+                resolutionStatus:
+                  resolutionFilter === 'all' ? undefined : resolutionFilter,
+                cursor: historicalCursor,
+                limit: 25,
+              },
+            },
+          }
+        )
       ),
   });
 
@@ -387,6 +449,7 @@ export default function BillingPaymentsPage() {
             {(
               [
                 ['payments', 'Payments'],
+                ['historical_receipts', 'Historical Receipts'],
                 ['credit_notes', 'Credit Notes'],
                 ['refunds', 'Refunds'],
                 ['ledger', 'Ledger'],
@@ -407,6 +470,203 @@ export default function BillingPaymentsPage() {
             ))}
           </div>
         </div>
+
+        {tab === 'historical_receipts' ? (
+          <div className="space-y-4 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 px-4 py-3">
+              <p className="text-xs text-[var(--ink-secondary)]">
+                Read-only migrated pre-cutover receipts. Excluded from
+                operational credits, receivables, refunds, and double-entry
+                ledger.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  aria-label="Filter resolution status"
+                  value={resolutionFilter}
+                  onChange={(e) =>
+                    setResolutionFilter(e.target.value as ResolutionFilter)
+                  }
+                  className="h-8 w-52 text-xs"
+                >
+                  <option value="all">All resolution statuses</option>
+                  <option value="linked">Linked to member</option>
+                  <option value="unresolved_orphan_customer">
+                    Unresolved orphan customer
+                  </option>
+                  <option value="unresolved_quarantined_customer">
+                    Unresolved quarantined customer
+                  </option>
+                </Select>
+                <Select
+                  aria-label="Filter payment method"
+                  value={historicalMethodFilter}
+                  onChange={(e) =>
+                    setHistoricalMethodFilter(
+                      e.target.value as 'all' | PaymentMethod
+                    )
+                  }
+                  className="h-8 w-36 text-xs"
+                >
+                  <option value="all">All methods</option>
+                  <option value="upi">UPI</option>
+                  <option value="cash">Cash</option>
+                </Select>
+              </div>
+            </div>
+
+            {historicalReceiptsQuery.isError ? (
+              <ErrorAlert message={historicalReceiptsQuery.error.message} />
+            ) : historicalReceiptsQuery.isLoading ? (
+              <div className="space-y-3">
+                <Skeleton className="h-12 w-full" />
+                <Skeleton className="h-12 w-full" />
+              </div>
+            ) : (historicalReceiptsQuery.data?.data ?? []).length === 0 ? (
+              <EmptyState
+                icon={<Receipt className="h-5 w-5" />}
+                title="No historical receipts"
+                description="No migrated pre-cutover receipts match the selected branch and filters."
+              />
+            ) : (
+              <>
+                <div className="hidden overflow-x-auto rounded-xl border border-[var(--border-hairline)] md:block">
+                  <table className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                        <th className="px-4 py-3">Legacy Receipt</th>
+                        <th className="px-4 py-3">Member / Resolution</th>
+                        <th className="px-4 py-3">Method & Date</th>
+                        <th className="px-4 py-3">Period</th>
+                        <th className="px-4 py-3 text-right">Amount Paid</th>
+                        <th className="px-4 py-3 text-right">Origin</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-hairline)]">
+                      {(historicalReceiptsQuery.data?.data ?? []).map((r) => (
+                        <tr key={r.receiptId}>
+                          <td className="px-4 py-3">
+                            <p className="font-mono text-xs font-medium text-[var(--ink-primary)]">
+                              {r.legacyTransactionId ?? r.legacyPaymentId}
+                            </p>
+                            {r.legacyMembershipSnapshot?.planName ? (
+                              <p className="text-xs text-[var(--ink-muted)]">
+                                {r.legacyMembershipSnapshot.planName}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="px-4 py-3 text-xs">
+                            {r.customerId ? (
+                              <Link
+                                href={`${base}/customers/${r.customerId}`}
+                                className="font-medium text-[var(--brand-primary)] hover:underline"
+                              >
+                                View member
+                              </Link>
+                            ) : (
+                              <Badge tone="warning">
+                                Unresolved ({r.resolutionStatus.replace('unresolved_', '').replace('_', ' ')})
+                              </Badge>
+                            )}
+                            <p className="mt-0.5 font-mono text-[11px] text-[var(--ink-muted)]">
+                              Legacy ID: {r.legacyCustomerId}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 text-xs">
+                            <span className="uppercase">
+                              {r.method.replace('_', ' ')}
+                            </span>
+                            <p className="text-[var(--ink-muted)]">
+                              {formatCalendarDate(r.effectiveDate)}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 text-xs text-[var(--ink-muted)]">
+                            {formatCalendarDate(r.periodStart)} →{' '}
+                            {formatCalendarDate(r.periodEnd)}
+                          </td>
+                          <td className="px-4 py-3 text-right text-xs font-semibold tabular-nums">
+                            {formatMinorCurrency(r.amountPaidMinor, r.currency)}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <Badge tone="neutral">Legacy · Read-only</Badge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="space-y-3 md:hidden">
+                  {(historicalReceiptsQuery.data?.data ?? []).map((r) => (
+                    <div
+                      key={r.receiptId}
+                      className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-mono text-xs font-semibold text-[var(--ink-primary)]">
+                            {r.legacyTransactionId ?? r.legacyPaymentId}
+                          </p>
+                          <p className="text-xs text-[var(--ink-muted)]">
+                            {formatCalendarDate(r.effectiveDate)} ·{' '}
+                            <span className="uppercase">
+                              {r.method.replace('_', ' ')}
+                            </span>
+                          </p>
+                        </div>
+                        <Badge tone="neutral">Legacy</Badge>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        {r.customerId ? (
+                          <Link
+                            href={`${base}/customers/${r.customerId}`}
+                            className="font-medium text-[var(--brand-primary)] hover:underline"
+                          >
+                            View member
+                          </Link>
+                        ) : (
+                          <Badge tone="warning">Unresolved customer</Badge>
+                        )}
+                        <span className="text-sm font-semibold tabular-nums text-[var(--ink-primary)]">
+                          {formatMinorCurrency(r.amountPaidMinor, r.currency)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between pt-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={historicalCursorStack.length === 0}
+                    onClick={() =>
+                      setHistoricalCursorStack((prev) => prev.slice(0, -1))
+                    }
+                  >
+                    Previous
+                  </Button>
+                  <span className="text-xs text-[var(--ink-muted)]">
+                    Page {historicalCursorStack.length + 1}
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!historicalReceiptsQuery.data?.page.nextCursor}
+                    onClick={() => {
+                      const next =
+                        historicalReceiptsQuery.data?.page.nextCursor;
+                      if (next) {
+                        setHistoricalCursorStack((prev) => [...prev, next]);
+                      }
+                    }}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+        ) : null}
 
         {tab === 'payments' ? (
           paymentsQuery.isError ? (

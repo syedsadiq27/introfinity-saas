@@ -785,6 +785,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/billing/historical-receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List read-only migrated historical receipts within caller branch scope (cursor-paginated) */
+        get: operations["BillingPaymentsController_listHistoricalReceipts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/billing/payments/{paymentId}": {
         parameters: {
             query?: never;
@@ -2438,7 +2455,7 @@ export interface components {
             /** @enum {string} */
             status: "scheduled" | "active" | "canceled";
             /** @enum {string} */
-            effectiveStatus: "scheduled" | "active" | "expired" | "canceled";
+            effectiveStatus: "scheduled" | "active" | "expired" | "canceled" | "archived";
             startDate: string;
             endDate: string;
             daysRemaining: number;
@@ -2472,7 +2489,7 @@ export interface components {
                 /** @enum {string} */
                 status: "scheduled" | "active" | "canceled";
                 /** @enum {string} */
-                effectiveStatus: "scheduled" | "active" | "expired" | "canceled";
+                effectiveStatus: "scheduled" | "active" | "expired" | "canceled" | "archived";
                 startDate: string;
                 endDate: string;
                 daysRemaining: number;
@@ -2512,7 +2529,7 @@ export interface components {
                 /** @enum {string} */
                 status: "scheduled" | "active" | "canceled";
                 /** @enum {string} */
-                effectiveStatus: "scheduled" | "active" | "expired" | "canceled";
+                effectiveStatus: "scheduled" | "active" | "expired" | "canceled" | "archived";
                 startDate: string;
                 endDate: string;
                 daysRemaining: number;
@@ -3174,6 +3191,79 @@ export interface components {
             };
             subscriptionWarning: boolean;
         };
+        HistoricalReceiptRecord: {
+            receiptId: string;
+            tenantId: string;
+            branchId: string;
+            currency: string;
+            sourceSystem: string;
+            legacyPaymentId: string;
+            legacyTransactionId: string | null;
+            customerId: string | null;
+            legacyCustomerId: string;
+            /** @enum {string} */
+            resolutionStatus: "linked" | "unresolved_orphan_customer" | "unresolved_quarantined_customer";
+            planId: string | null;
+            legacyPlanId: string;
+            legacyMembershipSnapshot: {
+                planId: string | null;
+                planName: string | null;
+                durationMonths: number | null;
+            } | null;
+            amountMinor: number;
+            amountPaidMinor: number;
+            /** @enum {string} */
+            method: "cash" | "upi" | "card" | "bank_transfer" | "other";
+            legacyStatus: string;
+            paidAt: string | null;
+            effectiveDate: string | null;
+            periodStart: string | null;
+            periodEnd: string | null;
+            notes: string | null;
+            /** @enum {boolean} */
+            readOnly: true;
+            importedAt: string;
+        };
+        ListHistoricalReceiptsResponse: {
+            data: {
+                receiptId: string;
+                tenantId: string;
+                branchId: string;
+                currency: string;
+                sourceSystem: string;
+                legacyPaymentId: string;
+                legacyTransactionId: string | null;
+                customerId: string | null;
+                legacyCustomerId: string;
+                /** @enum {string} */
+                resolutionStatus: "linked" | "unresolved_orphan_customer" | "unresolved_quarantined_customer";
+                planId: string | null;
+                legacyPlanId: string;
+                legacyMembershipSnapshot: {
+                    planId: string | null;
+                    planName: string | null;
+                    durationMonths: number | null;
+                } | null;
+                amountMinor: number;
+                amountPaidMinor: number;
+                /** @enum {string} */
+                method: "cash" | "upi" | "card" | "bank_transfer" | "other";
+                legacyStatus: string;
+                paidAt: string | null;
+                effectiveDate: string | null;
+                periodStart: string | null;
+                periodEnd: string | null;
+                notes: string | null;
+                /** @enum {boolean} */
+                readOnly: true;
+                importedAt: string;
+            }[];
+            page: {
+                nextCursor: string | null;
+                limit: number;
+            };
+            subscriptionWarning: boolean;
+        };
         ApplyCustomerCreditRequest: {
             customerId: string;
             invoiceId: string;
@@ -3552,7 +3642,7 @@ export interface components {
                 /** @enum {string} */
                 status: "scheduled" | "active" | "canceled";
                 /** @enum {string} */
-                effectiveStatus: "scheduled" | "active" | "expired" | "canceled";
+                effectiveStatus: "scheduled" | "active" | "expired" | "canceled" | "archived";
                 startDate: string;
                 endDate: string;
                 daysRemaining: number;
@@ -3718,7 +3808,7 @@ export interface components {
                 /** @enum {string} */
                 status: "scheduled" | "active" | "canceled";
                 /** @enum {string} */
-                effectiveStatus: "scheduled" | "active" | "expired" | "canceled";
+                effectiveStatus: "scheduled" | "active" | "expired" | "canceled" | "archived";
                 startDate: string;
                 endDate: string;
                 daysRemaining: number;
@@ -7714,6 +7804,67 @@ export interface operations {
             };
             /** @description Conflict or idempotency payload mismatch */
             409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    BillingPaymentsController_listHistoricalReceipts: {
+        parameters: {
+            query?: {
+                branchId?: string;
+                customerId?: string;
+                method?: "cash" | "upi" | "card" | "bank_transfer" | "other";
+                resolutionStatus?: "linked" | "unresolved_orphan_customer" | "unresolved_quarantined_customer";
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated read-only historical receipts */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListHistoricalReceiptsResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
                     [name: string]: unknown;

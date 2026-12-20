@@ -13,6 +13,20 @@ export async function listAllUsers(auth: Auth): Promise<UserRecord[]> {
   return users;
 }
 
+function sanitizeProviderSubjectUid(
+  providerId: string,
+  uid: string,
+  secret: string
+): string {
+  if (providerId === 'password' || uid.includes('@')) {
+    return sanitizeEmail(secret, uid);
+  }
+  if (providerId === 'phone') {
+    return sanitizePhone(secret, uid);
+  }
+  return uid;
+}
+
 export function sanitizeUser(
   user: UserRecord,
   secret: string
@@ -28,7 +42,7 @@ export function sanitizeUser(
     providerIds: user.providerData.map((provider) => provider.providerId),
     providerSubjects: user.providerData.map((provider) => ({
       providerId: provider.providerId,
-      uid: provider.uid,
+      uid: sanitizeProviderSubjectUid(provider.providerId, provider.uid, secret),
     })),
   };
 }

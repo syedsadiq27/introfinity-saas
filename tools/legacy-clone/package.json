@@ -7,6 +7,7 @@
     "extract": "tsx src/cli.ts extract",
     "load": "tsx src/cli.ts load",
     "verify": "tsx src/cli.ts verify",
+    "rehearse": "tsx src/cli.ts rehearse",
     "test": "tsx --test src/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
