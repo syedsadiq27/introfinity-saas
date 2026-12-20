@@ -3,6 +3,39 @@
 @source '../../../../packages/ui/src';
 
 @theme inline {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-sans: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-display-saas: var(--font-display-saas), ui-sans-serif, system-ui, sans-serif;
+  --font-display-gym: var(--font-display-gym), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, monospace;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+@keyframes kinetic-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-kinetic-marquee {
+  display: flex;
+  width: max-content;
+  animation: kinetic-marquee 34s linear infinite;
+}
+
+.animate-kinetic-marquee:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-kinetic-marquee {
+    animation: none;
+  }
 }

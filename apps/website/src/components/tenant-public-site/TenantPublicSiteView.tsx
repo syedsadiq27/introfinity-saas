@@ -2,650 +2,833 @@
 
 import * as React from 'react';
 import {
+  AnimatePresence,
+  motion,
+  useReducedMotion,
+  useScroll,
+  useTransform,
+} from 'motion/react';
+import {
   ArrowUpRight,
-  Check,
   Clock,
-  Dumbbell,
-  ExternalLink,
+  Expand,
   Mail,
   MapPin,
+  Menu,
   MessageCircle,
   Phone,
-  Sparkles,
+  X,
 } from 'lucide-react';
+import { GymPublicSections } from '@/components/gym-public-sections';
+import { TenantInquiryForm } from '@/components/tenant-inquiry-form';
 import {
-  formatMinorMoney,
   resolvePublicMediaUrl,
   type PublicGymSectionData,
   type PublicWebsiteSite,
 } from '@/lib/public-api';
-import { TenantInquiryForm } from '@/components/tenant-inquiry-form';
 
 interface TenantPublicSiteViewProps {
   site: PublicWebsiteSite;
 }
 
 function getInitials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) {
+    return 'GC';
+  }
+  return parts
     .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? '')
+    .map((p) => p[0]?.toUpperCase() ?? '')
     .join('');
 }
 
+function sanitizeWhatsappDigits(phone: string | null): string | null {
+  if (!phone) {
+    return null;
+  }
+  const digits = phone.replace(/[^\d]/g, '');
+  return digits.length >= 7 ? digits : null;
+}
+
 export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
-  const [selectedService, setSelectedService] = React.useState<
-    string | undefined
-  >(undefined);
+  const prefersReducedMotion = useReducedMotion();
+  const heroRef = React.useRef<HTMLElement>(null);
+  const { scrollYProgress } = useScroll({
+    target: heroRef,
+    offset: ['start start', 'end start'],
+  });
+  const heroImageY = useTransform(scrollYProgress, [0, 1], ['0%', '18%']);
+  const heroImageScale = useTransform(scrollYProgress, [0, 1], [1.02, 1.12]);
 
-  const gymSection = site.productSections.find((s) => s.productKey === 'gym');
-  const gymData = gymSection
-    ? (gymSection.data as unknown as PublicGymSectionData)
-    : null;
+  const [selectedInterest, setSelectedInterest] = React.useState<string>('');
+  const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const [activeBranchId, setActiveBranchId] = React.useState<string>(
+    site.branches[0]?.branchId ?? ''
+  );
+  const [lightboxUrl, setLightboxUrl] = React.useState<string | null>(null);
 
-  const logoSrc = resolvePublicMediaUrl(site.branding.logoUrl);
-  const heroSrc = resolvePublicMediaUrl(site.branding.heroImageUrl);
-  const gallerySrcs = site.branding.galleryImageUrls
-    .map((url) => resolvePublicMediaUrl(url))
+  const logoUrl = resolvePublicMediaUrl(site.branding.logoUrl);
+  const heroUrl = resolvePublicMediaUrl(site.branding.heroImageUrl);
+  const galleryUrls = site.branding.galleryImageUrls
+    .map((u) => resolvePublicMediaUrl(u))
     .filter((u): u is string => Boolean(u));
 
+  const gymSection = site.productSections.find(
+    (section) => section.productKey === 'gym'
+  );
+  const gymData = (gymSection?.data ?? null) as PublicGymSectionData | null;
+
   const serviceOptions = React.useMemo(() => {
-    const items: string[] = [];
-    if (gymData) {
+    const list: string[] = [];
+    if (gymData?.plans) {
       for (const plan of gymData.plans) {
-        items.push(`${plan.name} (${plan.durationMonths} mo)`);
+        list.push(`${plan.name} (${plan.durationMonths} mo)`);
       }
+    }
+    if (gymData?.services) {
       for (const svc of gymData.services) {
-        if (!items.includes(svc)) {
-          items.push(svc);
+        if (!list.includes(svc)) {
+          list.push(svc);
         }
       }
     }
-    return items;
+    return list;
   }, [gymData]);
+
+  const whatsappDigits = sanitizeWhatsappDigits(site.contact.whatsappNumber);
+  const whatsappUrl = whatsappDigits
+    ? `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
+        `Hi ${site.branding.displayName}, I'd like to book a visit or ask about memberships.`
+      )}`
+    : null;
 
   const primaryColor = site.branding.primaryColor || '#0f172a';
   const accentColor = site.branding.accentColor || '#059669';
 
-  const hasContactDetails = Boolean(
-    site.contact.phone ||
-      site.contact.email ||
-      site.contact.whatsappNumber ||
-      site.contact.address
-  );
+  const activeBranch =
+    site.branches.find((b) => b.branchId === activeBranchId) ??
+    site.branches[0] ??
+    null;
 
-  function handleSelectPlanForInquiry(label: string) {
-    setSelectedService(label);
-    const target = document.getElementById('inquire');
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  function jumpToInquiry(serviceLabel: string) {
+    setSelectedInterest(serviceLabel);
+    const el = document.getElementById('contact');
+    if (el) {
+      el.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
     }
   }
 
+  const navLinks = [
+    ...(galleryUrls.length > 0
+      ? [{ href: '#spaces', label: 'Spaces' }]
+      : []),
+    ...(gymData?.facilities.length || gymData?.services.length
+      ? [{ href: '#training', label: 'Training' }]
+      : []),
+    ...(gymData?.showPlans && (gymData.plans?.length ?? 0) > 0
+      ? [{ href: '#memberships', label: 'Memberships' }]
+      : []),
+    ...(site.branches.length > 0
+      ? [{ href: '#locations', label: 'Locations' }]
+      : []),
+    ...(site.features.showInquiryForm
+      ? [{ href: '#contact', label: 'Contact' }]
+      : []),
+  ];
+
   return (
-    <div className="min-h-screen bg-[#fafaf8] text-slate-900">
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#f6f4ef] pb-20 text-[#111214] md:pb-0">
+      <header className="fixed inset-x-0 top-0 z-40 border-b border-white/10 bg-[#0d0f12]/80 text-white backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <a href="#top" className="flex min-w-0 items-center gap-3">
-            {logoSrc ? (
+            {logoUrl ? (
               <img
-                src={logoSrc}
+                src={logoUrl}
                 alt={`${site.branding.displayName} logo`}
-                className="h-9 w-9 shrink-0 rounded-xl border border-slate-200 object-cover"
+                className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-white/20"
               />
             ) : (
               <span
-                style={{ backgroundColor: primaryColor }}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold tracking-wider text-white"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-[family-name:var(--font-display-gym)] text-base font-extrabold tracking-wider text-white"
+                style={{ backgroundColor: accentColor }}
               >
                 {getInitials(site.branding.displayName)}
               </span>
             )}
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold tracking-tight text-slate-950">
-                {site.branding.displayName}
-              </p>
-              {site.branding.tagline ? (
-                <p className="hidden truncate text-[11px] text-slate-500 sm:block">
-                  {site.branding.tagline}
-                </p>
-              ) : null}
-            </div>
+            <span className="truncate font-[family-name:var(--font-display-gym)] text-xl font-extrabold uppercase tracking-wider text-white">
+              {site.branding.displayName}
+            </span>
           </a>
 
           <nav
             aria-label="Site navigation"
-            className="hidden items-center gap-6 text-xs font-medium text-slate-600 md:flex"
+            className="hidden items-center gap-6 whitespace-nowrap text-xs font-semibold uppercase tracking-[0.14em] text-white/75 lg:flex"
           >
-            {gymData && gymData.plans.length > 0 ? (
-              <a href="#memberships" className="hover:text-slate-950">
-                Memberships
+            {navLinks.map((item) => (
+              <a
+                key={item.href}
+                href={item.href}
+                className="transition-colors hover:text-white"
+              >
+                {item.label}
               </a>
-            ) : null}
-            {gymData &&
-            (gymData.facilities.length > 0 || gymData.services.length > 0) ? (
-              <a href="#facilities" className="hover:text-slate-950">
-                Facilities
-              </a>
-            ) : null}
-            {site.branches.length > 0 ? (
-              <a href="#locations" className="hover:text-slate-950">
-                Locations
-              </a>
-            ) : null}
-            <a href="#inquire" className="hover:text-slate-950">
-              Contact
-            </a>
+            ))}
           </nav>
 
-          {site.features.showInquiryForm || hasContactDetails ? (
-            <a
-              href="#inquire"
-              style={{ backgroundColor: accentColor }}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-opacity hover:opacity-95"
+          <div className="flex items-center gap-2">
+            {whatsappUrl ? (
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hidden h-9 items-center gap-1.5 rounded-full border border-white/20 px-4 text-xs font-semibold text-white transition-colors hover:border-white/50 sm:inline-flex"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                WhatsApp
+              </a>
+            ) : null}
+
+            {site.features.showInquiryForm ? (
+              <a
+                href="#contact"
+                className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-xs font-bold uppercase tracking-wider text-white transition-opacity hover:opacity-90 sm:inline-flex"
+                style={{ backgroundColor: accentColor }}
+              >
+                {site.contact.inquiryCtaLabel}
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </a>
+            ) : null}
+
+            <button
+              type="button"
+              aria-label="Toggle navigation menu"
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 text-white lg:hidden"
             >
-              {site.contact.inquiryCtaLabel}
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </a>
-          ) : null}
+              {mobileMenuOpen ? (
+                <X className="h-4 w-4" />
+              ) : (
+                <Menu className="h-4 w-4" />
+              )}
+            </button>
+          </div>
         </div>
+
+        <AnimatePresence>
+          {mobileMenuOpen ? (
+            <motion.nav
+              initial={prefersReducedMotion ? false : { opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0, y: -8 }}
+              transition={{ duration: 0.2 }}
+              aria-label="Mobile navigation"
+              className="border-t border-white/10 bg-[#0d0f12] px-4 py-4 md:hidden"
+            >
+              <div className="flex flex-col gap-3">
+                {navLinks.map((item) => (
+                  <a
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="py-1.5 font-[family-name:var(--font-display-gym)] text-xl font-bold uppercase tracking-wider text-white/90"
+                  >
+                    {item.label}
+                  </a>
+                ))}
+              </div>
+            </motion.nav>
+          ) : null}
+        </AnimatePresence>
       </header>
 
       <main id="top">
         <section
+          ref={heroRef}
+          className="relative flex min-h-[86svh] items-end overflow-hidden pt-24 pb-14 text-white sm:pb-20"
           style={{ backgroundColor: primaryColor }}
-          className="relative overflow-hidden text-white"
         >
-          <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-14 sm:px-6 sm:py-20 lg:grid-cols-12 lg:px-8">
-            <div className="space-y-6 lg:col-span-7">
+          {heroUrl ? (
+            <motion.div
+              style={
+                prefersReducedMotion
+                  ? undefined
+                  : { y: heroImageY, scale: heroImageScale }
+              }
+              className="pointer-events-none absolute inset-0"
+            >
+              <img
+                src={heroUrl}
+                alt={`${site.branding.displayName} training floor`}
+                className="h-full w-full object-cover"
+              />
+            </motion.div>
+          ) : (
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background: `radial-gradient(circle at 78% 22%, ${accentColor}44, transparent 52%), linear-gradient(135deg, ${primaryColor} 0%, #090b0f 100%)`,
+              }}
+            />
+          )}
+
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#090b0f] via-[#090b0f]/55 to-[#090b0f]/35" />
+
+          <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="max-w-4xl">
               {site.branches.length > 0 ? (
-                <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-medium text-white/90">
-                  <MapPin className="h-3.5 w-3.5" />
-                  {site.branches.length}{' '}
-                  {site.branches.length === 1 ? 'Location' : 'Locations'}
-                </div>
+                <motion.div
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.45 }}
+                  className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.22em] text-white/85"
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: accentColor }}
+                  />
+                  {site.branches.map((b) => b.name).join(' · ')}
+                </motion.div>
               ) : null}
 
-              <h1 className="text-3xl font-bold tracking-tight text-white sm:text-5xl sm:leading-[1.1]">
-                {site.branding.displayName}
+              <h1 className="mt-4 overflow-hidden font-[family-name:var(--font-display-gym)] text-[clamp(3.3rem,9vw,7.4rem)] font-extrabold uppercase leading-[0.88] tracking-[-0.02em] text-white">
+                <motion.span
+                  className="block"
+                  initial={
+                    prefersReducedMotion ? false : { y: '105%', opacity: 0 }
+                  }
+                  animate={{ y: '0%', opacity: 1 }}
+                  transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  {site.branding.displayName}
+                </motion.span>
               </h1>
 
               {site.branding.tagline ? (
-                <p className="text-lg font-medium text-white/85 sm:text-xl">
+                <motion.p
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: 0.55,
+                    delay: 0.16,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className="mt-5 max-w-2xl text-lg font-medium leading-snug text-white/90 sm:text-2xl"
+                >
                   {site.branding.tagline}
-                </p>
+                </motion.p>
               ) : null}
 
               {site.branding.description ? (
-                <p className="max-w-2xl text-sm leading-relaxed text-white/75 sm:text-base">
+                <motion.p
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: 0.55,
+                    delay: 0.24,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className="mt-4 max-w-xl text-sm leading-relaxed text-white/75 sm:text-base"
+                >
                   {site.branding.description}
-                </p>
+                </motion.p>
               ) : null}
 
-              <div className="flex flex-wrap items-center gap-3 pt-2">
+              <motion.div
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: 0.55,
+                  delay: 0.32,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="mt-9 flex flex-wrap items-center gap-3.5"
+              >
                 {site.features.showInquiryForm ? (
                   <a
-                    href="#inquire"
+                    href="#contact"
+                    className="inline-flex h-13 items-center gap-2 rounded-full px-7 text-sm font-bold uppercase tracking-wider text-white transition-transform duration-200 hover:-translate-y-0.5"
                     style={{ backgroundColor: accentColor }}
-                    className="inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-white shadow-md transition-opacity hover:opacity-95"
                   >
                     {site.contact.inquiryCtaLabel}
                     <ArrowUpRight className="h-4 w-4" />
                   </a>
                 ) : null}
-                {gymData && gymData.plans.length > 0 ? (
+
+                {whatsappUrl ? (
+                  <a
+                    href={whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-13 items-center gap-2 rounded-full border border-white/25 bg-white/10 px-6 text-sm font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white/20"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    Chat on WhatsApp
+                  </a>
+                ) : null}
+
+                {gymData?.showPlans && (gymData.plans?.length ?? 0) > 0 ? (
                   <a
                     href="#memberships"
-                    className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-white/15"
+                    className="inline-flex h-13 items-center gap-2 rounded-full px-5 text-sm font-semibold text-white/85 underline underline-offset-4 transition-colors hover:text-white"
                   >
-                    Explore Memberships
+                    View Memberships
                   </a>
                 ) : null}
-                {site.branches.length > 0 ? (
-                  <a
-                    href="#locations"
-                    className="inline-flex items-center gap-2 rounded-xl border border-white/20 px-4 py-3 text-sm font-medium text-white/90 transition-colors hover:bg-white/10"
-                  >
-                    View Locations
-                  </a>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="lg:col-span-5">
-              {heroSrc ? (
-                <div className="overflow-hidden rounded-2xl border border-white/15 bg-white/5 shadow-2xl">
-                  <img
-                    src={heroSrc}
-                    alt={`${site.branding.displayName} facility`}
-                    className="aspect-[4/3] w-full object-cover"
-                  />
-                </div>
-              ) : (
-                <div className="rounded-2xl border border-white/15 bg-white/[0.06] p-6 backdrop-blur-sm">
-                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/70">
-                    <Dumbbell className="h-4 w-4" />
-                    At a Glance
-                  </div>
-                  <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl border border-white/10 bg-white/[0.06] p-4">
-                      <p className="text-2xl font-bold text-white">
-                        {site.branches.length || 1}
-                      </p>
-                      <p className="mt-1 text-xs text-white/70">
-                        Active {site.branches.length === 1 ? 'Branch' : 'Branches'}
-                      </p>
-                    </div>
-                    {gymData && gymData.plans.length > 0 ? (
-                      <div className="rounded-xl border border-white/10 bg-white/[0.06] p-4">
-                        <p className="text-2xl font-bold text-white">
-                          {gymData.plans.length}
-                        </p>
-                        <p className="mt-1 text-xs text-white/70">
-                          Membership Plans
-                        </p>
-                      </div>
-                    ) : null}
-                  </div>
-                  {site.contact.phone || site.contact.address ? (
-                    <div className="mt-4 space-y-2 border-t border-white/10 pt-4 text-xs text-white/80">
-                      {site.contact.phone ? (
-                        <p className="flex items-center gap-2">
-                          <Phone className="h-3.5 w-3.5 shrink-0" />
-                          {site.contact.phone}
-                        </p>
-                      ) : null}
-                      {site.contact.address ? (
-                        <p className="flex items-center gap-2">
-                          <MapPin className="h-3.5 w-3.5 shrink-0" />
-                          {site.contact.address}
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              )}
+              </motion.div>
             </div>
           </div>
         </section>
 
         {site.highlights.length > 0 ? (
-          <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {site.highlights.map((item, idx) => (
-                <div
-                  key={`${item.title}-${idx}`}
-                  className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs"
-                >
-                  <div
-                    style={{ backgroundColor: `${accentColor}15`, color: accentColor }}
-                    className="mb-3 inline-flex h-8 w-8 items-center justify-center rounded-lg"
+          <section className="border-b border-[#111214]/10 bg-[#f6f4ef] py-16 sm:py-24">
+            <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+              <div className="grid gap-10 md:grid-cols-3">
+                {site.highlights.map((item, idx) => (
+                  <motion.div
+                    key={`${item.title}-${idx}`}
+                    initial={
+                      prefersReducedMotion ? false : { opacity: 0, y: 20 }
+                    }
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 0.3 }}
+                    transition={{
+                      duration: 0.45,
+                      delay: idx * 0.08,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className="border-t-2 border-[#111214]/15 pt-6"
                   >
-                    <Sparkles className="h-4 w-4" />
-                  </div>
-                  <h2 className="text-base font-semibold text-slate-950">
-                    {item.title}
-                  </h2>
-                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-                    {item.description}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </section>
-        ) : null}
-
-        {gallerySrcs.length > 0 ? (
-          <section className="mx-auto max-w-6xl px-4 pb-12 sm:px-6 lg:px-8">
-            <div className="grid gap-4 sm:grid-cols-3">
-              {gallerySrcs.map((src, idx) => (
-                <div
-                  key={src}
-                  className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
-                >
-                  <img
-                    src={src}
-                    alt={`${site.branding.displayName} gallery ${idx + 1}`}
-                    className="aspect-[16/10] w-full object-cover"
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
-        ) : null}
-
-        {gymData &&
-        (gymData.facilities.length > 0 || gymData.services.length > 0) ? (
-          <section
-            id="facilities"
-            className="border-y border-slate-200/80 bg-white py-16"
-          >
-            <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-              <div className="max-w-2xl">
-                <p
-                  style={{ color: accentColor }}
-                  className="text-xs font-semibold uppercase tracking-widest"
-                >
-                  Training Environment
-                </p>
-                <h2 className="mt-2 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
-                  {gymSection?.subtitle || 'Facilities & Training Services'}
-                </h2>
-              </div>
-
-              <div className="mt-8 grid gap-6 lg:grid-cols-2">
-                {gymData.facilities.length > 0 ? (
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6">
-                    <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">
-                      Facilities & Zones
-                    </h3>
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      {gymData.facilities.map((facility) => (
-                        <span
-                          key={facility}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-800"
-                        >
-                          <Check
-                            style={{ color: accentColor }}
-                            className="h-3.5 w-3.5"
-                          />
-                          {facility}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
-                {gymData.services.length > 0 ? (
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6">
-                    <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500">
-                      Programs & Services
-                    </h3>
-                    <ul className="mt-4 grid gap-2.5 sm:grid-cols-2">
-                      {gymData.services.map((service) => (
-                        <li
-                          key={service}
-                          className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800"
-                        >
-                          <Dumbbell
-                            style={{ color: accentColor }}
-                            className="h-4 w-4 shrink-0"
-                          />
-                          <span>{service}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          </section>
-        ) : null}
-
-        {gymData && gymData.plans.length > 0 ? (
-          <section
-            id="memberships"
-            className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8"
-          >
-            <div className="max-w-2xl">
-              <p
-                style={{ color: accentColor }}
-                className="text-xs font-semibold uppercase tracking-widest"
-              >
-                Membership Plans
-              </p>
-              <h2 className="mt-2 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
-                Choose the plan that fits your routine
-              </h2>
-            </div>
-
-            <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {gymData.plans.map((plan) => (
-                <article
-                  key={plan.planId}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs transition-shadow hover:shadow-md"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                        {plan.durationMonths}{' '}
-                        {plan.durationMonths === 1 ? 'Month' : 'Months'}
-                      </span>
-                      {plan.branchName ? (
-                        <span className="truncate text-xs text-slate-500">
-                          {plan.branchName}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-slate-500">
-                          All branches
-                        </span>
-                      )}
-                    </div>
-
-                    <h3 className="mt-4 text-lg font-semibold text-slate-950">
-                      {plan.name}
-                    </h3>
-                    {plan.description ? (
-                      <p className="mt-1.5 text-sm text-slate-600">
-                        {plan.description}
-                      </p>
-                    ) : null}
-
-                    <div className="mt-5 border-y border-slate-100 py-4">
-                      {plan.priceVisible && plan.priceMinor !== null ? (
-                        <p className="text-2xl font-bold tracking-tight text-slate-950">
-                          {formatMinorMoney(plan.priceMinor, plan.currency)}
-                        </p>
-                      ) : (
-                        <p className="text-sm font-semibold text-slate-700">
-                          Contact us for membership pricing
-                        </p>
-                      )}
-                    </div>
-
-                    {plan.features.length > 0 ? (
-                      <ul className="mt-4 space-y-2 text-sm text-slate-600">
-                        {plan.features.map((feat) => (
-                          <li key={feat} className="flex items-start gap-2">
-                            <Check
-                              style={{ color: accentColor }}
-                              className="mt-0.5 h-4 w-4 shrink-0"
-                            />
-                            <span>{feat}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-
-                  {site.features.showInquiryForm ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleSelectPlanForInquiry(
-                          `${plan.name} (${plan.durationMonths} mo)`
-                        )
-                      }
-                      style={{ borderColor: accentColor, color: accentColor }}
-                      className="mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-semibold transition-colors hover:bg-slate-50"
+                    <span
+                      className="font-[family-name:var(--font-mono)] text-xs font-bold tracking-widest"
+                      style={{ color: accentColor }}
                     >
-                      Inquire about {plan.name}
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    </button>
-                  ) : null}
-                </article>
-              ))}
-            </div>
-          </section>
-        ) : null}
-
-        {site.branches.length > 0 ? (
-          <section
-            id="locations"
-            className="border-t border-slate-200/80 bg-white py-16"
-          >
-            <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-              <div className="max-w-2xl">
-                <p
-                  style={{ color: accentColor }}
-                  className="text-xs font-semibold uppercase tracking-widest"
-                >
-                  Branches & Hours
-                </p>
-                <h2 className="mt-2 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
-                  Visit a location near you
-                </h2>
-              </div>
-
-              <div className="mt-8 grid gap-5 md:grid-cols-2">
-                {site.branches.map((branch) => (
-                  <div
-                    key={branch.branchId}
-                    className="rounded-2xl border border-slate-200 bg-[#fafaf8] p-6"
-                  >
-                    <h3 className="text-lg font-semibold text-slate-950">
-                      {branch.name}
-                    </h3>
-                    {branch.publicDescription ? (
-                      <p className="mt-1.5 text-sm text-slate-600">
-                        {branch.publicDescription}
-                      </p>
-                    ) : null}
-
-                    <dl className="mt-4 space-y-2.5 text-sm text-slate-700">
-                      {branch.location ? (
-                        <div className="flex items-start gap-2.5">
-                          <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-                          <span>{branch.location}</span>
-                        </div>
-                      ) : null}
-                      {branch.businessHours ? (
-                        <div className="flex items-start gap-2.5">
-                          <Clock className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-                          <span>{branch.businessHours}</span>
-                        </div>
-                      ) : null}
-                      {branch.phone ? (
-                        <div className="flex items-start gap-2.5">
-                          <Phone className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-                          <a
-                            href={`tel:${branch.phone}`}
-                            className="hover:underline"
-                          >
-                            {branch.phone}
-                          </a>
-                        </div>
-                      ) : null}
-                    </dl>
-
-                    {branch.mapUrl ? (
-                      <a
-                        href={branch.mapUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{ color: accentColor }}
-                        className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
-                      >
-                        Open directions
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                    ) : null}
-                  </div>
+                      0{idx + 1}
+                    </span>
+                    <h2 className="mt-3 font-[family-name:var(--font-display-gym)] text-2xl font-extrabold uppercase tracking-tight text-[#111214] sm:text-3xl">
+                      {item.title}
+                    </h2>
+                    <p className="mt-2.5 text-sm leading-relaxed text-[#45474c]">
+                      {item.description}
+                    </p>
+                  </motion.div>
                 ))}
               </div>
             </div>
           </section>
         ) : null}
 
-        {site.features.showInquiryForm || hasContactDetails ? (
+        {galleryUrls.length > 0 ? (
           <section
-            id="inquire"
-            className="border-t border-slate-200/80 bg-[#fafaf8] py-16"
+            id="spaces"
+            className="bg-[#0d0f12] py-20 text-white sm:py-28"
           >
-            <div className="mx-auto grid max-w-6xl gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
-              <div className="space-y-5 lg:col-span-5">
-                <p
-                  style={{ color: accentColor }}
-                  className="text-xs font-semibold uppercase tracking-widest"
-                >
-                  Get in Touch
+            <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+              <div className="flex flex-wrap items-end justify-between gap-6">
+                <div>
+                  <p
+                    className="text-xs font-bold uppercase tracking-[0.2em]"
+                    style={{ color: accentColor }}
+                  >
+                    Inside The Club
+                  </p>
+                  <h2 className="mt-3 font-[family-name:var(--font-display-gym)] text-4xl font-extrabold uppercase leading-[0.94] text-white sm:text-6xl">
+                    Designed to make you want to show up.
+                  </h2>
+                </div>
+                <p className="max-w-sm text-sm text-white/60">
+                  Select any photo to inspect our training floors, recovery
+                  zones, and conditioning spaces.
                 </p>
-                <h2 className="text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
-                  Start your membership or book a visit
-                </h2>
-                <p className="text-sm leading-relaxed text-slate-600">
-                  Leave your contact details and preferred location. Our team
-                  will get back to you with schedule availability and next
-                  steps.
-                </p>
+              </div>
 
-                {hasContactDetails ? (
-                  <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-700">
+              <div className="mt-12 grid gap-5 md:grid-cols-12">
+                {galleryUrls.map((url, idx) => {
+                  const spanClass =
+                    galleryUrls.length === 1
+                      ? 'md:col-span-12 aspect-[16/9]'
+                      : idx === 0 && galleryUrls.length === 3
+                        ? 'md:col-span-7 aspect-[16/11]'
+                        : idx === 1 && galleryUrls.length === 3
+                          ? 'md:col-span-5 aspect-[16/11]'
+                          : 'md:col-span-12 aspect-[21/9]';
+
+                  return (
+                    <motion.button
+                      key={`${url}-${idx}`}
+                      type="button"
+                      onClick={() => setLightboxUrl(url)}
+                      initial={
+                        prefersReducedMotion ? false : { opacity: 0, y: 20 }
+                      }
+                      whileInView={{ opacity: 1, y: 0 }}
+                      viewport={{ once: true, amount: 0.25 }}
+                      transition={{ duration: 0.5, delay: idx * 0.08 }}
+                      className={`group relative overflow-hidden rounded-[22px] bg-white/5 text-left ${spanClass}`}
+                    >
+                      <img
+                        src={url}
+                        alt={`${site.branding.displayName} facility space ${idx + 1}`}
+                        className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent opacity-70 transition-opacity group-hover:opacity-90" />
+                      <span className="absolute right-4 bottom-4 inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-transform group-hover:scale-105">
+                        <Expand className="h-4 w-4" />
+                      </span>
+                    </motion.button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {gymData ? (
+          <GymPublicSections
+            gymData={gymData}
+            subtitle={gymSection?.subtitle ?? null}
+            accentColor={accentColor}
+            primaryColor={primaryColor}
+            showPricing={site.features.showPricing}
+            onSelectInterest={jumpToInquiry}
+          />
+        ) : null}
+
+        {site.branches.length > 0 ? (
+          <section
+            id="locations"
+            className="border-b border-[#111214]/10 bg-[#f6f4ef] py-20 sm:py-28"
+          >
+            <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+              <div className="grid gap-12 lg:grid-cols-12">
+                <div className="lg:col-span-5">
+                  <p
+                    className="text-xs font-bold uppercase tracking-[0.2em]"
+                    style={{ color: accentColor }}
+                  >
+                    Locations &amp; Hours
+                  </p>
+                  <h2 className="mt-3 font-[family-name:var(--font-display-gym)] text-4xl font-extrabold uppercase leading-[0.94] text-[#111214] sm:text-6xl">
+                    Visit a club near you.
+                  </h2>
+
+                  {site.branches.length > 1 ? (
+                    <div className="mt-8 flex flex-wrap gap-2">
+                      {site.branches.map((branch) => {
+                        const selected =
+                          activeBranch?.branchId === branch.branchId;
+                        return (
+                          <button
+                            key={branch.branchId}
+                            type="button"
+                            onClick={() => setActiveBranchId(branch.branchId)}
+                            className={`rounded-full px-5 py-2.5 text-xs font-bold uppercase tracking-wider transition-colors ${
+                              selected
+                                ? 'text-white'
+                                : 'border border-[#111214]/15 bg-white text-[#111214] hover:border-[#111214]'
+                            }`}
+                            style={
+                              selected
+                                ? { backgroundColor: primaryColor }
+                                : undefined
+                            }
+                          >
+                            {branch.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="lg:col-span-7">
+                  {activeBranch ? (
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={activeBranch.branchId}
+                        initial={
+                          prefersReducedMotion ? false : { opacity: 0, y: 12 }
+                        }
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={
+                          prefersReducedMotion ? undefined : { opacity: 0, y: -12 }
+                        }
+                        transition={{ duration: 0.25 }}
+                        className="rounded-[26px] bg-white p-7 shadow-[0_24px_70px_-36px_rgba(17,18,20,0.2)] sm:p-9"
+                      >
+                        <h3 className="font-[family-name:var(--font-display-gym)] text-3xl font-extrabold uppercase tracking-tight text-[#111214] sm:text-4xl">
+                          {activeBranch.name}
+                        </h3>
+                        {activeBranch.publicDescription ? (
+                          <p className="mt-3 text-sm leading-relaxed text-[#45474c] sm:text-base">
+                            {activeBranch.publicDescription}
+                          </p>
+                        ) : null}
+
+                        <dl className="mt-7 divide-y divide-[#111214]/10 text-sm">
+                          {activeBranch.location ? (
+                            <div className="flex items-start gap-3 py-4">
+                              <MapPin
+                                className="mt-0.5 h-4 w-4 shrink-0"
+                                style={{ color: accentColor }}
+                              />
+                              <div>
+                                <dt className="text-[11px] font-semibold uppercase tracking-wider text-[#5c5f66]">
+                                  Address
+                                </dt>
+                                <dd className="mt-0.5 font-medium text-[#111214]">
+                                  {activeBranch.location}
+                                </dd>
+                              </div>
+                            </div>
+                          ) : null}
+
+                          {activeBranch.businessHours ? (
+                            <div className="flex items-start gap-3 py-4">
+                              <Clock
+                                className="mt-0.5 h-4 w-4 shrink-0"
+                                style={{ color: accentColor }}
+                              />
+                              <div>
+                                <dt className="text-[11px] font-semibold uppercase tracking-wider text-[#5c5f66]">
+                                  Opening Hours
+                                </dt>
+                                <dd className="mt-0.5 font-medium text-[#111214]">
+                                  {activeBranch.businessHours}
+                                </dd>
+                              </div>
+                            </div>
+                          ) : null}
+
+                          {activeBranch.phone ? (
+                            <div className="flex items-start gap-3 py-4">
+                              <Phone
+                                className="mt-0.5 h-4 w-4 shrink-0"
+                                style={{ color: accentColor }}
+                              />
+                              <div>
+                                <dt className="text-[11px] font-semibold uppercase tracking-wider text-[#5c5f66]">
+                                  Front Desk
+                                </dt>
+                                <dd className="mt-0.5 font-medium text-[#111214]">
+                                  <a
+                                    href={`tel:${activeBranch.phone}`}
+                                    className="hover:underline"
+                                  >
+                                    {activeBranch.phone}
+                                  </a>
+                                </dd>
+                              </div>
+                            </div>
+                          ) : null}
+                        </dl>
+
+                        <div className="mt-6 flex flex-wrap items-center gap-3">
+                          {activeBranch.mapUrl ? (
+                            <a
+                              href={activeBranch.mapUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex h-11 items-center gap-2 rounded-full border border-[#111214]/20 px-5 text-xs font-bold uppercase tracking-wider text-[#111214] transition-colors hover:border-[#111214]"
+                            >
+                              Get Directions
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            </a>
+                          ) : null}
+                          {site.features.showInquiryForm ? (
+                            <a
+                              href="#contact"
+                              className="inline-flex h-11 items-center gap-2 rounded-full px-5 text-xs font-bold uppercase tracking-wider text-white"
+                              style={{ backgroundColor: accentColor }}
+                            >
+                              Book Visit at {activeBranch.name}
+                            </a>
+                          ) : null}
+                        </div>
+                      </motion.div>
+                    </AnimatePresence>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {site.features.showInquiryForm ? (
+          <section id="contact" className="bg-[#f6f4ef] py-20 sm:py-28">
+            <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+              <div className="grid items-start gap-12 lg:grid-cols-12">
+                <div className="lg:col-span-5">
+                  <p
+                    className="text-xs font-bold uppercase tracking-[0.2em]"
+                    style={{ color: accentColor }}
+                  >
+                    Start Today
+                  </p>
+                  <h2 className="mt-3 font-[family-name:var(--font-display-gym)] text-4xl font-extrabold uppercase leading-[0.94] text-[#111214] sm:text-6xl">
+                    Book a visit or ask our coaches.
+                  </h2>
+                  <p className="mt-4 text-sm leading-relaxed text-[#45474c] sm:text-base">
+                    Leave your details and preferred location. Our front desk
+                    will confirm your tour window and answer any membership
+                    questions.
+                  </p>
+
+                  <div className="mt-8 space-y-3 text-sm text-[#2d3035]">
                     {site.contact.phone ? (
-                      <div className="flex items-center gap-3">
-                        <Phone className="h-4 w-4 text-slate-400" />
-                        <a
-                          href={`tel:${site.contact.phone}`}
-                          className="font-medium hover:underline"
-                        >
-                          {site.contact.phone}
-                        </a>
-                      </div>
-                    ) : null}
-                    {site.contact.whatsappNumber ? (
-                      <div className="flex items-center gap-3">
-                        <MessageCircle className="h-4 w-4 text-emerald-600" />
-                        <span>WhatsApp: {site.contact.whatsappNumber}</span>
-                      </div>
+                      <a
+                        href={`tel:${site.contact.phone}`}
+                        className="flex items-center gap-3 font-medium hover:underline"
+                      >
+                        <Phone
+                          className="h-4 w-4 shrink-0"
+                          style={{ color: accentColor }}
+                        />
+                        {site.contact.phone}
+                      </a>
                     ) : null}
                     {site.contact.email ? (
-                      <div className="flex items-center gap-3">
-                        <Mail className="h-4 w-4 text-slate-400" />
-                        <a
-                          href={`mailto:${site.contact.email}`}
-                          className="font-medium hover:underline"
-                        >
-                          {site.contact.email}
-                        </a>
-                      </div>
+                      <a
+                        href={`mailto:${site.contact.email}`}
+                        className="flex items-center gap-3 font-medium hover:underline"
+                      >
+                        <Mail
+                          className="h-4 w-4 shrink-0"
+                          style={{ color: accentColor }}
+                        />
+                        {site.contact.email}
+                      </a>
                     ) : null}
                     {site.contact.address ? (
                       <div className="flex items-start gap-3">
-                        <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                        <MapPin
+                          className="mt-0.5 h-4 w-4 shrink-0"
+                          style={{ color: accentColor }}
+                        />
                         <span>{site.contact.address}</span>
                       </div>
                     ) : null}
                   </div>
-                ) : null}
-              </div>
 
-              {site.features.showInquiryForm ? (
-                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 lg:col-span-7">
-                  <TenantInquiryForm
-                    tenantSlug={site.slug}
-                    businessName={site.branding.displayName}
-                    branches={site.branches}
-                    serviceOptions={serviceOptions}
-                    selectedService={selectedService}
-                    ctaLabel={site.contact.inquiryCtaLabel}
-                    accentColor={accentColor}
-                  />
+                  {whatsappUrl ? (
+                    <div className="mt-7">
+                      <a
+                        href={whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-12 items-center gap-2 rounded-full bg-[#111214] px-6 text-xs font-bold uppercase tracking-wider text-white transition-opacity hover:opacity-90"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        Message Us on WhatsApp
+                      </a>
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
+
+                <div className="lg:col-span-7">
+                  <div className="rounded-[28px] border border-[#111214]/10 bg-white p-6 shadow-[0_24px_70px_-36px_rgba(17,18,20,0.2)] sm:p-9">
+                    <TenantInquiryForm
+                      tenantSlug={site.slug}
+                      businessName={site.branding.displayName}
+                      ctaLabel={site.contact.inquiryCtaLabel}
+                      accentColor={accentColor}
+                      branches={site.branches}
+                      serviceOptions={serviceOptions}
+                      selectedService={selectedInterest}
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
         ) : null}
       </main>
 
-      <footer className="border-t border-slate-200 bg-white py-8">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 text-xs text-slate-500 sm:flex-row sm:px-6 lg:px-8">
-          <p className="font-medium text-slate-700">
-            {site.branding.displayName}
-          </p>
-          <p>Official public website</p>
+      <footer
+        className="border-t border-white/10 py-10 text-white/75"
+        style={{ backgroundColor: primaryColor }}
+      >
+        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 px-4 text-xs sm:flex-row sm:items-center sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3">
+            <span className="font-[family-name:var(--font-display-gym)] text-lg font-extrabold uppercase tracking-wider text-white">
+              {site.branding.displayName}
+            </span>
+            <span className="text-white/50">· Official Club Website</span>
+          </div>
+          {site.contact.address ? (
+            <span className="text-white/60">{site.contact.address}</span>
+          ) : null}
         </div>
       </footer>
+
+      <div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t border-white/10 bg-[#0d0f12]/95 px-4 py-3 backdrop-blur-md md:hidden">
+        {site.features.showInquiryForm ? (
+          <a
+            href="#contact"
+            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full text-xs font-bold uppercase tracking-wider text-white"
+            style={{ backgroundColor: accentColor }}
+          >
+            {site.contact.inquiryCtaLabel}
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </a>
+        ) : null}
+        {whatsappUrl ? (
+          <a
+            href={whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Chat on WhatsApp"
+            className="flex h-11 items-center justify-center gap-1.5 rounded-full border border-white/20 px-4 text-xs font-semibold text-white"
+          >
+            <MessageCircle className="h-4 w-4" />
+            WhatsApp
+          </a>
+        ) : site.contact.phone ? (
+          <a
+            href={`tel:${site.contact.phone}`}
+            aria-label="Call club"
+            className="flex h-11 items-center justify-center gap-1.5 rounded-full border border-white/20 px-4 text-xs font-semibold text-white"
+          >
+            <Phone className="h-4 w-4" />
+            Call
+          </a>
+        ) : null}
+      </div>
+
+      <AnimatePresence>
+        {lightboxUrl ? (
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Club facility photograph"
+            onClick={() => setLightboxUrl(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+          >
+            <button
+              type="button"
+              aria-label="Close photograph"
+              onClick={() => setLightboxUrl(null)}
+              className="absolute top-5 right-5 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <motion.img
+              initial={prefersReducedMotion ? false : { scale: 0.96 }}
+              animate={{ scale: 1 }}
+              exit={prefersReducedMotion ? undefined : { scale: 0.96 }}
+              src={lightboxUrl}
+              alt={`${site.branding.displayName} enlarged facility view`}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[86vh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+            />
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </div>
   );
 }

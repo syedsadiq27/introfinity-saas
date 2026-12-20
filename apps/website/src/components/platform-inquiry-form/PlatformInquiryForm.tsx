@@ -1,11 +1,11 @@
 'use client';
 
 import * as React from 'react';
-import { CheckCircle2, Send, ShieldCheck } from 'lucide-react';
 import { Button, Input, Select, Textarea } from '@saas/ui';
+import { ArrowRight, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { getBrowserApiBaseUrl } from '@/lib/public-api';
 
-type InquiryKind = 'demo_request' | 'migration' | 'contact';
+type InquiryKind = 'demo_request' | 'contact' | 'migration';
 
 export function PlatformInquiryForm() {
   const [kind, setKind] = React.useState<InquiryKind>('demo_request');
@@ -16,21 +16,17 @@ export function PlatformInquiryForm() {
   const [branchCount, setBranchCount] = React.useState('1');
   const [message, setMessage] = React.useState('');
   const [websiteTrap, setWebsiteTrap] = React.useState('');
+  const [loadedAt] = React.useState<number>(() => Date.now());
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [receipt, setReceipt] = React.useState<{
-    inquiryId: string;
-    receivedAt: string;
-  } | null>(null);
-  const mountedAtRef = React.useRef<number>(Date.now());
+  const [submittedId, setSubmittedId] = React.useState<string | null>(null);
 
-  async function handleSubmit(event: React.FormEvent) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setSubmitting(true);
 
     try {
-      const parsedBranches = Number.parseInt(branchCount, 10);
       const res = await fetch(
         `${getBrowserApiBaseUrl()}/v1/public/platform/inquiries`,
         {
@@ -41,77 +37,70 @@ export function PlatformInquiryForm() {
             fullName: fullName.trim(),
             businessName: businessName.trim(),
             email: email.trim(),
-            phone: phone.trim() || null,
-            branchCount:
-              Number.isFinite(parsedBranches) && parsedBranches > 0
-                ? parsedBranches
-                : null,
+            phone: phone.trim() ? phone.trim() : null,
+            branchCount: branchCount ? Number(branchCount) : null,
             message: message.trim(),
             websiteTrap,
-            submittedAfterMs: Math.max(1500, Date.now() - mountedAtRef.current),
+            submittedAfterMs: Math.max(0, Date.now() - loadedAt),
           }),
         }
       );
 
-      const payload = (await res.json().catch(() => null)) as {
+      const json = (await res.json().catch(() => ({}))) as {
         inquiryId?: string;
-        receivedAt?: string;
         error?: { message?: string };
-      } | null;
+      };
 
       if (!res.ok) {
         setError(
-          payload?.error?.message ??
-            'Unable to submit your request right now. Please check all fields and try again.'
+          json.error?.message ||
+            'Unable to submit your request right now. Please try again.'
         );
         return;
       }
 
-      setReceipt({
-        inquiryId: payload?.inquiryId ?? 'submitted',
-        receivedAt: payload?.receivedAt ?? new Date().toISOString(),
-      });
-      setFullName('');
-      setBusinessName('');
-      setEmail('');
-      setPhone('');
-      setBranchCount('1');
-      setMessage('');
+      setSubmittedId(json.inquiryId ?? 'received');
     } catch {
-      setError('Network error while submitting request. Please try again.');
+      setError('Network error while sending your inquiry. Please try again.');
     } finally {
       setSubmitting(false);
     }
   }
 
-  if (receipt) {
+  if (submittedId) {
     return (
-      <div
-        role="status"
-        className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-6 text-slate-900"
-      >
-        <div className="flex items-start gap-3">
-          <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600" />
-          <div className="space-y-2">
-            <h3 className="text-lg font-semibold text-slate-950">
-              Request received
+      <div className="rounded-[24px] bg-[#16332b] p-8 text-white">
+        <div className="flex items-start gap-4">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-400/20 text-emerald-300">
+            <CheckCircle2 className="h-5 w-5" />
+          </div>
+          <div className="space-y-2.5">
+            <h3 className="font-[family-name:var(--font-display-saas)] text-xl font-bold text-white">
+              We&apos;ve got your request
             </h3>
-            <p className="text-sm leading-relaxed text-slate-700">
-              Our onboarding team has logged your inquiry and will respond with
-              a tailored walkthrough and migration plan. Workspaces are
-              provisioned individually after a guided onboarding review.
+            <p className="text-sm leading-relaxed text-emerald-100/80">
+              Our onboarding specialist will reach out with times for a private
+              walkthrough tailored to your club&apos;s branches and member
+              workflow.
             </p>
-            <p className="font-mono text-xs text-slate-500">
-              Reference: {receipt.inquiryId}
+            <p className="font-[family-name:var(--font-mono)] text-xs text-emerald-300">
+              Reference: {submittedId}
             </p>
             <div className="pt-2">
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={() => setReceipt(null)}
+                onClick={() => {
+                  setSubmittedId(null);
+                  setFullName('');
+                  setBusinessName('');
+                  setEmail('');
+                  setPhone('');
+                  setMessage('');
+                }}
               >
-                Send another inquiry
+                Send another request
               </Button>
             </div>
           </div>
@@ -121,27 +110,27 @@ export function PlatformInquiryForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-      <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Inquiry type">
+    <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+      <div className="grid grid-cols-3 gap-2 rounded-full bg-[#f7f5f0] p-1">
         {(
           [
-            { id: 'demo_request', label: 'Book a Demo' },
-            { id: 'migration', label: 'Migration Review' },
-            { id: 'contact', label: 'General Contact' },
+            ['demo_request', 'Book a Demo'],
+            ['migration', 'Switch & Migrate'],
+            ['contact', 'Ask a Question'],
           ] as const
-        ).map((option) => (
+        ).map(([value, label]) => (
           <button
-            key={option.id}
+            key={value}
             type="button"
-            onClick={() => setKind(option.id)}
-            aria-pressed={kind === option.id}
-            className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition-colors ${
-              kind === option.id
-                ? 'border-slate-950 bg-slate-950 text-white'
-                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+            onClick={() => setKind(value)}
+            aria-pressed={kind === value}
+            className={`rounded-full px-3 py-2 text-xs font-semibold transition-all ${
+              kind === value
+                ? 'bg-[#111214] text-white shadow-xs'
+                : 'text-[#5c5f66] hover:text-[#111214]'
             }`}
           >
-            {option.label}
+            {label}
           </button>
         ))}
       </div>
@@ -149,28 +138,29 @@ export function PlatformInquiryForm() {
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <label
-            htmlFor="platform-inquiry-name"
-            className="text-xs font-medium text-slate-700"
+            htmlFor="platform-fullName"
+            className="text-xs font-semibold text-[#2d3035]"
           >
             Your name *
           </label>
           <Input
-            id="platform-inquiry-name"
+            id="platform-fullName"
             required
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
             placeholder="Alex Rivera"
           />
         </div>
+
         <div className="space-y-1.5">
           <label
-            htmlFor="platform-inquiry-business"
-            className="text-xs font-medium text-slate-700"
+            htmlFor="platform-businessName"
+            className="text-xs font-semibold text-[#2d3035]"
           >
-            Business / gym name *
+            Gym or club name *
           </label>
           <Input
-            id="platform-inquiry-business"
+            id="platform-businessName"
             required
             value={businessName}
             onChange={(e) => setBusinessName(e.target.value)}
@@ -179,16 +169,16 @@ export function PlatformInquiryForm() {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <div className="space-y-1.5 sm:col-span-1">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
           <label
-            htmlFor="platform-inquiry-email"
-            className="text-xs font-medium text-slate-700"
+            htmlFor="platform-email"
+            className="text-xs font-semibold text-[#2d3035]"
           >
             Work email *
           </label>
           <Input
-            id="platform-inquiry-email"
+            id="platform-email"
             type="email"
             required
             value={email}
@@ -196,62 +186,64 @@ export function PlatformInquiryForm() {
             placeholder="alex@apexclub.com"
           />
         </div>
-        <div className="space-y-1.5 sm:col-span-1">
+
+        <div className="space-y-1.5">
           <label
-            htmlFor="platform-inquiry-phone"
-            className="text-xs font-medium text-slate-700"
+            htmlFor="platform-phone"
+            className="text-xs font-semibold text-[#2d3035]"
           >
-            Phone / WhatsApp
+            Phone or WhatsApp
           </label>
           <Input
-            id="platform-inquiry-phone"
+            id="platform-phone"
             type="tel"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
             placeholder="+971 50 123 4567"
           />
         </div>
-        <div className="space-y-1.5 sm:col-span-1">
-          <label
-            htmlFor="platform-inquiry-branches"
-            className="text-xs font-medium text-slate-700"
-          >
-            Locations
-          </label>
-          <Select
-            id="platform-inquiry-branches"
-            value={branchCount}
-            onChange={(e) => setBranchCount(e.target.value)}
-          >
-            <option value="1">1 branch</option>
-            <option value="2">2–5 branches</option>
-            <option value="6">6–15 branches</option>
-            <option value="20">15+ branches</option>
-          </Select>
-        </div>
       </div>
 
       <div className="space-y-1.5">
         <label
-          htmlFor="platform-inquiry-message"
-          className="text-xs font-medium text-slate-700"
+          htmlFor="platform-branches"
+          className="text-xs font-semibold text-[#2d3035]"
         >
-          How can we help? *
+          How many locations do you operate?
+        </label>
+        <Select
+          id="platform-branches"
+          value={branchCount}
+          onChange={(e) => setBranchCount(e.target.value)}
+        >
+          <option value="1">1 location</option>
+          <option value="2">2–5 locations</option>
+          <option value="6">6–15 locations</option>
+          <option value="20">15+ locations</option>
+        </Select>
+      </div>
+
+      <div className="space-y-1.5">
+        <label
+          htmlFor="platform-message"
+          className="text-xs font-semibold text-[#2d3035]"
+        >
+          Tell us about your club *
         </label>
         <Textarea
-          id="platform-inquiry-message"
+          id="platform-message"
           required
           rows={4}
           value={message}
           onChange={(e) => setMessage(e.target.value)}
-          placeholder="Tell us about your locations, current member volume, billing workflow, or data migration timeline."
+          placeholder="Share your locations, rough member count, or what you want to simplify first."
         />
       </div>
 
       <div className="sr-only" aria-hidden="true">
-        <label htmlFor="platform-inquiry-company-url">Leave empty</label>
+        <label htmlFor="platform-websiteTrap">Leave empty</label>
         <input
-          id="platform-inquiry-company-url"
+          id="platform-websiteTrap"
           tabIndex={-1}
           autoComplete="off"
           value={websiteTrap}
@@ -268,15 +260,19 @@ export function PlatformInquiryForm() {
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
-        <p className="flex items-center gap-1.5 text-xs text-slate-500">
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-          Guided onboarding — no automated tenant creation.
+      <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+        <p className="inline-flex items-center gap-1.5 text-xs text-[#5c5f66]">
+          <ShieldCheck className="h-3.5 w-3.5 text-[#16332b]" />
+          Personal setup — we never auto-create accounts.
         </p>
-        <Button type="submit" disabled={submitting} size="md">
-          <Send className="h-4 w-4" />
-          {submitting ? 'Sending request…' : 'Submit Request'}
-        </Button>
+        <button
+          type="submit"
+          disabled={submitting}
+          className="inline-flex h-12 items-center gap-2 rounded-full bg-[#e84d1c] px-7 text-sm font-semibold text-white transition-colors hover:bg-[#d14114] disabled:opacity-60"
+        >
+          {submitting ? 'Sending…' : 'Request Walkthrough'}
+          <ArrowRight className="h-4 w-4" />
+        </button>
       </div>
     </form>
   );

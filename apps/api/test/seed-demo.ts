@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { seedSyntheticEmulator } from './seed';
 
 const API_BASE_URL = process.env.API_BASE_URL ?? 'http://localhost:3001';
@@ -377,6 +379,28 @@ export async function seedDemoData(): Promise<void> {
       },
     },
   });
+
+  const mediaFixturesDir = join(__dirname, 'fixtures', 'demo-gym-media');
+  const mediaSlots = ['hero', 'gallery_1', 'gallery_2', 'gallery_3'] as const;
+  for (const slot of mediaSlots) {
+    const bytes = readFileSync(join(mediaFixturesDir, `${slot}.jpg`));
+    const uploadRes = await fetch(
+      `${API_BASE_URL}/v1/tenants/${TENANT_ID}/website/media/${slot}`,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${ownerToken}`,
+          'Content-Type': 'image/jpeg',
+        },
+        body: bytes,
+      }
+    );
+    if (!uploadRes.ok) {
+      throw new Error(
+        `PUT website media ${slot} failed (${uploadRes.status}): ${await uploadRes.text()}`
+      );
+    }
+  }
 
   await api('POST', `/v1/tenants/${TENANT_ID}/website/publish`, ownerToken);
 
