@@ -1,20 +1,21 @@
 import Link from 'next/link';
-import { ArrowRight, ArrowUpRight, Globe, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Clock,
+  Globe,
+  MapPin,
+  MessageCircle,
+  Sparkles,
+} from 'lucide-react';
 import { PlatformInquiryForm } from '@/components/platform-inquiry-form';
 import { SaasHeroShowcase } from '@/components/saas-hero-showcase';
 import { SaasStoryChapter } from '@/components/saas-story-chapter';
 import { SaasWorkflowExplorer } from '@/components/saas-workflow-explorer';
-import { fetchPublicTenantSite, resolvePublicMediaUrl } from '@/lib/public-api';
 
-export const dynamic = 'force-dynamic';
-
-export default async function MarketingHomePage() {
+export default function MarketingHomePage() {
   const portalUrl =
     process.env.NEXT_PUBLIC_PORTAL_URL || 'http://localhost:3002';
-  const showcaseSite = await fetchPublicTenantSite('alpha-athletics');
-  const showcaseHeroUrl = resolvePublicMediaUrl(
-    showcaseSite?.branding.heroImageUrl ?? null
-  );
 
   return (
     <div className="min-h-screen bg-[#f7f5f0] text-[#111214]">
@@ -127,53 +128,97 @@ export default async function MarketingHomePage() {
                   </li>
                 </ul>
 
-                <div className="mt-9">
-                  <Link
-                    href="/sites/alpha-athletics"
+                <div className="mt-9 flex flex-wrap items-center gap-3">
+                  <a
+                    href="#book-demo"
                     className="inline-flex h-12 items-center gap-2 rounded-full bg-white px-6 text-sm font-semibold text-[#111214] transition-transform duration-200 hover:-translate-y-0.5 hover:bg-[#e84d1c] hover:text-white"
                   >
                     <Globe className="h-4 w-4" />
-                    Explore Live Demo Club Website
-                    <ArrowUpRight className="h-4 w-4" />
-                  </Link>
+                    Launch Your Club Website
+                    <ArrowRight className="h-4 w-4" />
+                  </a>
                 </div>
               </div>
 
               <div className="lg:col-span-7">
-                <Link
-                  href="/sites/alpha-athletics"
-                  className="group relative block overflow-hidden rounded-[28px] bg-[#1a1d21] shadow-2xl"
-                >
-                  <div className="aspect-[16/10] w-full overflow-hidden">
-                    {showcaseHeroUrl ? (
-                      <img
-                        src={showcaseHeroUrl}
-                        alt="Live preview of Alpha Athletics club website"
-                        className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center bg-[#16332b] text-white/70">
-                        Alpha Athletics Storefront Preview
-                      </div>
-                    )}
-                  </div>
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
-                  <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-4 p-6 sm:p-8">
-                    <div>
-                      <p className="font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-widest text-emerald-300">
-                        Live Sample Club · /sites/alpha-athletics
-                      </p>
-                      <p className="mt-1 font-[family-name:var(--font-display-gym)] text-3xl font-extrabold uppercase tracking-wide text-white sm:text-4xl">
-                        {showcaseSite?.branding.displayName ??
-                          'Alpha Athletics'}
-                      </p>
+                <div className="overflow-hidden rounded-[28px] border border-white/10 bg-[#181b20] shadow-2xl">
+                  <div className="flex items-center justify-between border-b border-white/10 bg-[#121519] px-5 py-3.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-white/20" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-white/20" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-white/20" />
                     </div>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#111214] transition-colors group-hover:bg-[#e84d1c] group-hover:text-white">
-                      Open Live Site
-                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    <span className="rounded-full bg-white/5 px-3 py-1 font-[family-name:var(--font-mono)] text-[11px] text-white/65">
+                      yourclub.com · Custom Domain Ready
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      Published
                     </span>
                   </div>
-                </Link>
+
+                  <div className="relative overflow-hidden bg-[radial-gradient(circle_at_82%_18%,rgba(16,185,129,0.28),transparent_48%),linear-gradient(135deg,#0f172a_0%,#090b0f_100%)] p-6 sm:p-8">
+                    <p className="font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-[0.2em] text-emerald-300">
+                      Sample Branded Club Storefront
+                    </p>
+                    <p className="mt-3 font-[family-name:var(--font-display-gym)] text-4xl font-extrabold uppercase leading-[0.9] tracking-tight text-white sm:text-5xl">
+                      Northstar Athletic Club
+                    </p>
+                    <p className="mt-3 max-w-lg text-sm text-white/75">
+                      Strength floors, coached conditioning, and recovery suites
+                      across Downtown and Harbor branches.
+                    </p>
+
+                    <div className="mt-6 flex flex-wrap items-center gap-2.5">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-4 py-2 text-xs font-bold uppercase tracking-wider text-white">
+                        Book Free Gym Tour
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white">
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        WhatsApp Front Desk
+                      </span>
+                    </div>
+
+                    <div className="mt-7 grid gap-3 sm:grid-cols-3">
+                      <div className="rounded-2xl border border-white/10 bg-black/30 p-3.5">
+                        <p className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-emerald-300">
+                          3 Months
+                        </p>
+                        <p className="mt-1 font-[family-name:var(--font-display-gym)] text-xl font-bold uppercase text-white">
+                          Quarterly Gold
+                        </p>
+                        <p className="mt-2 flex items-center gap-1.5 text-[11px] text-white/70">
+                          <Check className="h-3 w-3 text-emerald-400" />
+                          24/7 floor &amp; classes
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-white/10 bg-black/30 p-3.5">
+                        <p className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-white/55">
+                          Locations
+                        </p>
+                        <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-white">
+                          <MapPin className="h-3.5 w-3.5 text-emerald-400" />
+                          2 Active Branches
+                        </p>
+                        <p className="mt-2 flex items-center gap-1.5 text-[11px] text-white/70">
+                          <Clock className="h-3 w-3 text-white/55" />
+                          Live hours &amp; map links
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-white/10 bg-black/30 p-3.5">
+                        <p className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-white/55">
+                          Media Controls
+                        </p>
+                        <p className="mt-1 text-xs font-semibold text-white">
+                          Logo, Hero &amp; Gallery
+                        </p>
+                        <p className="mt-2 text-[11px] text-white/70">
+                          Upload, reorder &amp; preview in portal
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -255,12 +300,9 @@ export default async function MarketingHomePage() {
             <a href="#workflows" className="hover:text-[#111214]">
               Interactive Tour
             </a>
-            <Link
-              href="/sites/alpha-athletics"
-              className="hover:text-[#111214]"
-            >
-              Demo Club Site
-            </Link>
+            <a href="#club-websites" className="hover:text-[#111214]">
+              Club Websites
+            </a>
             <a href={portalUrl} className="hover:text-[#111214]">
               Member &amp; Staff Portal
             </a>

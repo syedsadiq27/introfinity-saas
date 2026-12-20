@@ -246,7 +246,7 @@ export class TenantInquiryRepository {
     const tenantId = tenantDoc.id;
     const tenantStatus = String(tenantDoc.get('status') ?? 'archived');
     const webSnap = await db
-      .doc(`tenants/${tenantId}/websiteConfig/default`)
+      .doc(`tenants/${tenantId}/websiteConfig/published`)
       .get();
     const webData = webSnap.exists
       ? (webSnap.data() as Record<string, unknown>)

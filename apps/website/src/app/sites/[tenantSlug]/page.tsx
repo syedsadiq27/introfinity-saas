@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { fetchPublicTenantSite } from '@/lib/public-api';
+import { fetchPublicTenantSite, resolvePublicMediaUrl } from '@/lib/public-api';
 import { TenantPublicSiteView } from '@/components/tenant-public-site';
 
 export const dynamic = 'force-dynamic';
@@ -18,6 +18,7 @@ export async function generateMetadata({
       description: 'This public website is currently unavailable.',
     };
   }
+  const heroUrl = resolvePublicMediaUrl(site.branding.heroImageUrl);
   return {
     title: site.seo.metaTitle,
     description: site.seo.metaDescription,
@@ -25,6 +26,7 @@ export async function generateMetadata({
       title: site.seo.metaTitle,
       description: site.seo.metaDescription,
       type: 'website',
+      ...(heroUrl ? { images: [{ url: heroUrl }] } : {}),
     },
   };
 }

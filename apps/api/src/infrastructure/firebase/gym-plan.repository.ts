@@ -23,6 +23,7 @@ import type {
   GymPlanStatus,
 } from '../../products/gym/gym.types';
 import { FirebaseService } from './firebase.service';
+import { PublicWebsiteSnapshotService } from './public-website-snapshot.service';
 import {
   IDEMPOTENCY_TTL_MS,
   isActiveIdempotencyRecord,
@@ -90,7 +91,9 @@ function mapGymPlan(
 @Injectable()
 export class GymPlanRepository {
   constructor(
-    @Inject(FirebaseService) private readonly firebase: FirebaseService
+    @Inject(FirebaseService) private readonly firebase: FirebaseService,
+    @Inject(PublicWebsiteSnapshotService)
+    private readonly publicWebsiteSnapshots: PublicWebsiteSnapshotService
   ) {}
 
   async listPlans(params: {
@@ -227,7 +230,7 @@ export class GymPlanRepository {
     });
     const idemRef = db.doc(`idempotencyKeys/${scopeHash}`);
 
-    return db.runTransaction(async (tx) => {
+    const result = await db.runTransaction(async (tx) => {
       const actor = await revalidateTenantActorInTransaction(
         db,
         tx,
@@ -351,6 +354,13 @@ export class GymPlanRepository {
 
       return { plan: planRecord, replayed: false };
     });
+
+    if (!result.replayed) {
+      await this.publicWebsiteSnapshots.rebuildPublishedSnapshotForTenant(
+        params.tenantId
+      );
+    }
+    return result;
   }
 
   async updatePlan(params: {
@@ -376,7 +386,7 @@ export class GymPlanRepository {
       .map(([key]) => key)
       .sort();
 
-    return db.runTransaction(async (tx) => {
+    const updated = await db.runTransaction(async (tx) => {
       const actor = await revalidateTenantActorInTransaction(
         db,
         tx,
@@ -468,6 +478,11 @@ export class GymPlanRepository {
         ...updates,
       });
     });
+
+    await this.publicWebsiteSnapshots.rebuildPublishedSnapshotForTenant(
+      params.tenantId
+    );
+    return updated;
   }
 
   async transitionPlanStatus(params: {
@@ -482,7 +497,7 @@ export class GymPlanRepository {
       `tenants/${params.tenantId}/gymPlans/${params.planId}`
     );
 
-    return db.runTransaction(async (tx) => {
+    const updated = await db.runTransaction(async (tx) => {
       const actor = await revalidateTenantActorInTransaction(
         db,
         tx,
@@ -574,5 +589,10 @@ export class GymPlanRepository {
         ...updates,
       });
     });
+
+    await this.publicWebsiteSnapshots.rebuildPublishedSnapshotForTenant(
+      params.tenantId
+    );
+    return updated;
   }
 }

@@ -13,6 +13,7 @@ interface GymPublicSectionsProps {
   gymData: PublicGymSectionData;
   subtitle: string | null;
   accentColor: string;
+  accentInk?: string;
   primaryColor: string;
   showPricing: boolean;
   onSelectInterest: (serviceLabel: string) => void;
@@ -22,6 +23,7 @@ export function GymPublicSections({
   gymData,
   subtitle,
   accentColor,
+  accentInk = '#ffffff',
   primaryColor,
   showPricing,
   onSelectInterest,
@@ -236,13 +238,14 @@ export function GymPublicSections({
                       <div className="flex items-center justify-between gap-2">
                         <span
                           className={`rounded-full px-3 py-1 font-[family-name:var(--font-mono)] text-[11px] font-semibold uppercase tracking-wider ${
-                            isFeatured
-                              ? 'text-white'
-                              : 'bg-white/10 text-white/80'
+                            isFeatured ? '' : 'bg-white/10 text-white/80'
                           }`}
                           style={
                             isFeatured
-                              ? { backgroundColor: accentColor }
+                              ? {
+                                  backgroundColor: accentColor,
+                                  color: accentInk,
+                                }
                               : undefined
                           }
                         >
@@ -339,11 +342,12 @@ export function GymPublicSections({
                           `${plan.name} (${plan.durationMonths} mo)`
                         )
                       }
-                      className="mt-8 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full text-sm font-semibold text-white transition-transform duration-200 hover:-translate-y-0.5"
+                      className="mt-8 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full text-sm font-semibold transition-transform duration-200 hover:-translate-y-0.5"
                       style={{
                         backgroundColor: isFeatured
                           ? accentColor
                           : 'rgba(255,255,255,0.12)',
+                        color: isFeatured ? accentInk : '#ffffff',
                       }}
                     >
                       Start with {plan.name}

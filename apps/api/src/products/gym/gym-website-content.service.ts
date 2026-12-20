@@ -5,7 +5,10 @@ import type {
   PublicWebsiteProductProvider,
   PublicWebsiteProductSection,
 } from '../../business/websites/website.types';
-import { GymPublicContentRepository } from '../../infrastructure/firebase/gym-public-content.repository';
+import {
+  GymPublicContentRepository,
+  type PublicGymPlanSnapshot,
+} from '../../infrastructure/firebase/gym-public-content.repository';
 
 type GymWebsiteSectionConfig = {
   showPlans: boolean;
@@ -57,6 +60,47 @@ function parseGymSectionConfig(
   };
 }
 
+export function filterPublicGymPlans(params: {
+  activePlans: readonly PublicGymPlanSnapshot[];
+  showBranches: boolean;
+  visibleBranchIds: readonly string[];
+  priceVisible: boolean;
+}): Array<{
+  planId: string;
+  name: string;
+  description: string | null;
+  category: string | null;
+  durationMonths: number;
+  branchId: string | null;
+  branchName: string | null;
+  priceVisible: boolean;
+  priceMinor: number | null;
+  currency: string;
+  features: string[];
+}> {
+  const visibleBranchSet = new Set(params.visibleBranchIds);
+  return params.activePlans
+    .filter((p) => {
+      if (p.branchId === null) {
+        return true;
+      }
+      return visibleBranchSet.has(p.branchId);
+    })
+    .map((p) => ({
+      planId: p.planId,
+      name: p.name,
+      description: p.description,
+      category: p.category,
+      durationMonths: p.durationMonths,
+      branchId: params.showBranches ? p.branchId : null,
+      branchName: params.showBranches ? p.branchName : null,
+      priceVisible: params.priceVisible,
+      priceMinor: params.priceVisible ? p.priceMinor : null,
+      currency: p.currency,
+      features: p.features,
+    }));
+}
+
 @Injectable()
 export class GymWebsiteContentService
   implements PublicWebsiteProductProvider, OnModuleInit
@@ -91,45 +135,19 @@ export class GymWebsiteContentService
     const cfg = parseGymSectionConfig(context.sectionConfig);
     const priceVisible = context.showPricing && cfg.showPrices;
 
-    let plans: Array<{
-      planId: string;
-      name: string;
-      description: string | null;
-      category: string | null;
-      durationMonths: number;
-      branchId: string | null;
-      branchName: string | null;
-      priceVisible: boolean;
-      priceMinor: number | null;
-      currency: string;
-      features: string[];
-    }> = [];
+    let plans: ReturnType<typeof filterPublicGymPlans> = [];
 
     if (cfg.showPlans) {
-      const visibleBranchSet = new Set(context.visibleBranchIds);
       const activePlans = await this.gymPublicRepo.listActivePlansForPublicSite(
-        context.tenantId
+        context.tenantId,
+        context.activeBranchNames
       );
-      plans = activePlans
-        .filter(
-          (p) =>
-            p.branchId === null ||
-            visibleBranchSet.size === 0 ||
-            visibleBranchSet.has(p.branchId)
-        )
-        .map((p) => ({
-          planId: p.planId,
-          name: p.name,
-          description: p.description,
-          category: p.category,
-          durationMonths: p.durationMonths,
-          branchId: p.branchId,
-          branchName: p.branchName,
-          priceVisible,
-          priceMinor: priceVisible ? p.priceMinor : null,
-          currency: p.currency,
-          features: p.features,
-        }));
+      plans = filterPublicGymPlans({
+        activePlans,
+        showBranches: context.showBranches,
+        visibleBranchIds: context.visibleBranchIds,
+        priceVisible,
+      });
     }
 
     if (

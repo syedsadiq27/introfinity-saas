@@ -50,6 +50,24 @@ function sanitizeWhatsappDigits(phone: string | null): string | null {
   return digits.length >= 7 ? digits : null;
 }
 
+function getContrastInk(hex: string): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) {
+    return '#ffffff';
+  }
+  const r = Number.parseInt(clean.slice(0, 2), 16) / 255;
+  const g = Number.parseInt(clean.slice(2, 4), 16) / 255;
+  const b = Number.parseInt(clean.slice(4, 6), 16) / 255;
+  const linear = [r, g, b].map((c) =>
+    c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+  );
+  const luminance =
+    0.2126 * (linear[0] ?? 0) +
+    0.7152 * (linear[1] ?? 0) +
+    0.0722 * (linear[2] ?? 0);
+  return luminance > 0.45 ? '#111214' : '#ffffff';
+}
+
 export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
   const prefersReducedMotion = useReducedMotion();
   const heroRef = React.useRef<HTMLElement>(null);
@@ -66,12 +84,19 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
     site.branches[0]?.branchId ?? ''
   );
   const [lightboxUrl, setLightboxUrl] = React.useState<string | null>(null);
+  const [logoFailed, setLogoFailed] = React.useState(false);
+  const [heroFailed, setHeroFailed] = React.useState(false);
+  const [failedGalleryUrls, setFailedGalleryUrls] = React.useState<
+    Record<string, boolean>
+  >({});
 
-  const logoUrl = resolvePublicMediaUrl(site.branding.logoUrl);
-  const heroUrl = resolvePublicMediaUrl(site.branding.heroImageUrl);
+  const logoUrl = logoFailed ? null : resolvePublicMediaUrl(site.branding.logoUrl);
+  const heroUrl = heroFailed
+    ? null
+    : resolvePublicMediaUrl(site.branding.heroImageUrl);
   const galleryUrls = site.branding.galleryImageUrls
     .map((u) => resolvePublicMediaUrl(u))
-    .filter((u): u is string => Boolean(u));
+    .filter((u): u is string => Boolean(u) && !failedGalleryUrls[u ?? '']);
 
   const gymSection = site.productSections.find(
     (section) => section.productKey === 'gym'
@@ -98,12 +123,14 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
   const whatsappDigits = sanitizeWhatsappDigits(site.contact.whatsappNumber);
   const whatsappUrl = whatsappDigits
     ? `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
-        `Hi ${site.branding.displayName}, I'd like to book a visit or ask about memberships.`
+        `Hi ${site.branding.displayName}, I'd like to learn more and schedule a visit.`
       )}`
     : null;
 
   const primaryColor = site.branding.primaryColor || '#0f172a';
   const accentColor = site.branding.accentColor || '#059669';
+  const accentInk = getContrastInk(accentColor);
+  const primaryInk = getContrastInk(primaryColor);
 
   const activeBranch =
     site.branches.find((b) => b.branchId === activeBranchId) ??
@@ -121,9 +148,7 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
   }
 
   const navLinks = [
-    ...(galleryUrls.length > 0
-      ? [{ href: '#spaces', label: 'Spaces' }]
-      : []),
+    ...(galleryUrls.length > 0 ? [{ href: '#spaces', label: 'Spaces' }] : []),
     ...(gymData?.facilities.length || gymData?.services.length
       ? [{ href: '#training', label: 'Training' }]
       : []),
@@ -147,12 +172,13 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
               <img
                 src={logoUrl}
                 alt={`${site.branding.displayName} logo`}
+                onError={() => setLogoFailed(true)}
                 className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-white/20"
               />
             ) : (
               <span
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-[family-name:var(--font-display-gym)] text-base font-extrabold tracking-wider text-white"
-                style={{ backgroundColor: accentColor }}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-[family-name:var(--font-display-gym)] text-base font-extrabold tracking-wider"
+                style={{ backgroundColor: accentColor, color: accentInk }}
               >
                 {getInitials(site.branding.displayName)}
               </span>
@@ -193,8 +219,8 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
             {site.features.showInquiryForm ? (
               <a
                 href="#contact"
-                className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-xs font-bold uppercase tracking-wider text-white transition-opacity hover:opacity-90 sm:inline-flex"
-                style={{ backgroundColor: accentColor }}
+                className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-xs font-bold uppercase tracking-wider transition-opacity hover:opacity-90 sm:inline-flex"
+                style={{ backgroundColor: accentColor, color: accentInk }}
               >
                 {site.contact.inquiryCtaLabel}
                 <ArrowUpRight className="h-3.5 w-3.5" />
@@ -225,7 +251,7 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
               exit={prefersReducedMotion ? undefined : { opacity: 0, y: -8 }}
               transition={{ duration: 0.2 }}
               aria-label="Mobile navigation"
-              className="border-t border-white/10 bg-[#0d0f12] px-4 py-4 md:hidden"
+              className="border-t border-white/10 bg-[#0d0f12] px-4 py-4 lg:hidden"
             >
               <div className="flex flex-col gap-3">
                 {navLinks.map((item) => (
@@ -261,7 +287,8 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
             >
               <img
                 src={heroUrl}
-                alt={`${site.branding.displayName} training floor`}
+                alt={`${site.branding.displayName} featured banner`}
+                onError={() => setHeroFailed(true)}
                 className="h-full w-full object-cover"
               />
             </motion.div>
@@ -349,8 +376,8 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
                 {site.features.showInquiryForm ? (
                   <a
                     href="#contact"
-                    className="inline-flex h-13 items-center gap-2 rounded-full px-7 text-sm font-bold uppercase tracking-wider text-white transition-transform duration-200 hover:-translate-y-0.5"
-                    style={{ backgroundColor: accentColor }}
+                    className="inline-flex h-13 items-center gap-2 rounded-full px-7 text-sm font-bold uppercase tracking-wider transition-transform duration-200 hover:-translate-y-0.5"
+                    style={{ backgroundColor: accentColor, color: accentInk }}
                   >
                     {site.contact.inquiryCtaLabel}
                     <ArrowUpRight className="h-4 w-4" />
@@ -432,15 +459,15 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
                     className="text-xs font-bold uppercase tracking-[0.2em]"
                     style={{ color: accentColor }}
                   >
-                    Inside The Club
+                    Inside Our Space
                   </p>
                   <h2 className="mt-3 font-[family-name:var(--font-display-gym)] text-4xl font-extrabold uppercase leading-[0.94] text-white sm:text-6xl">
                     Designed to make you want to show up.
                   </h2>
                 </div>
                 <p className="max-w-sm text-sm text-white/60">
-                  Select any photo to inspect our training floors, recovery
-                  zones, and conditioning spaces.
+                  Select any photo to inspect our spaces and environment up
+                  close.
                 </p>
               </div>
 
@@ -449,11 +476,13 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
                   const spanClass =
                     galleryUrls.length === 1
                       ? 'md:col-span-12 aspect-[16/9]'
-                      : idx === 0 && galleryUrls.length === 3
-                        ? 'md:col-span-7 aspect-[16/11]'
-                        : idx === 1 && galleryUrls.length === 3
-                          ? 'md:col-span-5 aspect-[16/11]'
-                          : 'md:col-span-12 aspect-[21/9]';
+                      : galleryUrls.length === 2
+                        ? 'md:col-span-6 aspect-[16/11]'
+                        : idx === 0
+                          ? 'md:col-span-7 aspect-[16/11]'
+                          : idx === 1
+                            ? 'md:col-span-5 aspect-[16/11]'
+                            : 'md:col-span-12 aspect-[21/9]';
 
                   return (
                     <motion.button
@@ -470,7 +499,14 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
                     >
                       <img
                         src={url}
-                        alt={`${site.branding.displayName} facility space ${idx + 1}`}
+                        alt={`${site.branding.displayName} space ${idx + 1}`}
+                        loading="lazy"
+                        onError={() =>
+                          setFailedGalleryUrls((prev) => ({
+                            ...prev,
+                            [url]: true,
+                          }))
+                        }
                         className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent opacity-70 transition-opacity group-hover:opacity-90" />
@@ -490,6 +526,7 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
             gymData={gymData}
             subtitle={gymSection?.subtitle ?? null}
             accentColor={accentColor}
+            accentInk={accentInk}
             primaryColor={primaryColor}
             showPricing={site.features.showPricing}
             onSelectInterest={jumpToInquiry}
@@ -511,7 +548,7 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
                     Locations &amp; Hours
                   </p>
                   <h2 className="mt-3 font-[family-name:var(--font-display-gym)] text-4xl font-extrabold uppercase leading-[0.94] text-[#111214] sm:text-6xl">
-                    Visit a club near you.
+                    Visit a location near you.
                   </h2>
 
                   {site.branches.length > 1 ? (
@@ -526,12 +563,15 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
                             onClick={() => setActiveBranchId(branch.branchId)}
                             className={`rounded-full px-5 py-2.5 text-xs font-bold uppercase tracking-wider transition-colors ${
                               selected
-                                ? 'text-white'
+                                ? ''
                                 : 'border border-[#111214]/15 bg-white text-[#111214] hover:border-[#111214]'
                             }`}
                             style={
                               selected
-                                ? { backgroundColor: primaryColor }
+                                ? {
+                                    backgroundColor: primaryColor,
+                                    color: primaryInk,
+                                  }
                                 : undefined
                             }
                           >
@@ -553,7 +593,9 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
                         }
                         animate={{ opacity: 1, y: 0 }}
                         exit={
-                          prefersReducedMotion ? undefined : { opacity: 0, y: -12 }
+                          prefersReducedMotion
+                            ? undefined
+                            : { opacity: 0, y: -12 }
                         }
                         transition={{ duration: 0.25 }}
                         className="rounded-[26px] bg-white p-7 shadow-[0_24px_70px_-36px_rgba(17,18,20,0.2)] sm:p-9"
@@ -640,8 +682,11 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
                           {site.features.showInquiryForm ? (
                             <a
                               href="#contact"
-                              className="inline-flex h-11 items-center gap-2 rounded-full px-5 text-xs font-bold uppercase tracking-wider text-white"
-                              style={{ backgroundColor: accentColor }}
+                              className="inline-flex h-11 items-center gap-2 rounded-full px-5 text-xs font-bold uppercase tracking-wider"
+                              style={{
+                                backgroundColor: accentColor,
+                                color: accentInk,
+                              }}
                             >
                               Book Visit at {activeBranch.name}
                             </a>
@@ -668,12 +713,11 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
                     Start Today
                   </p>
                   <h2 className="mt-3 font-[family-name:var(--font-display-gym)] text-4xl font-extrabold uppercase leading-[0.94] text-[#111214] sm:text-6xl">
-                    Book a visit or ask our coaches.
+                    Book a visit or get in touch.
                   </h2>
                   <p className="mt-4 text-sm leading-relaxed text-[#45474c] sm:text-base">
-                    Leave your details and preferred location. Our front desk
-                    will confirm your tour window and answer any membership
-                    questions.
+                    Leave your details and preferred location. Our team will
+                    confirm your visit window and answer any questions.
                   </p>
 
                   <div className="mt-8 space-y-3 text-sm text-[#2d3035]">
@@ -755,7 +799,7 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
             <span className="font-[family-name:var(--font-display-gym)] text-lg font-extrabold uppercase tracking-wider text-white">
               {site.branding.displayName}
             </span>
-            <span className="text-white/50">· Official Club Website</span>
+            <span className="text-white/50">· Official Website</span>
           </div>
           {site.contact.address ? (
             <span className="text-white/60">{site.contact.address}</span>
@@ -767,8 +811,8 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
         {site.features.showInquiryForm ? (
           <a
             href="#contact"
-            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full text-xs font-bold uppercase tracking-wider text-white"
-            style={{ backgroundColor: accentColor }}
+            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full text-xs font-bold uppercase tracking-wider"
+            style={{ backgroundColor: accentColor, color: accentInk }}
           >
             {site.contact.inquiryCtaLabel}
             <ArrowUpRight className="h-3.5 w-3.5" />
@@ -788,7 +832,7 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
         ) : site.contact.phone ? (
           <a
             href={`tel:${site.contact.phone}`}
-            aria-label="Call club"
+            aria-label="Call front desk"
             className="flex h-11 items-center justify-center gap-1.5 rounded-full border border-white/20 px-4 text-xs font-semibold text-white"
           >
             <Phone className="h-4 w-4" />
@@ -805,7 +849,7 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
             exit={prefersReducedMotion ? undefined : { opacity: 0 }}
             role="dialog"
             aria-modal="true"
-            aria-label="Club facility photograph"
+            aria-label="Enlarged space photograph"
             onClick={() => setLightboxUrl(null)}
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
           >
@@ -822,7 +866,7 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
               animate={{ scale: 1 }}
               exit={prefersReducedMotion ? undefined : { scale: 0.96 }}
               src={lightboxUrl}
-              alt={`${site.branding.displayName} enlarged facility view`}
+              alt={`${site.branding.displayName} enlarged view`}
               onClick={(e) => e.stopPropagation()}
               className="max-h-[86vh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
             />

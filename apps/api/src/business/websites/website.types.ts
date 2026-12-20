@@ -1,9 +1,15 @@
-export const WEBSITE_MEDIA_SLOTS = [
-  'logo',
-  'hero',
+export const WEBSITE_GALLERY_SLOTS = [
   'gallery_1',
   'gallery_2',
   'gallery_3',
+] as const;
+
+export type WebsiteGallerySlot = (typeof WEBSITE_GALLERY_SLOTS)[number];
+
+export const WEBSITE_MEDIA_SLOTS = [
+  'logo',
+  'hero',
+  ...WEBSITE_GALLERY_SLOTS,
 ] as const;
 
 export type WebsiteMediaSlot = (typeof WEBSITE_MEDIA_SLOTS)[number];
@@ -29,6 +35,8 @@ export type TenantWebsiteBranding = {
   primaryColor: string;
   accentColor: string;
   mediaSlots: Partial<Record<WebsiteMediaSlot, string>>;
+  mediaSlotVersions: Partial<Record<WebsiteMediaSlot, string>>;
+  galleryOrder: WebsiteGallerySlot[];
 };
 
 export type TenantWebsiteContact = {
@@ -59,6 +67,7 @@ export type TenantWebsiteSeo = {
 export type TenantWebsiteConfigRecord = {
   tenantId: string;
   published: boolean;
+  hasUnpublishedChanges: boolean;
   publishedAt: string | null;
   unpublishedAt: string | null;
   customDomain: string | null;
@@ -127,7 +136,9 @@ export type PublicWebsitePayload = {
 
 export type PublicWebsiteProductBuildContext = {
   tenantId: string;
+  showBranches: boolean;
   visibleBranchIds: string[];
+  activeBranchNames: Record<string, string>;
   showPricing: boolean;
   sectionConfig: Record<string, unknown>;
 };

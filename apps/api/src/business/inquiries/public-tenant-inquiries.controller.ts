@@ -8,9 +8,10 @@ import {
   Param,
   Post,
   Req,
+  Res,
 } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import {
   ApiStandardErrors,
   ApiZodBody,
@@ -56,8 +57,10 @@ export class PublicTenantInquiriesController {
   async submitPublicInquiry(
     @Param('tenantSlug') tenantSlug: string,
     @Body() rawBody: unknown,
-    @Req() req: Request
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response
   ) {
+    res.setHeader('Cache-Control', 'no-store');
     const body = parseOrThrow(submitPublicTenantInquiryBodySchema, rawBody);
     const spamCheck = detectTenantInquirySpam({
       websiteTrap: body.websiteTrap,

@@ -70,8 +70,10 @@ export class TenantWebsiteController {
   )
   @ApiStandardErrors([401, 403, 404])
   async getWebsiteConfig(
-    @CurrentTenantContext() context: TenantRequestContext
+    @CurrentTenantContext() context: TenantRequestContext,
+    @Res({ passthrough: true }) res: Response
   ) {
+    res.setHeader('Cache-Control', 'private, no-store');
     return this.websiteRepository.getTenantWebsiteConfig(
       context.tenant.tenantId
     );
@@ -124,7 +126,11 @@ export class TenantWebsiteController {
     'Projected public website preview'
   )
   @ApiStandardErrors([401, 403, 404])
-  async previewWebsite(@CurrentTenantContext() context: TenantRequestContext) {
+  async previewWebsite(
+    @CurrentTenantContext() context: TenantRequestContext,
+    @Res({ passthrough: true }) res: Response
+  ) {
+    res.setHeader('Cache-Control', 'private, no-store');
     const site = await this.websiteRepository.getTenantPreview(
       context.tenant.tenantId
     );

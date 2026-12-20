@@ -31,7 +31,9 @@ export class PublicWebsiteRegistry {
   async buildProductSections(params: {
     tenantId: string;
     enabledProducts: readonly string[];
+    showBranches: boolean;
     visibleBranchIds: string[];
+    activeBranchNames: Record<string, string>;
     showPricing: boolean;
     productSections: Record<string, Record<string, unknown>>;
   }): Promise<PublicWebsiteProductSection[]> {
@@ -43,7 +45,9 @@ export class PublicWebsiteRegistry {
       }
       const context: PublicWebsiteProductBuildContext = {
         tenantId: params.tenantId,
+        showBranches: params.showBranches,
         visibleBranchIds: params.visibleBranchIds,
+        activeBranchNames: params.activeBranchNames,
         showPricing: params.showPricing,
         sectionConfig: params.productSections[productKey] ?? {},
       };

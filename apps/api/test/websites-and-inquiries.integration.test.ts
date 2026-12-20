@@ -315,8 +315,23 @@ test('Phase 7D: public SaaS inquiries, tenant websites, privacy boundaries, and 
           .get('/v1/tenants/ten-alpha/website/preview')
           .set('Authorization', `Bearer ${ownerAToken}`)
           .expect(200);
+        assert.equal(previewRes.headers['cache-control'], 'private, no-store');
         assert.equal(previewRes.body.site.published, false);
         assert.equal(previewRes.body.site.branches.length, 1);
+
+        await request(app.getHttpServer())
+          .put('/v1/tenants/ten-alpha/website/media/gallery_1')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Content-Type', 'image/png')
+          .send(TINY_PNG)
+          .expect(200);
+
+        await request(app.getHttpServer())
+          .put('/v1/tenants/ten-alpha/website/media/gallery_2')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Content-Type', 'image/png')
+          .send(TINY_PNG)
+          .expect(200);
 
         await request(app.getHttpServer())
           .post('/v1/tenants/ten-alpha/website/publish')
@@ -336,6 +351,11 @@ test('Phase 7D: public SaaS inquiries, tenant websites, privacy boundaries, and 
         assert.equal(publicSite.body.site.branches.length, 1);
         assert.equal(publicSite.body.site.branches[0].branchId, alphaBranchId);
         assert.equal('managerName' in publicSite.body.site.branches[0], false);
+        assert.equal(publicSite.body.site.branding.galleryImageUrls.length, 2);
+        assert.match(
+          publicSite.body.site.branding.galleryImageUrls[0],
+          /\/media\/gallery_1\?v=/
+        );
 
         const gymSec = publicSite.body.site.productSections.find(
           (s: { productKey: string }) => s.productKey === 'gym'
@@ -348,23 +368,30 @@ test('Phase 7D: public SaaS inquiries, tenant websites, privacy boundaries, and 
           .get('/v1/public/sites/alpha-athletics/media/logo')
           .expect(200);
         assert.equal(mediaRes.headers['content-type'], 'image/png');
+        assert.ok(mediaRes.headers.etag);
+
+        await request(app.getHttpServer())
+          .get('/v1/public/sites/alpha-athletics/media/logo')
+          .set('If-None-Match', mediaRes.headers.etag)
+          .expect(304);
 
         const domainRes = await request(app.getHttpServer())
           .get('/v1/public/sites/resolve?host=alpha-club.example.com')
           .expect(200);
         assert.equal(domainRes.body.tenantSlug, 'alpha-athletics');
 
-        await request(app.getHttpServer())
+        const draftSaveRes = await request(app.getHttpServer())
           .put('/v1/tenants/ten-alpha/website')
           .set('Authorization', `Bearer ${ownerAToken}`)
           .send({
-            customDomain: 'alpha-club.example.com',
+            customDomain: 'alpha-v2.example.com',
             branding: {
-              displayName: 'Alpha Athletics',
+              displayName: 'Alpha Athletics Draft',
               tagline: 'Dubai Strength Club',
               description: 'Modern performance training facility.',
               primaryColor: '#0f172a',
               accentColor: '#059669',
+              galleryOrder: ['gallery_2', 'gallery_1', 'gallery_3'],
             },
             contact: {
               showEmail: false,
@@ -400,15 +427,105 @@ test('Phase 7D: public SaaS inquiries, tenant websites, privacy boundaries, and 
             },
           })
           .expect(200);
+        assert.equal(draftSaveRes.body.config.hasUnpublishedChanges, true);
+
+        const stillOldPublic = await request(app.getHttpServer())
+          .get('/v1/public/sites/alpha-athletics')
+          .expect(200);
+        assert.equal(
+          stillOldPublic.body.site.branding.displayName,
+          'Alpha Athletics'
+        );
+        const stillHiddenPrices = stillOldPublic.body.site.productSections.find(
+          (s: { productKey: string }) => s.productKey === 'gym'
+        );
+        assert.equal(stillHiddenPrices.data.priceVisible, false);
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/gym/plans')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p7d-plan-2')
+          .send({
+            branchId: alphaBranchId,
+            name: 'Annual Pro',
+            durationMonths: 12,
+            priceMinor: 180000,
+            features: ['All access'],
+          })
+          .expect(201);
+
+        const rebuiltWithoutDraftLeak = await request(app.getHttpServer())
+          .get('/v1/public/sites/alpha-athletics')
+          .expect(200);
+        assert.equal(
+          rebuiltWithoutDraftLeak.body.site.branding.displayName,
+          'Alpha Athletics'
+        );
+        const rebuiltGym =
+          rebuiltWithoutDraftLeak.body.site.productSections.find(
+            (s: { productKey: string }) => s.productKey === 'gym'
+          );
+        assert.equal(rebuiltGym.data.plans.length, 2);
+        assert.equal(rebuiltGym.data.priceVisible, false);
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/website/publish')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
 
         const publicWithPrices = await request(app.getHttpServer())
           .get('/v1/public/sites/alpha-athletics')
           .expect(200);
+        assert.equal(
+          publicWithPrices.body.site.branding.displayName,
+          'Alpha Athletics Draft'
+        );
+        assert.match(
+          publicWithPrices.body.site.branding.galleryImageUrls[0],
+          /\/media\/gallery_2\?v=/
+        );
         const gymSecPrices = publicWithPrices.body.site.productSections.find(
           (s: { productKey: string }) => s.productKey === 'gym'
         );
         assert.equal(gymSecPrices.data.priceVisible, true);
         assert.equal(gymSecPrices.data.plans[0].priceMinor, 54000);
+
+        await request(app.getHttpServer())
+          .get('/v1/public/sites/resolve?host=alpha-club.example.com')
+          .expect(404);
+        const newDomainRes = await request(app.getHttpServer())
+          .get('/v1/public/sites/resolve?host=alpha-v2.example.com')
+          .expect(200);
+        assert.equal(newDomainRes.body.tenantSlug, 'alpha-athletics');
+
+        await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/lifecycle')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ status: 'suspended', reason: 'Billing review' })
+          .expect(200);
+
+        await request(app.getHttpServer())
+          .get('/v1/public/sites/alpha-athletics')
+          .expect(404);
+        await request(app.getHttpServer())
+          .get('/v1/public/sites/alpha-athletics/media/logo')
+          .expect(404);
+        await request(app.getHttpServer())
+          .get('/v1/public/sites/resolve?host=alpha-v2.example.com')
+          .expect(404);
+
+        await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/lifecycle')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ status: 'active', reason: 'Restored' })
+          .expect(200);
+
+        await request(app.getHttpServer())
+          .get('/v1/public/sites/alpha-athletics')
+          .expect(200);
+        await request(app.getHttpServer())
+          .get('/v1/public/sites/resolve?host=alpha-v2.example.com')
+          .expect(200);
       }
     );
 
@@ -536,7 +653,7 @@ test('Phase 7D: public SaaS inquiries, tenant websites, privacy boundaries, and 
           .get('/v1/public/sites/alpha-athletics')
           .expect(404);
         await request(app.getHttpServer())
-          .get('/v1/public/sites/resolve?host=alpha-club.example.com')
+          .get('/v1/public/sites/resolve?host=alpha-v2.example.com')
           .expect(404);
       }
     );

@@ -5340,6 +5340,7 @@ export interface components {
         TenantWebsiteConfig: {
             tenantId: string;
             published: boolean;
+            hasUnpublishedChanges: boolean;
             /** Format: date-time */
             publishedAt: string | null;
             /** Format: date-time */
@@ -5354,6 +5355,10 @@ export interface components {
                 mediaSlots: {
                     [key: string]: string;
                 };
+                mediaSlotVersions: {
+                    [key: string]: string;
+                };
+                galleryOrder: ("gallery_1" | "gallery_2" | "gallery_3")[];
             };
             contact: {
                 showEmail: boolean;
@@ -5408,6 +5413,7 @@ export interface components {
                 description?: string | null;
                 primaryColor: string;
                 accentColor: string;
+                galleryOrder?: ("gallery_1" | "gallery_2" | "gallery_3")[];
             };
             contact: {
                 showEmail: boolean;
@@ -5460,6 +5466,7 @@ export interface components {
             config: {
                 tenantId: string;
                 published: boolean;
+                hasUnpublishedChanges: boolean;
                 /** Format: date-time */
                 publishedAt: string | null;
                 /** Format: date-time */
@@ -5474,6 +5481,10 @@ export interface components {
                     mediaSlots: {
                         [key: string]: string;
                     };
+                    mediaSlotVersions: {
+                        [key: string]: string;
+                    };
+                    galleryOrder: ("gallery_1" | "gallery_2" | "gallery_3")[];
                 };
                 contact: {
                     showEmail: boolean;
@@ -5646,6 +5657,7 @@ export interface components {
             /** @enum {string} */
             slot: "logo" | "hero" | "gallery_1" | "gallery_2" | "gallery_3";
             assetPath: string;
+            version: string;
             /** Format: date-time */
             updatedAt: string;
         };

@@ -7,9 +7,10 @@ import {
   Inject,
   Post,
   Req,
+  Res,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import {
   ApiStandardErrors,
   ApiZodBody,
@@ -46,7 +47,12 @@ export class PublicPlatformInquiriesController {
     'Platform inquiry accepted'
   )
   @ApiStandardErrors([400, 429])
-  async submitInquiry(@Body() rawBody: unknown, @Req() req: Request) {
+  async submitInquiry(
+    @Body() rawBody: unknown,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response
+  ) {
+    res.setHeader('Cache-Control', 'no-store');
     const body = parseOrThrow(submitPublicPlatformInquiryBodySchema, rawBody);
     const spamCheck = detectInquirySpam({
       websiteTrap: body.websiteTrap,

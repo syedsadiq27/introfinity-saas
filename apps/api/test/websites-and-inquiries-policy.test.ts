@@ -10,10 +10,16 @@ import {
   createDefaultWebsiteConfig,
   isValidCustomDomainInput,
   normalizeCustomDomain,
+  normalizeGalleryOrder,
   normalizeHexColor,
   normalizeSafeHttpUrl,
   projectPublicWebsitePayload,
 } from '../src/business/websites/website-policy';
+import {
+  BoundedMediaByteCache,
+  BoundedTtlCache,
+} from '../src/infrastructure/firebase/public-website-snapshot.service';
+import { filterPublicGymPlans } from '../src/products/gym/gym-website-content.service';
 import {
   detectInquirySpam,
   normalizeInquiryEmail,
@@ -186,4 +192,177 @@ test('inquiry policy enforces branch scoping, conversion immutability, and follo
   assert.equal(isFollowUpDue('follow_up', '2026-12-20', '2026-12-20'), true);
   assert.equal(isFollowUpDue('converted', '2026-12-20', '2026-12-20'), false);
   assert.equal(isFollowUpDue('follow_up', '2026-12-25', '2026-12-20'), false);
+});
+
+test('gallery ordering and versioned media URLs preserve tenant configuration cleanly', () => {
+  assert.deepEqual(normalizeGalleryOrder(['gallery_3', 'gallery_1']), [
+    'gallery_3',
+    'gallery_1',
+    'gallery_2',
+  ]);
+  assert.deepEqual(normalizeGalleryOrder(['invalid', 'gallery_2']), [
+    'gallery_2',
+    'gallery_1',
+    'gallery_3',
+  ]);
+
+  const cfg = createDefaultWebsiteConfig({
+    tenantId: 'ten-alpha',
+    tenantName: 'Alpha Athletics',
+  });
+  cfg.published = true;
+  cfg.branding.mediaSlots = {
+    hero: 'tenants/ten-alpha/website-media/hero-v1.jpg',
+    gallery_1: 'tenants/ten-alpha/website-media/gallery_1-a1.jpg',
+    gallery_3: 'tenants/ten-alpha/website-media/gallery_3-c3.jpg',
+  };
+  cfg.branding.mediaSlotVersions = {
+    hero: 'v1',
+    gallery_1: 'a1',
+    gallery_3: 'c3',
+  };
+  cfg.branding.galleryOrder = ['gallery_3', 'gallery_2', 'gallery_1'];
+
+  const projected = projectPublicWebsitePayload({
+    slug: 'alpha-athletics',
+    config: cfg,
+    activeBranches: [],
+    productSections: [],
+    mediaBasePath: '/v1/public/sites/alpha-athletics/media',
+  });
+
+  assert.equal(
+    projected.branding.heroImageUrl,
+    '/v1/public/sites/alpha-athletics/media/hero?v=v1'
+  );
+  assert.deepEqual(projected.branding.galleryImageUrls, [
+    '/v1/public/sites/alpha-athletics/media/gallery_3?v=c3',
+    '/v1/public/sites/alpha-athletics/media/gallery_1?v=a1',
+  ]);
+});
+
+test('filterPublicGymPlans prevents hidden-branch leakage and strips branch metadata when showBranches is false', () => {
+  const activePlans = [
+    {
+      planId: 'p-global',
+      branchId: null,
+      branchName: null,
+      name: 'All-Club Pass',
+      description: null,
+      category: null,
+      durationMonths: 1,
+      priceMinor: 25000,
+      currency: 'AED',
+      features: [],
+    },
+    {
+      planId: 'p-visible',
+      branchId: 'br-1',
+      branchName: 'Downtown',
+      name: 'Downtown Monthly',
+      description: null,
+      category: null,
+      durationMonths: 1,
+      priceMinor: 20000,
+      currency: 'AED',
+      features: [],
+    },
+    {
+      planId: 'p-hidden',
+      branchId: 'br-2',
+      branchName: 'Secret Warehouse',
+      name: 'Warehouse Plan',
+      description: null,
+      category: null,
+      durationMonths: 1,
+      priceMinor: 10000,
+      currency: 'AED',
+      features: [],
+    },
+  ];
+
+  const allBranchesHidden = filterPublicGymPlans({
+    activePlans,
+    showBranches: true,
+    visibleBranchIds: [],
+    priceVisible: true,
+  });
+  assert.deepEqual(
+    allBranchesHidden.map((p) => p.planId),
+    ['p-global']
+  );
+
+  const branchesSectionHidden = filterPublicGymPlans({
+    activePlans,
+    showBranches: false,
+    visibleBranchIds: ['br-1'],
+    priceVisible: false,
+  });
+  assert.deepEqual(
+    branchesSectionHidden.map((p) => ({
+      planId: p.planId,
+      branchId: p.branchId,
+      branchName: p.branchName,
+      priceMinor: p.priceMinor,
+    })),
+    [
+      {
+        planId: 'p-global',
+        branchId: null,
+        branchName: null,
+        priceMinor: null,
+      },
+      {
+        planId: 'p-visible',
+        branchId: null,
+        branchName: null,
+        priceMinor: null,
+      },
+    ]
+  );
+});
+
+test('BoundedTtlCache and BoundedMediaByteCache enforce bounds, TTL, instant invalidation, and request deduplication', async () => {
+  let now = 1000;
+  const cache = new BoundedTtlCache<string>(2, 500, () => now);
+  cache.set('a', '1');
+  cache.set('b', '2');
+  assert.deepEqual(cache.get('a'), { hit: true, value: '1' });
+  cache.set('c', '3');
+  assert.deepEqual(cache.get('b'), { hit: false });
+  assert.deepEqual(cache.get('a'), { hit: true, value: '1' });
+
+  now += 600;
+  assert.deepEqual(cache.get('a'), { hit: false });
+
+  let loaderCalls = 0;
+  const results = await Promise.all(
+    Array.from({ length: 10 }, () =>
+      cache.getOrLoad('shared', async () => {
+        loaderCalls += 1;
+        await new Promise((r) => setTimeout(r, 15));
+        return 'loaded';
+      })
+    )
+  );
+  assert.equal(loaderCalls, 1);
+  assert.ok(results.every((r) => r === 'loaded'));
+
+  const mediaCache = new BoundedMediaByteCache(10, 500, () => now);
+  mediaCache.set('alpha:hero:v1', {
+    buffer: Buffer.alloc(6),
+    contentType: 'image/png',
+    version: 'v1',
+    slug: 'alpha',
+  });
+  mediaCache.set('alpha:gallery_1:v1', {
+    buffer: Buffer.alloc(6),
+    contentType: 'image/png',
+    version: 'v1',
+    slug: 'alpha',
+  });
+  assert.equal(mediaCache.get('alpha:hero:v1'), null);
+  assert.notEqual(mediaCache.get('alpha:gallery_1:v1'), null);
+  mediaCache.deleteBySlug('alpha');
+  assert.equal(mediaCache.get('alpha:gallery_1:v1'), null);
 });

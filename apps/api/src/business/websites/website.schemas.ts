@@ -3,7 +3,7 @@ import {
   isValidCustomDomainInput,
   normalizeSafeHttpUrl,
 } from './website-policy';
-import { WEBSITE_MEDIA_SLOTS } from './website.types';
+import { WEBSITE_GALLERY_SLOTS, WEBSITE_MEDIA_SLOTS } from './website.types';
 
 const hexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 
@@ -16,6 +16,7 @@ const safeHttpUrlSchema = z
   });
 
 export const websiteMediaSlotSchema = z.enum(WEBSITE_MEDIA_SLOTS);
+export const websiteGallerySlotSchema = z.enum(WEBSITE_GALLERY_SLOTS);
 
 export const websiteHighlightSchema = z
   .object({
@@ -39,6 +40,7 @@ export const tenantWebsiteConfigSchema = z
   .object({
     tenantId: z.string().min(1),
     published: z.boolean(),
+    hasUnpublishedChanges: z.boolean(),
     publishedAt: z.string().datetime().nullable(),
     unpublishedAt: z.string().datetime().nullable(),
     customDomain: z.string().nullable(),
@@ -50,6 +52,8 @@ export const tenantWebsiteConfigSchema = z
         primaryColor: hexColorSchema,
         accentColor: hexColorSchema,
         mediaSlots: z.record(z.string(), z.string()),
+        mediaSlotVersions: z.record(z.string(), z.string()),
+        galleryOrder: z.array(websiteGallerySlotSchema),
       })
       .strict(),
     contact: z
@@ -118,6 +122,7 @@ export const updateTenantWebsiteBodySchema = z
         description: z.string().trim().max(2500).nullable().optional(),
         primaryColor: hexColorSchema,
         accentColor: hexColorSchema,
+        galleryOrder: z.array(websiteGallerySlotSchema).max(3).optional(),
       })
       .strict(),
     contact: z
@@ -274,6 +279,7 @@ export const uploadWebsiteMediaResponseSchema = z
   .object({
     slot: websiteMediaSlotSchema,
     assetPath: z.string().min(1),
+    version: z.string().min(1),
     updatedAt: z.string().datetime(),
   })
   .strict();

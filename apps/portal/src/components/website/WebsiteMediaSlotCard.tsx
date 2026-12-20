@@ -1,7 +1,13 @@
 'use client';
 
 import * as React from 'react';
-import { Image as ImageIcon, Trash2, Upload } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Image as ImageIcon,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   ApiClientError,
   fetchTenantWebsiteMediaBlob,
@@ -19,7 +25,11 @@ interface WebsiteMediaSlotCardProps {
   title: string;
   helperText: string;
   hasAsset: boolean;
+  assetVersion?: string | null;
   canWrite: boolean;
+  positionLabel?: string;
+  onMovePrev?: () => void;
+  onMoveNext?: () => void;
   onChanged: () => void;
 }
 
@@ -29,11 +39,16 @@ export function WebsiteMediaSlotCard({
   title,
   helperText,
   hasAsset,
+  assetVersion,
   canWrite,
+  positionLabel,
+  onMovePrev,
+  onMoveNext,
   onChanged,
 }: WebsiteMediaSlotCardProps) {
   const { apiClient, getAccessToken } = useAuth();
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
@@ -72,7 +87,7 @@ export function WebsiteMediaSlotCard({
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [tenantId, slot, hasAsset, getAccessToken]);
+  }, [tenantId, slot, hasAsset, assetVersion, reloadNonce, getAccessToken]);
 
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -89,6 +104,7 @@ export function WebsiteMediaSlotCard({
         slot,
         file,
       });
+      setReloadNonce((n) => n + 1);
       onChanged();
     } catch (err) {
       setError(
@@ -109,6 +125,8 @@ export function WebsiteMediaSlotCard({
       await apiClient.DELETE('/v1/tenants/{tenantId}/website/media/{slot}', {
         params: { path: { tenantId, slot } },
       });
+      setPreviewUrl(null);
+      setReloadNonce((n) => n + 1);
       onChanged();
     } catch (err) {
       setError(
@@ -123,15 +141,46 @@ export function WebsiteMediaSlotCard({
     <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold text-[var(--ink-primary)]">
-            {title}
-          </p>
+          <div className="flex items-center gap-2">
+            <p className="text-xs font-semibold text-[var(--ink-primary)]">
+              {title}
+            </p>
+            {positionLabel ? (
+              <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                {positionLabel}
+              </span>
+            ) : null}
+          </div>
           <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
             {helperText}
           </p>
         </div>
         {canWrite ? (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
+            {onMovePrev ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={onMovePrev}
+                aria-label={`Move ${title} earlier`}
+              >
+                <ArrowUp className="h-3.5 w-3.5" />
+              </Button>
+            ) : null}
+            {onMoveNext ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={onMoveNext}
+                aria-label={`Move ${title} later`}
+              >
+                <ArrowDown className="h-3.5 w-3.5" />
+              </Button>
+            ) : null}
             <input
               ref={inputRef}
               type="file"

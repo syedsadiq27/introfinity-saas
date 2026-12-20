@@ -147,23 +147,21 @@ export class PrivateStorageService {
   }): Promise<{ buffer: Buffer; contentType: string }> {
     assertTenantScopedPath(params.tenantId, params.objectPath);
     const file = this.firebase.storage.bucket().file(params.objectPath);
-    const [exists] = await file.exists();
-    if (!exists) {
-      throw new NotFoundException({
-        code: 'NOT_FOUND',
-        message: 'Private media asset not found',
-      });
+    try {
+      const [buffer] = await file.download();
+      const contentType =
+        detectImageMimeType(buffer) ?? 'application/octet-stream';
+      return { buffer, contentType };
+    } catch (err) {
+      const code = (err as { code?: number | string })?.code;
+      if (code === 404 || code === '404') {
+        throw new NotFoundException({
+          code: 'NOT_FOUND',
+          message: 'Private media asset not found',
+        });
+      }
+      throw err;
     }
-    const [[buffer], [metadata]] = await Promise.all([
-      file.download(),
-      file.getMetadata(),
-    ]);
-    const contentType =
-      typeof metadata.contentType === 'string' &&
-      ALLOWED_IMAGE_SET.has(metadata.contentType)
-        ? metadata.contentType
-        : (detectImageMimeType(buffer) ?? 'application/octet-stream');
-    return { buffer, contentType };
   }
 
   async deletePrivateObjectBestEffort(params: {

@@ -1,6 +1,14 @@
-import { Controller, Get, Inject, Param, Query, Res } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Inject,
+  Param,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import {
   ApiBinaryImageResponse,
   ApiStandardErrors,
@@ -36,9 +44,14 @@ export class PublicWebsitesController {
     'Resolved tenant slug for custom domain'
   )
   @ApiStandardErrors([400, 404])
-  async resolveCustomDomain(@Query() rawQuery: unknown) {
+  async resolveCustomDomain(
+    @Query() rawQuery: unknown,
+    @Res({ passthrough: true }) res: Response
+  ) {
     const query = parseOrThrow(resolvePublicDomainQuerySchema, rawQuery);
-    return this.websiteRepository.resolveCustomDomain(query.host);
+    const result = await this.websiteRepository.resolveCustomDomain(query.host);
+    res.setHeader('Cache-Control', 'public, max-age=30, must-revalidate');
+    return result;
   }
 
   @Get(':tenantSlug')
@@ -59,8 +72,20 @@ export class PublicWebsitesController {
     'Published tenant public website payload'
   )
   @ApiStandardErrors([404])
-  async getPublicSite(@Param('tenantSlug') tenantSlug: string) {
-    const site = await this.websiteRepository.getPublicSiteBySlug(tenantSlug);
+  async getPublicSite(
+    @Param('tenantSlug') tenantSlug: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response
+  ) {
+    const { site, version } =
+      await this.websiteRepository.getPublicSiteBySlug(tenantSlug);
+    const etag = `"${version}"`;
+    res.setHeader('Cache-Control', 'public, max-age=30, must-revalidate');
+    res.setHeader('ETag', etag);
+    if (req.headers['if-none-match'] === etag) {
+      res.status(304);
+      return;
+    }
     return { site };
   }
 
@@ -90,6 +115,7 @@ export class PublicWebsitesController {
   async getPublicMedia(
     @Param('tenantSlug') tenantSlug: string,
     @Param('slot') rawSlot: string,
+    @Req() req: Request,
     @Res() res: Response
   ): Promise<void> {
     const slot = parseOrThrow(websiteMediaSlotSchema, rawSlot);
@@ -97,9 +123,15 @@ export class PublicWebsitesController {
       tenantSlug,
       slot
     );
-    res.setHeader('Content-Type', result.contentType);
-    res.setHeader('Cache-Control', 'public, max-age=300');
+    const etag = `"${result.version}"`;
+    res.setHeader('Cache-Control', 'public, max-age=60, must-revalidate');
+    res.setHeader('ETag', etag);
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (req.headers['if-none-match'] === etag) {
+      res.status(304).end();
+      return;
+    }
+    res.setHeader('Content-Type', result.contentType);
     res.status(200).send(result.buffer);
   }
 }

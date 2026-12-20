@@ -21,22 +21,14 @@ export class GymPublicContentRepository {
   ) {}
 
   async listActivePlansForPublicSite(
-    tenantId: string
+    tenantId: string,
+    activeBranchNames: Record<string, string>
   ): Promise<PublicGymPlanSnapshot[]> {
     const db = this.firebase.firestore;
-    const [plansSnap, branchesSnap] = await Promise.all([
-      db
-        .collection(`tenants/${tenantId}/gymPlans`)
-        .where('status', '==', 'active')
-        .get(),
-      db.collection(`tenants/${tenantId}/branches`).get(),
-    ]);
-
-    const branchNames = new Map<string, string>();
-    for (const doc of branchesSnap.docs) {
-      const data = doc.data() as Record<string, unknown>;
-      branchNames.set(doc.id, String(data.name ?? ''));
-    }
+    const plansSnap = await db
+      .collection(`tenants/${tenantId}/gymPlans`)
+      .where('status', '==', 'active')
+      .get();
 
     const plans: PublicGymPlanSnapshot[] = [];
     for (const doc of plansSnap.docs) {
@@ -48,7 +40,7 @@ export class GymPublicContentRepository {
       plans.push({
         planId: doc.id,
         branchId,
-        branchName: branchId ? (branchNames.get(branchId) ?? null) : null,
+        branchName: branchId ? (activeBranchNames[branchId] ?? null) : null,
         name: String(d.name ?? ''),
         description:
           typeof d.description === 'string' && d.description.trim()

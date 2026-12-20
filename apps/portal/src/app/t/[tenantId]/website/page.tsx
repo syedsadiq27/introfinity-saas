@@ -40,6 +40,19 @@ import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
 type GetWebsiteResponse = components['schemas']['GetTenantWebsiteResponse'];
 type UpdateWebsiteBody = components['schemas']['UpdateTenantWebsiteBody'];
+type GallerySlot = 'gallery_1' | 'gallery_2' | 'gallery_3';
+
+const DEFAULT_GALLERY_ORDER: GallerySlot[] = [
+  'gallery_1',
+  'gallery_2',
+  'gallery_3',
+];
+
+const GALLERY_SLOT_LABELS: Record<GallerySlot, string> = {
+  gallery_1: 'Gallery Photo A',
+  gallery_2: 'Gallery Photo B',
+  gallery_3: 'Gallery Photo C',
+};
 
 type WebsiteTab = 'branding' | 'visibility' | 'branches' | 'gym';
 
@@ -86,6 +99,9 @@ export default function TenantWebsiteManagementPage() {
   const [description, setDescription] = React.useState('');
   const [primaryColor, setPrimaryColor] = React.useState('#0f172a');
   const [accentColor, setAccentColor] = React.useState('#059669');
+  const [galleryOrder, setGalleryOrder] = React.useState<GallerySlot[]>(
+    DEFAULT_GALLERY_ORDER
+  );
   const [customDomain, setCustomDomain] = React.useState('');
   const [metaTitle, setMetaTitle] = React.useState('');
   const [metaDescription, setMetaDescription] = React.useState('');
@@ -145,6 +161,11 @@ export default function TenantWebsiteManagementPage() {
     setDescription(cfg.branding.description ?? '');
     setPrimaryColor(cfg.branding.primaryColor);
     setAccentColor(cfg.branding.accentColor);
+    setGalleryOrder(
+      cfg.branding.galleryOrder.length > 0
+        ? (cfg.branding.galleryOrder as GallerySlot[])
+        : DEFAULT_GALLERY_ORDER
+    );
     setCustomDomain(cfg.customDomain ?? '');
     setMetaTitle(cfg.seo.metaTitle ?? '');
     setMetaDescription(cfg.seo.metaDescription ?? '');
@@ -227,6 +248,7 @@ export default function TenantWebsiteManagementPage() {
         description: description.trim() || null,
         primaryColor,
         accentColor,
+        galleryOrder,
       },
       contact: {
         showEmail,
@@ -272,7 +294,11 @@ export default function TenantWebsiteManagementPage() {
     },
     onSuccess: (data) => {
       setSaveError(null);
-      setFeedback('Website settings saved.');
+      setFeedback(
+        data.config.published
+          ? 'Draft saved. Click Publish Changes when you are ready to push updates live.'
+          : 'Website draft saved.'
+      );
       queryClient.setQueryData(tenantQueryKeys(tenantId).website(), data);
       void queryClient.invalidateQueries({
         queryKey: tenantQueryKeys(tenantId).websitePreview(),
@@ -365,6 +391,17 @@ export default function TenantWebsiteManagementPage() {
             ) : null}
             {canWrite && data ? (
               <>
+                {data.config.published && data.config.hasUnpublishedChanges ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={publishMutation.isPending}
+                    onClick={() => publishMutation.mutate(true)}
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    Publish Changes
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   variant="secondary"
@@ -382,7 +419,7 @@ export default function TenantWebsiteManagementPage() {
                   onClick={() => saveMutation.mutate()}
                 >
                   <Save className="h-3.5 w-3.5" />
-                  {saveMutation.isPending ? 'Saving…' : 'Save Changes'}
+                  {saveMutation.isPending ? 'Saving…' : 'Save Draft'}
                 </Button>
               </>
             ) : null}
@@ -411,6 +448,9 @@ export default function TenantWebsiteManagementPage() {
               <Badge tone={data.config.published ? 'success' : 'warning'}>
                 {data.config.published ? 'Published' : 'Unpublished Draft'}
               </Badge>
+              {data.config.published && data.config.hasUnpublishedChanges ? (
+                <Badge tone="warning">Unpublished draft changes</Badge>
+              ) : null}
               <span className="font-mono text-[var(--ink-muted)]">
                 {publicSiteUrl}
               </span>
@@ -730,26 +770,94 @@ export default function TenantWebsiteManagementPage() {
                     title="Brand Logo"
                     helperText="Square logo shown in the website header."
                     hasAsset={Boolean(data.config.branding.mediaSlots.logo)}
+                    assetVersion={data.config.branding.mediaSlotVersions.logo ?? null}
                     canWrite={canWrite}
-                    onChanged={() =>
+                    onChanged={() => {
                       void queryClient.invalidateQueries({
                         queryKey: tenantQueryKeys(tenantId).website(),
-                      })
-                    }
+                      });
+                      void queryClient.invalidateQueries({
+                        queryKey: tenantQueryKeys(tenantId).websitePreview(),
+                      });
+                    }}
                   />
                   <WebsiteMediaSlotCard
                     tenantId={tenantId}
                     slot="hero"
                     title="Hero Banner Photo"
-                    helperText="Featured facility image beside your headline."
+                    helperText="Full-width hero photograph behind your headline."
                     hasAsset={Boolean(data.config.branding.mediaSlots.hero)}
+                    assetVersion={data.config.branding.mediaSlotVersions.hero ?? null}
                     canWrite={canWrite}
-                    onChanged={() =>
+                    onChanged={() => {
                       void queryClient.invalidateQueries({
                         queryKey: tenantQueryKeys(tenantId).website(),
-                      })
-                    }
+                      });
+                      void queryClient.invalidateQueries({
+                        queryKey: tenantQueryKeys(tenantId).websitePreview(),
+                      });
+                    }}
                   />
+                  <div className="space-y-3 border-t border-slate-200 pt-4">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-700">
+                        Facility Gallery &amp; Display Order
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Upload up to 3 facility photos, reorder them with the
+                        arrows, then save draft &amp; publish.
+                      </p>
+                    </div>
+                    {galleryOrder.map((slot, index) => (
+                      <WebsiteMediaSlotCard
+                        key={slot}
+                        tenantId={tenantId}
+                        slot={slot}
+                        title={GALLERY_SLOT_LABELS[slot]}
+                        positionLabel={`#${index + 1}`}
+                        helperText="Shown in your public spaces gallery in this order."
+                        hasAsset={Boolean(
+                          data.config.branding.mediaSlots[slot]
+                        )}
+                        assetVersion={
+                          data.config.branding.mediaSlotVersions[slot] ?? null
+                        }
+                        canWrite={canWrite}
+                        onMovePrev={
+                          index > 0
+                            ? () =>
+                                setGalleryOrder((prev) => {
+                                  const next = [...prev];
+                                  const tmp = next[index - 1]!;
+                                  next[index - 1] = next[index]!;
+                                  next[index] = tmp;
+                                  return next;
+                                })
+                            : undefined
+                        }
+                        onMoveNext={
+                          index < galleryOrder.length - 1
+                            ? () =>
+                                setGalleryOrder((prev) => {
+                                  const next = [...prev];
+                                  const tmp = next[index + 1]!;
+                                  next[index + 1] = next[index]!;
+                                  next[index] = tmp;
+                                  return next;
+                                })
+                            : undefined
+                        }
+                        onChanged={() => {
+                          void queryClient.invalidateQueries({
+                            queryKey: tenantQueryKeys(tenantId).website(),
+                          });
+                          void queryClient.invalidateQueries({
+                            queryKey: tenantQueryKeys(tenantId).websitePreview(),
+                          });
+                        }}
+                      />
+                    ))}
+                  </div>
                 </CardContent>
               </Card>
             </div>

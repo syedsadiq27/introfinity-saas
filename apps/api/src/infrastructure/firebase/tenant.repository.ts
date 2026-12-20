@@ -35,6 +35,7 @@ import {
   validateTenantLifecycleTransition,
 } from '../../foundation/tenants/tenant-policy';
 import { FirebaseService } from './firebase.service';
+import { PublicWebsiteSnapshotService } from './public-website-snapshot.service';
 import {
   DEFAULT_INVITE_TTL_HOURS,
   IDEMPOTENCY_TTL_MS,
@@ -63,7 +64,9 @@ export type ProvisionTenantResponse = {
 @Injectable()
 export class TenantRepository {
   constructor(
-    @Inject(FirebaseService) private readonly firebase: FirebaseService
+    @Inject(FirebaseService) private readonly firebase: FirebaseService,
+    @Inject(PublicWebsiteSnapshotService)
+    private readonly publicWebsiteSnapshots: PublicWebsiteSnapshotService
   ) {}
 
   async provisionTenant(input: {
@@ -523,123 +526,142 @@ export class TenantRepository {
     const platformAuditId = randomUUID();
     const tenantAuditId = randomUUID();
 
-    return this.firebase.firestore.runTransaction(async (tx) => {
-      await revalidatePlatformActorInTransaction(
-        this.firebase.firestore,
-        tx,
-        input.actorUid,
-        'platform:tenants:lifecycle'
-      );
+    const updatedTenant = await this.firebase.firestore.runTransaction(
+      async (tx) => {
+        await revalidatePlatformActorInTransaction(
+          this.firebase.firestore,
+          tx,
+          input.actorUid,
+          'platform:tenants:lifecycle'
+        );
 
-      const tenantSnap = await tx.get(tenantRef);
-      if (!tenantSnap.exists) {
-        throw new NotFoundException({
-          code: 'NOT_FOUND',
-          message: 'Tenant not found',
+        const tenantSnap = await tx.get(tenantRef);
+        if (!tenantSnap.exists) {
+          throw new NotFoundException({
+            code: 'NOT_FOUND',
+            message: 'Tenant not found',
+          });
+        }
+
+        const current = mapTenant(
+          input.tenantId,
+          tenantSnap.data() as Record<string, unknown>
+        );
+        const activeOwnersSnap =
+          input.targetStatus === 'active'
+            ? await tx.get(
+                this.firebase.firestore
+                  .collection(`tenants/${input.tenantId}/memberships`)
+                  .where('roleId', '==', OWNER_ROLE_ID)
+                  .where('status', '==', 'active')
+              )
+            : null;
+        const effectiveOwnerCount =
+          activeOwnersSnap !== null
+            ? activeOwnersSnap.size
+            : current.activeOwnerCount;
+
+        const validation = validateTenantLifecycleTransition(
+          current.status,
+          input.targetStatus,
+          input.reason,
+          effectiveOwnerCount
+        );
+        if (!validation.valid) {
+          throw new ConflictException({
+            code: 'CONFLICT',
+            message: validation.message,
+          });
+        }
+
+        const pendingInvites =
+          current.status === 'pending' && input.targetStatus === 'archived'
+            ? await tx.get(
+                this.firebase.firestore
+                  .collection(`tenants/${input.tenantId}/invitations`)
+                  .where('status', '==', 'pending')
+              )
+            : null;
+
+        const now = Timestamp.now();
+        tx.update(tenantRef, {
+          status: input.targetStatus,
+          updatedAt: now,
         });
-      }
 
-      const current = mapTenant(
-        input.tenantId,
-        tenantSnap.data() as Record<string, unknown>
-      );
-      const activeOwnersSnap =
-        input.targetStatus === 'active'
-          ? await tx.get(
-              this.firebase.firestore
-                .collection(`tenants/${input.tenantId}/memberships`)
-                .where('roleId', '==', OWNER_ROLE_ID)
-                .where('status', '==', 'active')
-            )
-          : null;
-      const effectiveOwnerCount =
-        activeOwnersSnap !== null
-          ? activeOwnersSnap.size
-          : current.activeOwnerCount;
-
-      const validation = validateTenantLifecycleTransition(
-        current.status,
-        input.targetStatus,
-        input.reason,
-        effectiveOwnerCount
-      );
-      if (!validation.valid) {
-        throw new ConflictException({
-          code: 'CONFLICT',
-          message: validation.message,
-        });
-      }
-
-      const pendingInvites =
-        current.status === 'pending' && input.targetStatus === 'archived'
-          ? await tx.get(
-              this.firebase.firestore
-                .collection(`tenants/${input.tenantId}/invitations`)
-                .where('status', '==', 'pending')
-            )
-          : null;
-
-      const now = Timestamp.now();
-      tx.update(tenantRef, {
-        status: input.targetStatus,
-        updatedAt: now,
-      });
-
-      if (pendingInvites) {
-        for (const inviteDoc of pendingInvites.docs) {
-          tx.update(inviteDoc.ref, { status: 'revoked' });
-          const tokenHash = inviteDoc.get('tokenHash');
-          if (typeof tokenHash === 'string' && tokenHash.length > 0) {
-            tx.update(
-              this.firebase.firestore.doc(`invitationTokenIndex/${tokenHash}`),
-              { status: 'revoked', updatedAt: now }
-            );
+        if (pendingInvites) {
+          for (const inviteDoc of pendingInvites.docs) {
+            tx.update(inviteDoc.ref, { status: 'revoked' });
+            const tokenHash = inviteDoc.get('tokenHash');
+            if (typeof tokenHash === 'string' && tokenHash.length > 0) {
+              tx.update(
+                this.firebase.firestore.doc(
+                  `invitationTokenIndex/${tokenHash}`
+                ),
+                { status: 'revoked', updatedAt: now }
+              );
+            }
           }
         }
+
+        const metadata = {
+          fromStatus: current.status,
+          toStatus: input.targetStatus,
+          hasReason: Boolean(input.reason?.trim()),
+        };
+        tx.set(
+          this.firebase.firestore.doc(`platformAuditLogs/${platformAuditId}`),
+          {
+            eventId: platformAuditId,
+            actorUid: input.actorUid,
+            action: 'tenant.lifecycle_changed',
+            targetType: 'tenant',
+            targetId: input.tenantId,
+            tenantId: input.tenantId,
+            requestId: input.requestId,
+            metadata,
+            createdAt: now,
+          }
+        );
+        tx.set(
+          this.firebase.firestore.doc(
+            `tenants/${input.tenantId}/auditLogs/${tenantAuditId}`
+          ),
+          {
+            eventId: tenantAuditId,
+            tenantId: input.tenantId,
+            actorUid: input.actorUid,
+            action: 'tenant.lifecycle_changed',
+            targetType: 'tenant',
+            targetId: input.tenantId,
+            requestId: input.requestId,
+            metadata,
+            createdAt: now,
+          }
+        );
+
+        return {
+          ...current,
+          status: input.targetStatus,
+          updatedAt: now.toDate().toISOString(),
+        };
       }
+    );
 
-      const metadata = {
-        fromStatus: current.status,
-        toStatus: input.targetStatus,
-        hasReason: Boolean(input.reason?.trim()),
-      };
-      tx.set(
-        this.firebase.firestore.doc(`platformAuditLogs/${platformAuditId}`),
-        {
-          eventId: platformAuditId,
-          actorUid: input.actorUid,
-          action: 'tenant.lifecycle_changed',
-          targetType: 'tenant',
-          targetId: input.tenantId,
-          tenantId: input.tenantId,
-          requestId: input.requestId,
-          metadata,
-          createdAt: now,
-        }
+    if (
+      input.targetStatus === 'suspended' ||
+      input.targetStatus === 'archived'
+    ) {
+      await this.publicWebsiteSnapshots.revokePublishedSnapshotForTenant(
+        input.tenantId
       );
-      tx.set(
-        this.firebase.firestore.doc(
-          `tenants/${input.tenantId}/auditLogs/${tenantAuditId}`
-        ),
-        {
-          eventId: tenantAuditId,
-          tenantId: input.tenantId,
-          actorUid: input.actorUid,
-          action: 'tenant.lifecycle_changed',
-          targetType: 'tenant',
-          targetId: input.tenantId,
-          requestId: input.requestId,
-          metadata,
-          createdAt: now,
-        }
+    } else if (input.targetStatus === 'active') {
+      await this.publicWebsiteSnapshots.rebuildPublishedSnapshotForTenant(
+        input.tenantId
       );
+    }
 
-      return {
-        ...current,
-        status: input.targetStatus,
-        updatedAt: now.toDate().toISOString(),
-      };
-    });
+    return updatedTenant;
   }
 
   async setTenantSubscription(input: {
@@ -658,120 +680,127 @@ export class TenantRepository {
     const platformAuditId = randomUUID();
     const tenantAuditId = randomUUID();
 
-    return this.firebase.firestore.runTransaction(async (tx) => {
-      await revalidatePlatformActorInTransaction(
-        this.firebase.firestore,
-        tx,
-        input.actorUid,
-        'platform:subscriptions:write'
-      );
+    const updatedSub = await this.firebase.firestore.runTransaction(
+      async (tx) => {
+        await revalidatePlatformActorInTransaction(
+          this.firebase.firestore,
+          tx,
+          input.actorUid,
+          'platform:subscriptions:write'
+        );
 
-      const [tenantSnap, existingSubSnap] = await Promise.all([
-        tx.get(tenantRef),
-        tx.get(subRef),
-      ]);
-      if (!tenantSnap.exists) {
-        throw new NotFoundException({
-          code: 'NOT_FOUND',
-          message: 'Tenant not found',
-        });
-      }
-
-      const now = Timestamp.now();
-      const effectiveFrom =
-        existingSubSnap.exists &&
-        existingSubSnap.get('effectiveFrom') instanceof Timestamp
-          ? (existingSubSnap.get('effectiveFrom') as Timestamp)
-          : now;
-      const effectiveUntil = input.effectiveUntil
-        ? Timestamp.fromDate(new Date(input.effectiveUntil))
-        : null;
-
-      const existingSubData = existingSubSnap.exists
-        ? (existingSubSnap.data() as Record<string, unknown>)
-        : undefined;
-      const previousEnabledProducts = existingSubData
-        ? mapSubscription(input.tenantId, existingSubData).enabledProducts
-        : [];
-      const nextEnabledProducts =
-        input.enabledProducts !== undefined
-          ? [
-              ...new Set(
-                input.enabledProducts
-                  .map((p) => p.trim().toLowerCase())
-                  .filter(Boolean)
-              ),
-            ].sort()
-          : previousEnabledProducts;
-
-      const nextVersions = {
-        ...mapProductEntitlementVersions(existingSubData),
-      };
-      const disabledProducts: string[] = [];
-      for (const prevProduct of previousEnabledProducts) {
-        if (!nextEnabledProducts.includes(prevProduct)) {
-          nextVersions[prevProduct] = (nextVersions[prevProduct] ?? 0) + 1;
-          disabledProducts.push(prevProduct);
+        const [tenantSnap, existingSubSnap] = await Promise.all([
+          tx.get(tenantRef),
+          tx.get(subRef),
+        ]);
+        if (!tenantSnap.exists) {
+          throw new NotFoundException({
+            code: 'NOT_FOUND',
+            message: 'Tenant not found',
+          });
         }
-      }
 
-      const updatedDoc = {
-        subscriptionId: 'current',
-        tenantId: input.tenantId,
-        planCode: input.planCode,
-        status: input.status,
-        enabledProducts: nextEnabledProducts,
-        productEntitlementVersions: nextVersions,
-        effectiveFrom,
-        effectiveUntil,
-        updatedByUid: input.actorUid,
-        updatedAt: now,
-      };
-      tx.set(subRef, updatedDoc);
+        const now = Timestamp.now();
+        const effectiveFrom =
+          existingSubSnap.exists &&
+          existingSubSnap.get('effectiveFrom') instanceof Timestamp
+            ? (existingSubSnap.get('effectiveFrom') as Timestamp)
+            : now;
+        const effectiveUntil = input.effectiveUntil
+          ? Timestamp.fromDate(new Date(input.effectiveUntil))
+          : null;
 
-      const metadata = {
-        planCode: input.planCode,
-        previousStatus: existingSubSnap.exists
-          ? String(existingSubSnap.get('status') ?? 'none')
-          : 'none',
-        newStatus: input.status,
-        enabledProducts: nextEnabledProducts.join(','),
-        disabledProducts:
-          disabledProducts.length > 0 ? disabledProducts.join(',') : null,
-      };
-      tx.set(
-        this.firebase.firestore.doc(`platformAuditLogs/${platformAuditId}`),
-        {
-          eventId: platformAuditId,
-          actorUid: input.actorUid,
-          action: 'subscription.updated',
-          targetType: 'subscription',
-          targetId: 'current',
+        const existingSubData = existingSubSnap.exists
+          ? (existingSubSnap.data() as Record<string, unknown>)
+          : undefined;
+        const previousEnabledProducts = existingSubData
+          ? mapSubscription(input.tenantId, existingSubData).enabledProducts
+          : [];
+        const nextEnabledProducts =
+          input.enabledProducts !== undefined
+            ? [
+                ...new Set(
+                  input.enabledProducts
+                    .map((p) => p.trim().toLowerCase())
+                    .filter(Boolean)
+                ),
+              ].sort()
+            : previousEnabledProducts;
+
+        const nextVersions = {
+          ...mapProductEntitlementVersions(existingSubData),
+        };
+        const disabledProducts: string[] = [];
+        for (const prevProduct of previousEnabledProducts) {
+          if (!nextEnabledProducts.includes(prevProduct)) {
+            nextVersions[prevProduct] = (nextVersions[prevProduct] ?? 0) + 1;
+            disabledProducts.push(prevProduct);
+          }
+        }
+
+        const updatedDoc = {
+          subscriptionId: 'current',
           tenantId: input.tenantId,
-          requestId: input.requestId,
-          metadata,
-          createdAt: now,
-        }
-      );
-      tx.set(
-        this.firebase.firestore.doc(
-          `tenants/${input.tenantId}/auditLogs/${tenantAuditId}`
-        ),
-        {
-          eventId: tenantAuditId,
-          tenantId: input.tenantId,
-          actorUid: input.actorUid,
-          action: 'subscription.updated',
-          targetType: 'subscription',
-          targetId: 'current',
-          requestId: input.requestId,
-          metadata,
-          createdAt: now,
-        }
-      );
+          planCode: input.planCode,
+          status: input.status,
+          enabledProducts: nextEnabledProducts,
+          productEntitlementVersions: nextVersions,
+          effectiveFrom,
+          effectiveUntil,
+          updatedByUid: input.actorUid,
+          updatedAt: now,
+        };
+        tx.set(subRef, updatedDoc);
 
-      return mapSubscription(input.tenantId, updatedDoc);
-    });
+        const metadata = {
+          planCode: input.planCode,
+          previousStatus: existingSubSnap.exists
+            ? String(existingSubSnap.get('status') ?? 'none')
+            : 'none',
+          newStatus: input.status,
+          enabledProducts: nextEnabledProducts.join(','),
+          disabledProducts:
+            disabledProducts.length > 0 ? disabledProducts.join(',') : null,
+        };
+        tx.set(
+          this.firebase.firestore.doc(`platformAuditLogs/${platformAuditId}`),
+          {
+            eventId: platformAuditId,
+            actorUid: input.actorUid,
+            action: 'subscription.updated',
+            targetType: 'subscription',
+            targetId: 'current',
+            tenantId: input.tenantId,
+            requestId: input.requestId,
+            metadata,
+            createdAt: now,
+          }
+        );
+        tx.set(
+          this.firebase.firestore.doc(
+            `tenants/${input.tenantId}/auditLogs/${tenantAuditId}`
+          ),
+          {
+            eventId: tenantAuditId,
+            tenantId: input.tenantId,
+            actorUid: input.actorUid,
+            action: 'subscription.updated',
+            targetType: 'subscription',
+            targetId: 'current',
+            requestId: input.requestId,
+            metadata,
+            createdAt: now,
+          }
+        );
+
+        return mapSubscription(input.tenantId, updatedDoc);
+      }
+    );
+
+    await this.publicWebsiteSnapshots.rebuildPublishedSnapshotForTenant(
+      input.tenantId
+    );
+    return updatedSub;
   }
 
   async loadTenantContext(

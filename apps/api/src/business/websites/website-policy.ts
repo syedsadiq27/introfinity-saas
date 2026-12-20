@@ -1,11 +1,13 @@
 import type { BranchRecord } from '../branches/branches.types';
 import {
+  WEBSITE_GALLERY_SLOTS,
   WEBSITE_MEDIA_SLOTS,
   type PublicWebsiteBranch,
   type PublicWebsitePayload,
   type PublicWebsiteProductSection,
   type TenantWebsiteBranchOverride,
   type TenantWebsiteConfigRecord,
+  type WebsiteGallerySlot,
   type WebsiteMediaSlot,
 } from './website.types';
 
@@ -13,13 +15,45 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const DOMAIN_RE =
   /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const MEDIA_SLOT_SET = new Set<string>(WEBSITE_MEDIA_SLOTS);
+const GALLERY_SLOT_SET = new Set<string>(WEBSITE_GALLERY_SLOTS);
 
 export const DEFAULT_PRIMARY_COLOR = '#0f172a';
 export const DEFAULT_ACCENT_COLOR = '#059669';
 export const DEFAULT_INQUIRY_CTA_LABEL = 'Request Information';
+export const DEFAULT_GALLERY_ORDER: readonly WebsiteGallerySlot[] = [
+  ...WEBSITE_GALLERY_SLOTS,
+];
 
 export function isWebsiteMediaSlot(value: string): value is WebsiteMediaSlot {
   return MEDIA_SLOT_SET.has(value);
+}
+
+export function isWebsiteGallerySlot(
+  value: string
+): value is WebsiteGallerySlot {
+  return GALLERY_SLOT_SET.has(value);
+}
+
+export function normalizeGalleryOrder(
+  raw: readonly string[] | null | undefined
+): WebsiteGallerySlot[] {
+  const ordered: WebsiteGallerySlot[] = [];
+  const seen = new Set<WebsiteGallerySlot>();
+  if (Array.isArray(raw)) {
+    for (const slot of raw) {
+      if (isWebsiteGallerySlot(slot) && !seen.has(slot)) {
+        seen.add(slot);
+        ordered.push(slot);
+      }
+    }
+  }
+  for (const slot of WEBSITE_GALLERY_SLOTS) {
+    if (!seen.has(slot)) {
+      seen.add(slot);
+      ordered.push(slot);
+    }
+  }
+  return ordered;
 }
 
 export function normalizeHexColor(
@@ -93,6 +127,7 @@ export function createDefaultWebsiteConfig(params: {
   return {
     tenantId: params.tenantId,
     published: false,
+    hasUnpublishedChanges: false,
     publishedAt: null,
     unpublishedAt: null,
     customDomain: null,
@@ -103,6 +138,8 @@ export function createDefaultWebsiteConfig(params: {
       primaryColor: DEFAULT_PRIMARY_COLOR,
       accentColor: DEFAULT_ACCENT_COLOR,
       mediaSlots: {},
+      mediaSlotVersions: {},
+      galleryOrder: [...WEBSITE_GALLERY_SLOTS],
     },
     contact: {
       showEmail: false,
@@ -144,10 +181,19 @@ export function projectPublicWebsitePayload(params: {
   const { slug, config, activeBranches, productSections, mediaBasePath } =
     params;
 
-  const mediaUrl = (slot: WebsiteMediaSlot): string | null =>
-    config.branding.mediaSlots[slot] ? `${mediaBasePath}/${slot}` : null;
+  const mediaUrl = (slot: WebsiteMediaSlot): string | null => {
+    if (!config.branding.mediaSlots[slot]) {
+      return null;
+    }
+    const version = config.branding.mediaSlotVersions?.[slot];
+    const base = `${mediaBasePath}/${slot}`;
+    return version ? `${base}?v=${encodeURIComponent(version)}` : base;
+  };
 
-  const galleryImageUrls = (['gallery_1', 'gallery_2', 'gallery_3'] as const)
+  const orderedGallerySlots = normalizeGalleryOrder(
+    config.branding.galleryOrder
+  );
+  const galleryImageUrls = orderedGallerySlots
     .map((slot) => mediaUrl(slot))
     .filter((url): url is string => url !== null);
 
@@ -182,7 +228,7 @@ export function projectPublicWebsitePayload(params: {
   const fallbackMetaDesc =
     config.branding.tagline?.trim() ||
     config.branding.description?.trim().slice(0, 160) ||
-    `Explore ${displayName}, branch locations, services, and send an inquiry.`;
+    `Explore ${displayName}, locations, services, and send an inquiry.`;
 
   return {
     slug,

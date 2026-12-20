@@ -1,7 +1,6 @@
 'use client';
 
 import * as React from 'react';
-import Link from 'next/link';
 import {
   AnimatePresence,
   motion,
@@ -11,10 +10,8 @@ import {
 } from 'motion/react';
 import {
   ArrowRight,
-  ArrowUpRight,
   CalendarClock,
   CheckCircle2,
-  Globe,
   MessageCircle,
   Receipt,
   Sparkles,
@@ -152,14 +149,13 @@ export function SaasHeroShowcase() {
                 Book a Private Walkthrough
                 <ArrowRight className="h-4 w-4" />
               </a>
-              <Link
-                href="/sites/alpha-athletics"
+              <a
+                href="#workflows"
                 className="inline-flex h-13 items-center gap-2 rounded-full border border-[#111214]/20 bg-transparent px-6 text-sm font-semibold text-[#111214] transition-colors hover:border-[#111214] hover:bg-[#111214] hover:text-white"
               >
-                <Globe className="h-4 w-4" />
-                See Live Gym Website
-                <ArrowUpRight className="h-4 w-4" />
-              </Link>
+                Explore Interactive Tour
+                <ArrowRight className="h-4 w-4" />
+              </a>
             </motion.div>
 
             <motion.div

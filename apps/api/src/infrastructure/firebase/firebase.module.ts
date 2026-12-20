@@ -30,6 +30,7 @@ import { InvitationRepository } from './invitation.repository';
 import { NotificationRepository } from './notification.repository';
 import { PlatformInquiryRepository } from './platform-inquiry.repository';
 import { PrivateStorageService } from './private-storage.service';
+import { PublicWebsiteSnapshotService } from './public-website-snapshot.service';
 import { TenantInquiryRepository } from './tenant-inquiry.repository';
 import { TenantRepository } from './tenant.repository';
 import { WebsiteRepository } from './website.repository';
@@ -53,6 +54,7 @@ export class FirebaseModule {
         GymExportRepository,
         GymPublicContentRepository,
         PlatformInquiryRepository,
+        PublicWebsiteSnapshotService,
         WebsiteRepository,
         TenantInquiryRepository,
         TenantRepository,
@@ -93,6 +95,7 @@ export class FirebaseModule {
         GymExportRepository,
         GymPublicContentRepository,
         PlatformInquiryRepository,
+        PublicWebsiteSnapshotService,
         WebsiteRepository,
         TenantInquiryRepository,
         TenantRepository,

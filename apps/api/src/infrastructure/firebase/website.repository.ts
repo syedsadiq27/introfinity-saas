@@ -10,29 +10,33 @@ import { Timestamp } from 'firebase-admin/firestore';
 import type { BranchRecord } from '../../business/branches/branches.types';
 import { PublicWebsiteRegistry } from '../../business/websites/public-website-registry.service';
 import {
-  createDefaultWebsiteConfig,
   DEFAULT_ACCENT_COLOR,
   DEFAULT_INQUIRY_CTA_LABEL,
   DEFAULT_PRIMARY_COLOR,
-  isWebsiteMediaSlot,
   normalizeCustomDomain,
+  normalizeGalleryOrder,
   normalizeHexColor,
   normalizeSafeHttpUrl,
-  projectPublicWebsitePayload,
 } from '../../business/websites/website-policy';
 import type {
   PublicWebsitePayload,
   TenantWebsiteBranchOverride,
   TenantWebsiteConfigRecord,
   TenantWebsiteHighlight,
+  WebsiteGallerySlot,
   WebsiteMediaSlot,
 } from '../../business/websites/website.types';
 import { FirebaseService } from './firebase.service';
-import { mapSubscription, mapTenant, toIsoString } from './firestore-helpers';
+import { mapSubscription, mapTenant } from './firestore-helpers';
 import {
   PrivateStorageService,
   validatePrivateImageUpload,
 } from './private-storage.service';
+import {
+  mapBranchRecordForWebsite,
+  mapWebsiteConfigRecord,
+  PublicWebsiteSnapshotService,
+} from './public-website-snapshot.service';
 
 function nullableTrim(value: unknown): string | null {
   if (typeof value !== 'string') {
@@ -42,172 +46,28 @@ function nullableTrim(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function mapBranchRecord(
-  tenantId: string,
-  branchId: string,
-  data: Record<string, unknown>
-): BranchRecord {
-  return {
-    branchId,
-    tenantId,
-    name: String(data.name ?? ''),
-    code: nullableTrim(data.code),
-    location: String(data.location ?? ''),
-    managerName: nullableTrim(data.managerName),
-    phone: nullableTrim(data.phone),
-    timezone: String(data.timezone ?? 'UTC'),
-    currency: String(data.currency ?? 'USD'),
-    locale: String(data.locale ?? 'en-US'),
-    logoAssetPath: nullableTrim(data.logoAssetPath),
-    status: data.status === 'archived' ? 'archived' : 'active',
-    createdByUid: String(data.createdByUid ?? ''),
-    updatedByUid: String(data.updatedByUid ?? ''),
-    createdAt: toIsoString(data.createdAt),
-    updatedAt: toIsoString(data.updatedAt),
-  };
+function readDraftRevision(raw: Record<string, unknown> | null): number {
+  if (
+    raw &&
+    typeof raw.draftRevision === 'number' &&
+    Number.isFinite(raw.draftRevision)
+  ) {
+    return Math.trunc(raw.draftRevision);
+  }
+  return 0;
 }
 
-function mapWebsiteConfig(
-  tenantId: string,
-  tenantName: string,
-  raw: Record<string, unknown> | null,
-  businessDefaults?: {
-    brandTagline?: string | null;
-    supportPhone?: string | null;
+function readPublishedRevision(
+  raw: Record<string, unknown> | null
+): number | null {
+  if (
+    raw &&
+    typeof raw.publishedRevision === 'number' &&
+    Number.isFinite(raw.publishedRevision)
+  ) {
+    return Math.trunc(raw.publishedRevision);
   }
-): TenantWebsiteConfigRecord {
-  const defaults = createDefaultWebsiteConfig({
-    tenantId,
-    tenantName,
-    brandTagline: businessDefaults?.brandTagline,
-    supportPhone: businessDefaults?.supportPhone,
-  });
-  if (!raw) {
-    return defaults;
-  }
-
-  const brandingRaw =
-    raw.branding && typeof raw.branding === 'object'
-      ? (raw.branding as Record<string, unknown>)
-      : {};
-  const contactRaw =
-    raw.contact && typeof raw.contact === 'object'
-      ? (raw.contact as Record<string, unknown>)
-      : {};
-  const visibilityRaw =
-    raw.visibility && typeof raw.visibility === 'object'
-      ? (raw.visibility as Record<string, unknown>)
-      : {};
-  const seoRaw =
-    raw.seo && typeof raw.seo === 'object'
-      ? (raw.seo as Record<string, unknown>)
-      : {};
-
-  const mediaSlots: Partial<Record<WebsiteMediaSlot, string>> = {};
-  if (brandingRaw.mediaSlots && typeof brandingRaw.mediaSlots === 'object') {
-    for (const [key, val] of Object.entries(
-      brandingRaw.mediaSlots as Record<string, unknown>
-    )) {
-      if (isWebsiteMediaSlot(key) && typeof val === 'string' && val.trim()) {
-        mediaSlots[key] = val.trim();
-      }
-    }
-  }
-
-  const highlights: TenantWebsiteHighlight[] = Array.isArray(raw.highlights)
-    ? raw.highlights
-        .filter(
-          (item): item is Record<string, unknown> =>
-            Boolean(item) && typeof item === 'object'
-        )
-        .map((item) => ({
-          title: String(item.title ?? '').trim(),
-          description: String(item.description ?? '').trim(),
-        }))
-        .filter((item) => item.title.length > 0 && item.description.length > 0)
-        .slice(0, 6)
-    : [];
-
-  const branchOverrides: Record<string, TenantWebsiteBranchOverride> = {};
-  if (raw.branchOverrides && typeof raw.branchOverrides === 'object') {
-    for (const [branchId, overrideVal] of Object.entries(
-      raw.branchOverrides as Record<string, unknown>
-    )) {
-      if (!overrideVal || typeof overrideVal !== 'object') {
-        continue;
-      }
-      const o = overrideVal as Record<string, unknown>;
-      branchOverrides[branchId] = {
-        visible: o.visible !== false,
-        publicDescription: nullableTrim(o.publicDescription),
-        businessHours: nullableTrim(o.businessHours),
-        publicPhone: nullableTrim(o.publicPhone),
-        publicAddress: nullableTrim(o.publicAddress),
-        mapUrl: normalizeSafeHttpUrl(nullableTrim(o.mapUrl)),
-      };
-    }
-  }
-
-  const productSections: Record<string, Record<string, unknown>> = {};
-  if (raw.productSections && typeof raw.productSections === 'object') {
-    for (const [key, val] of Object.entries(
-      raw.productSections as Record<string, unknown>
-    )) {
-      if (val && typeof val === 'object') {
-        productSections[key] = val as Record<string, unknown>;
-      }
-    }
-  }
-
-  return {
-    tenantId,
-    published: raw.published === true,
-    publishedAt: raw.publishedAt ? toIsoString(raw.publishedAt) : null,
-    unpublishedAt: raw.unpublishedAt ? toIsoString(raw.unpublishedAt) : null,
-    customDomain: normalizeCustomDomain(nullableTrim(raw.customDomain)),
-    branding: {
-      displayName: nullableTrim(brandingRaw.displayName) || tenantName,
-      tagline: nullableTrim(brandingRaw.tagline),
-      description: nullableTrim(brandingRaw.description),
-      primaryColor: normalizeHexColor(
-        nullableTrim(brandingRaw.primaryColor),
-        DEFAULT_PRIMARY_COLOR
-      ),
-      accentColor: normalizeHexColor(
-        nullableTrim(brandingRaw.accentColor),
-        DEFAULT_ACCENT_COLOR
-      ),
-      mediaSlots,
-    },
-    contact: {
-      showEmail: contactRaw.showEmail === true,
-      email: nullableTrim(contactRaw.email),
-      showPhone: contactRaw.showPhone === true,
-      phone: nullableTrim(contactRaw.phone),
-      showWhatsapp: contactRaw.showWhatsapp === true,
-      whatsappNumber: nullableTrim(contactRaw.whatsappNumber),
-      showAddress: contactRaw.showAddress === true,
-      address: nullableTrim(contactRaw.address),
-      inquiryCtaLabel:
-        nullableTrim(contactRaw.inquiryCtaLabel) || DEFAULT_INQUIRY_CTA_LABEL,
-    },
-    visibility: {
-      showBranches: visibilityRaw.showBranches !== false,
-      showBranchPhone: visibilityRaw.showBranchPhone !== false,
-      showBranchHours: visibilityRaw.showBranchHours !== false,
-      showPricing: visibilityRaw.showPricing !== false,
-      showInquiryForm: visibilityRaw.showInquiryForm !== false,
-    },
-    seo: {
-      metaTitle: nullableTrim(seoRaw.metaTitle),
-      metaDescription: nullableTrim(seoRaw.metaDescription),
-    },
-    highlights,
-    branchOverrides,
-    productSections,
-    updatedByUid: nullableTrim(raw.updatedByUid),
-    updatedAt: raw.updatedAt ? toIsoString(raw.updatedAt) : null,
-  };
+  return null;
 }
 
 @Injectable()
@@ -217,7 +77,9 @@ export class WebsiteRepository {
     @Inject(PrivateStorageService)
     private readonly storage: PrivateStorageService,
     @Inject(PublicWebsiteRegistry)
-    private readonly productRegistry: PublicWebsiteRegistry
+    private readonly productRegistry: PublicWebsiteRegistry,
+    @Inject(PublicWebsiteSnapshotService)
+    private readonly snapshots: PublicWebsiteSnapshotService
   ) {}
 
   private async loadTenantWebsiteState(tenantId: string): Promise<{
@@ -226,15 +88,18 @@ export class WebsiteRepository {
     tenantStatus: string;
     enabledProducts: string[];
     config: TenantWebsiteConfigRecord;
+    rawDraft: Record<string, unknown> | null;
+    publishedConfig: TenantWebsiteConfigRecord | null;
     branches: BranchRecord[];
   }> {
     const db = this.firebase.firestore;
-    const [tenantSnap, subSnap, bizSnap, webSnap, branchesSnap] =
+    const [tenantSnap, subSnap, bizSnap, webSnap, publishedSnap, branchesSnap] =
       await Promise.all([
         db.doc(`tenants/${tenantId}`).get(),
         db.doc(`tenants/${tenantId}/subscriptions/current`).get(),
         db.doc(`tenants/${tenantId}/businessSettings/default`).get(),
         db.doc(`tenants/${tenantId}/websiteConfig/default`).get(),
+        db.doc(`tenants/${tenantId}/websiteConfig/published`).get(),
         db
           .collection(`tenants/${tenantId}/branches`)
           .orderBy('createdAt', 'asc')
@@ -258,19 +123,27 @@ export class WebsiteRepository {
     const bizData = bizSnap.exists
       ? (bizSnap.data() as Record<string, unknown>)
       : {};
+    const rawDraft = webSnap.exists
+      ? (webSnap.data() as Record<string, unknown>)
+      : null;
+    const rawPublished = publishedSnap.exists
+      ? (publishedSnap.data() as Record<string, unknown>)
+      : null;
 
-    const config = mapWebsiteConfig(
-      tenantId,
-      tenant.name,
-      webSnap.exists ? (webSnap.data() as Record<string, unknown>) : null,
-      {
-        brandTagline: nullableTrim(bizData.brandTagline),
-        supportPhone: nullableTrim(bizData.supportPhone),
-      }
-    );
+    const config = mapWebsiteConfigRecord(tenantId, tenant.name, rawDraft, {
+      brandTagline: nullableTrim(bizData.brandTagline),
+      supportPhone: nullableTrim(bizData.supportPhone),
+    });
+    const publishedConfig = rawPublished
+      ? mapWebsiteConfigRecord(tenantId, tenant.name, rawPublished)
+      : null;
 
     const branches = branchesSnap.docs.map((doc) =>
-      mapBranchRecord(tenantId, doc.id, doc.data() as Record<string, unknown>)
+      mapBranchRecordForWebsite(
+        tenantId,
+        doc.id,
+        doc.data() as Record<string, unknown>
+      )
     );
 
     return {
@@ -279,6 +152,8 @@ export class WebsiteRepository {
       tenantStatus: tenant.status,
       enabledProducts: sub?.enabledProducts ?? [],
       config,
+      rawDraft,
+      publishedConfig,
       branches,
     };
   }
@@ -325,6 +200,7 @@ export class WebsiteRepository {
         description?: string | null;
         primaryColor: string;
         accentColor: string;
+        galleryOrder?: WebsiteGallerySlot[];
       };
       contact: {
         showEmail: boolean;
@@ -395,14 +271,23 @@ export class WebsiteRepository {
         ? normalizeCustomDomain(params.input.customDomain)
         : state.config.customDomain;
 
+    const nextGalleryOrder =
+      params.input.branding.galleryOrder !== undefined
+        ? normalizeGalleryOrder(params.input.branding.galleryOrder)
+        : state.config.branding.galleryOrder;
+
+    const prevDraftDomain = state.config.customDomain;
+    const publishedDomain = state.publishedConfig?.customDomain ?? null;
+    const nextDraftRevision = readDraftRevision(state.rawDraft) + 1;
+    const publishedRevision = readPublishedRevision(state.rawDraft);
+
     const now = Timestamp.now();
     const configRef = db.doc(
       `tenants/${params.tenantId}/websiteConfig/default`
     );
 
     const nextRecord = await db.runTransaction(async (tx) => {
-      const prevCustomDomain = state.config.customDomain;
-      if (nextCustomDomain && nextCustomDomain !== prevCustomDomain) {
+      if (nextCustomDomain && nextCustomDomain !== prevDraftDomain) {
         const domainRef = db.doc(`publicWebsiteDomains/${nextCustomDomain}`);
         const domainSnap = await tx.get(domainRef);
         if (
@@ -415,15 +300,28 @@ export class WebsiteRepository {
             message: 'That custom domain is already reserved by another tenant',
           });
         }
-        tx.set(domainRef, {
-          customDomain: nextCustomDomain,
-          tenantId: params.tenantId,
-          tenantSlug: state.tenantSlug,
-          updatedAt: now,
-        });
+        const alreadyPublishedOnDomain =
+          state.config.published && publishedDomain === nextCustomDomain;
+        tx.set(
+          domainRef,
+          {
+            customDomain: nextCustomDomain,
+            tenantId: params.tenantId,
+            tenantSlug: state.tenantSlug,
+            published: alreadyPublishedOnDomain,
+            tenantActive: state.tenantStatus === 'active',
+            updatedAt: now,
+          },
+          { merge: true }
+        );
       }
-      if (prevCustomDomain && prevCustomDomain !== nextCustomDomain) {
-        const oldRef = db.doc(`publicWebsiteDomains/${prevCustomDomain}`);
+
+      if (
+        prevDraftDomain &&
+        prevDraftDomain !== nextCustomDomain &&
+        prevDraftDomain !== publishedDomain
+      ) {
+        const oldRef = db.doc(`publicWebsiteDomains/${prevDraftDomain}`);
         const oldSnap = await tx.get(oldRef);
         if (
           oldSnap.exists &&
@@ -437,6 +335,8 @@ export class WebsiteRepository {
       const payload: Record<string, unknown> = {
         tenantId: params.tenantId,
         published: state.config.published,
+        draftRevision: nextDraftRevision,
+        publishedRevision,
         publishedAt: state.config.publishedAt
           ? Timestamp.fromDate(new Date(state.config.publishedAt))
           : null,
@@ -457,6 +357,8 @@ export class WebsiteRepository {
             DEFAULT_ACCENT_COLOR
           ),
           mediaSlots: state.config.branding.mediaSlots,
+          mediaSlotVersions: state.config.branding.mediaSlotVersions,
+          galleryOrder: nextGalleryOrder,
         },
         contact: {
           showEmail: params.input.contact.showEmail,
@@ -496,6 +398,7 @@ export class WebsiteRepository {
         requestId: params.requestId,
         metadata: {
           published: state.config.published,
+          draftRevision: nextDraftRevision,
           showPricing: params.input.visibility.showPricing,
           showBranches: params.input.visibility.showBranches,
           showInquiryForm: params.input.visibility.showInquiryForm,
@@ -504,7 +407,7 @@ export class WebsiteRepository {
         createdAt: now,
       });
 
-      return mapWebsiteConfig(params.tenantId, state.tenantName, payload);
+      return mapWebsiteConfigRecord(params.tenantId, state.tenantName, payload);
     });
 
     return nextRecord;
@@ -530,22 +433,73 @@ export class WebsiteRepository {
     const configRef = db.doc(
       `tenants/${params.tenantId}/websiteConfig/default`
     );
+    const publishedRef = db.doc(
+      `tenants/${params.tenantId}/websiteConfig/published`
+    );
+
+    const currentDraftRevision = Math.max(1, readDraftRevision(state.rawDraft));
+    const prevPublishedDomain = state.publishedConfig?.customDomain ?? null;
+    const nextDomain = state.config.customDomain;
 
     const payload: Record<string, unknown> = {
-      ...state.config,
+      tenantId: params.tenantId,
       published: params.publish,
+      draftRevision: currentDraftRevision,
+      publishedRevision: params.publish ? currentDraftRevision : null,
       publishedAt: params.publish
         ? now
         : state.config.publishedAt
           ? Timestamp.fromDate(new Date(state.config.publishedAt))
           : null,
       unpublishedAt: params.publish ? null : now,
+      customDomain: state.config.customDomain,
+      branding: state.config.branding,
+      contact: state.config.contact,
+      visibility: state.config.visibility,
+      seo: state.config.seo,
+      highlights: state.config.highlights,
+      branchOverrides: state.config.branchOverrides,
+      productSections: state.config.productSections,
       updatedByUid: params.actorUid,
       updatedAt: now,
     };
 
+    const previousPublishedMediaPaths = new Set<string>(
+      Object.values(state.publishedConfig?.branding.mediaSlots ?? {}).filter(
+        (v): v is string => typeof v === 'string' && v.length > 0
+      )
+    );
+    const nextPublishedMediaPaths = new Set<string>(
+      Object.values(state.config.branding.mediaSlots).filter(
+        (v): v is string => typeof v === 'string' && v.length > 0
+      )
+    );
+
     await db.runTransaction(async (tx) => {
+      const oldDomainRef =
+        params.publish &&
+        prevPublishedDomain &&
+        prevPublishedDomain !== nextDomain
+          ? db.doc(`publicWebsiteDomains/${prevPublishedDomain}`)
+          : null;
+      const oldSnap = oldDomainRef ? await tx.get(oldDomainRef) : null;
+
       tx.set(configRef, payload);
+      if (params.publish) {
+        tx.set(publishedRef, payload);
+      } else {
+        tx.delete(publishedRef);
+      }
+
+      if (
+        oldDomainRef &&
+        oldSnap?.exists &&
+        String((oldSnap.data() as Record<string, unknown>).tenantId) ===
+          params.tenantId
+      ) {
+        tx.delete(oldDomainRef);
+      }
+
       const auditId = randomUUID();
       tx.set(db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`), {
         eventId: auditId,
@@ -560,12 +514,46 @@ export class WebsiteRepository {
         metadata: {
           published: params.publish,
           tenantSlug: state.tenantSlug,
+          customDomain: nextDomain,
         },
         createdAt: now,
       });
     });
 
-    return mapWebsiteConfig(params.tenantId, state.tenantName, payload);
+    const mapped = mapWebsiteConfigRecord(
+      params.tenantId,
+      state.tenantName,
+      payload
+    );
+
+    if (params.publish && state.tenantStatus === 'active') {
+      await this.snapshots.writePublishedSnapshot({
+        tenantId: params.tenantId,
+        tenantSlug: state.tenantSlug,
+        enabledProducts: state.enabledProducts,
+        publishedConfig: mapped,
+        branches: state.branches,
+        previousPublishedDomain: prevPublishedDomain,
+      });
+
+      for (const oldPath of previousPublishedMediaPaths) {
+        if (!nextPublishedMediaPaths.has(oldPath)) {
+          await this.storage.deletePrivateObjectBestEffort({
+            tenantId: params.tenantId,
+            objectPath: oldPath,
+          });
+        }
+      }
+    } else {
+      await this.snapshots.deletePublishedSnapshot({
+        tenantId: params.tenantId,
+        tenantSlug: state.tenantSlug,
+        domains: [prevPublishedDomain, nextDomain],
+        markTenantInactive: state.tenantStatus !== 'active',
+      });
+    }
+
+    return mapped;
   }
 
   async uploadMedia(params: {
@@ -578,6 +566,7 @@ export class WebsiteRepository {
   }): Promise<{
     slot: WebsiteMediaSlot;
     assetPath: string;
+    version: string;
     updatedAt: string;
   }> {
     const validated = validatePrivateImageUpload({
@@ -585,15 +574,8 @@ export class WebsiteRepository {
       buffer: params.buffer,
     });
     const state = await this.loadTenantWebsiteState(params.tenantId);
-    const assetPath = `tenants/${params.tenantId}/website-media/${params.slot}.${validated.extension}`;
-
-    const previousPath = state.config.branding.mediaSlots[params.slot];
-    if (previousPath && previousPath !== assetPath) {
-      await this.storage.deletePrivateObjectBestEffort({
-        tenantId: params.tenantId,
-        objectPath: previousPath,
-      });
-    }
+    const version = randomUUID().slice(0, 12);
+    const assetPath = `tenants/${params.tenantId}/website-media/${params.slot}-${version}.${validated.extension}`;
 
     await this.storage.putPrivateObject({
       tenantId: params.tenantId,
@@ -602,26 +584,57 @@ export class WebsiteRepository {
       buffer: validated.buffer,
     });
 
+    const previousDraftPath = state.config.branding.mediaSlots[params.slot];
+    const livePublishedPath =
+      state.publishedConfig?.branding.mediaSlots[params.slot];
+    if (
+      previousDraftPath &&
+      previousDraftPath !== assetPath &&
+      previousDraftPath !== livePublishedPath
+    ) {
+      await this.storage.deletePrivateObjectBestEffort({
+        tenantId: params.tenantId,
+        objectPath: previousDraftPath,
+      });
+    }
+
     const db = this.firebase.firestore;
     const now = Timestamp.now();
+    const nextDraftRevision = readDraftRevision(state.rawDraft) + 1;
+    const publishedRevision = readPublishedRevision(state.rawDraft);
     const nextMediaSlots = {
       ...state.config.branding.mediaSlots,
       [params.slot]: assetPath,
     };
+    const nextMediaSlotVersions = {
+      ...state.config.branding.mediaSlotVersions,
+      [params.slot]: version,
+    };
 
     await db.runTransaction(async (tx) => {
       tx.set(db.doc(`tenants/${params.tenantId}/websiteConfig/default`), {
-        ...state.config,
+        tenantId: params.tenantId,
+        published: state.config.published,
+        draftRevision: nextDraftRevision,
+        publishedRevision,
         publishedAt: state.config.publishedAt
           ? Timestamp.fromDate(new Date(state.config.publishedAt))
           : null,
         unpublishedAt: state.config.unpublishedAt
           ? Timestamp.fromDate(new Date(state.config.unpublishedAt))
           : null,
+        customDomain: state.config.customDomain,
         branding: {
           ...state.config.branding,
           mediaSlots: nextMediaSlots,
+          mediaSlotVersions: nextMediaSlotVersions,
         },
+        contact: state.config.contact,
+        visibility: state.config.visibility,
+        seo: state.config.seo,
+        highlights: state.config.highlights,
+        branchOverrides: state.config.branchOverrides,
+        productSections: state.config.productSections,
         updatedByUid: params.actorUid,
         updatedAt: now,
       });
@@ -637,6 +650,7 @@ export class WebsiteRepository {
         requestId: params.requestId,
         metadata: {
           slot: params.slot,
+          version,
           contentType: validated.contentType,
         },
         createdAt: now,
@@ -646,6 +660,7 @@ export class WebsiteRepository {
     return {
       slot: params.slot,
       assetPath,
+      version,
       updatedAt: now.toDate().toISOString(),
     };
   }
@@ -657,33 +672,53 @@ export class WebsiteRepository {
     requestId: string;
   }): Promise<void> {
     const state = await this.loadTenantWebsiteState(params.tenantId);
-    const existingPath = state.config.branding.mediaSlots[params.slot];
-    if (existingPath) {
+    const existingDraftPath = state.config.branding.mediaSlots[params.slot];
+    const livePublishedPath =
+      state.publishedConfig?.branding.mediaSlots[params.slot];
+
+    if (existingDraftPath && existingDraftPath !== livePublishedPath) {
       await this.storage.deletePrivateObjectBestEffort({
         tenantId: params.tenantId,
-        objectPath: existingPath,
+        objectPath: existingDraftPath,
       });
     }
 
     const nextMediaSlots = { ...state.config.branding.mediaSlots };
     delete nextMediaSlots[params.slot];
+    const nextMediaSlotVersions = {
+      ...state.config.branding.mediaSlotVersions,
+    };
+    delete nextMediaSlotVersions[params.slot];
 
     const db = this.firebase.firestore;
     const now = Timestamp.now();
+    const nextDraftRevision = readDraftRevision(state.rawDraft) + 1;
+    const publishedRevision = readPublishedRevision(state.rawDraft);
 
     await db.runTransaction(async (tx) => {
       tx.set(db.doc(`tenants/${params.tenantId}/websiteConfig/default`), {
-        ...state.config,
+        tenantId: params.tenantId,
+        published: state.config.published,
+        draftRevision: nextDraftRevision,
+        publishedRevision,
         publishedAt: state.config.publishedAt
           ? Timestamp.fromDate(new Date(state.config.publishedAt))
           : null,
         unpublishedAt: state.config.unpublishedAt
           ? Timestamp.fromDate(new Date(state.config.unpublishedAt))
           : null,
+        customDomain: state.config.customDomain,
         branding: {
           ...state.config.branding,
           mediaSlots: nextMediaSlots,
+          mediaSlotVersions: nextMediaSlotVersions,
         },
+        contact: state.config.contact,
+        visibility: state.config.visibility,
+        seo: state.config.seo,
+        highlights: state.config.highlights,
+        branchOverrides: state.config.branchOverrides,
+        productSections: state.config.productSections,
         updatedByUid: params.actorUid,
         updatedAt: now,
       });
@@ -721,155 +756,40 @@ export class WebsiteRepository {
     });
   }
 
-  private async buildProjectedSite(params: {
-    tenantId: string;
-    requirePublished: boolean;
-    mediaBasePath: string;
-  }): Promise<PublicWebsitePayload> {
-    const state = await this.loadTenantWebsiteState(params.tenantId);
-
-    if (params.requirePublished) {
-      if (state.tenantStatus !== 'active' || !state.config.published) {
-        throw new NotFoundException({
-          code: 'NOT_FOUND',
-          message: 'Public website not found',
-        });
-      }
-    }
-
-    const activeBranches = state.branches.filter((b) => b.status === 'active');
-    const visibleBranchIds = state.config.visibility.showBranches
-      ? activeBranches
-          .filter((b) => {
-            const override = state.config.branchOverrides[b.branchId];
-            return !override || override.visible !== false;
-          })
-          .map((b) => b.branchId)
-      : [];
-
-    const productSections = await this.productRegistry.buildProductSections({
-      tenantId: params.tenantId,
-      enabledProducts: state.enabledProducts,
-      visibleBranchIds,
-      showPricing: state.config.visibility.showPricing,
-      productSections: state.config.productSections,
-    });
-
-    return projectPublicWebsitePayload({
-      slug: state.tenantSlug,
-      config: state.config,
-      activeBranches,
-      productSections,
-      mediaBasePath: params.mediaBasePath,
-    });
-  }
-
   async getTenantPreview(tenantId: string): Promise<PublicWebsitePayload> {
-    return this.buildProjectedSite({
+    const state = await this.loadTenantWebsiteState(tenantId);
+    return this.snapshots.buildProjectedPayloadFromConfig({
       tenantId,
-      requirePublished: false,
+      tenantSlug: state.tenantSlug,
+      enabledProducts: state.enabledProducts,
+      config: state.config,
+      branches: state.branches,
       mediaBasePath: `/v1/tenants/${encodeURIComponent(tenantId)}/website/media`,
     });
-  }
-
-  async resolveTenantBySlug(slug: string): Promise<{
-    tenantId: string;
-    slug: string;
-    status: string;
-  }> {
-    const normalizedSlug = slug.trim().toLowerCase();
-    const snap = await this.firebase.firestore
-      .collection('tenants')
-      .where('slug', '==', normalizedSlug)
-      .limit(1)
-      .get();
-
-    if (snap.empty) {
-      throw new NotFoundException({
-        code: 'NOT_FOUND',
-        message: 'Public website not found',
-      });
-    }
-
-    const doc = snap.docs[0]!;
-    const data = doc.data() as Record<string, unknown>;
-    return {
-      tenantId: doc.id,
-      slug: String(data.slug ?? normalizedSlug),
-      status: String(data.status ?? 'archived'),
-    };
   }
 
   async resolveCustomDomain(host: string): Promise<{
     tenantSlug: string;
     customDomain: string;
   }> {
-    const normalized = normalizeCustomDomain(host);
-    if (!normalized) {
-      throw new NotFoundException({
-        code: 'NOT_FOUND',
-        message: 'Custom domain not found',
-      });
-    }
-    const snap = await this.firebase.firestore
-      .doc(`publicWebsiteDomains/${normalized}`)
-      .get();
-    if (!snap.exists) {
-      throw new NotFoundException({
-        code: 'NOT_FOUND',
-        message: 'Custom domain not found',
-      });
-    }
-    const data = snap.data() as Record<string, unknown>;
-    const tenantId = String(data.tenantId ?? '');
-    const state = await this.loadTenantWebsiteState(tenantId);
-    if (
-      state.tenantStatus !== 'active' ||
-      !state.config.published ||
-      state.config.customDomain !== normalized
-    ) {
-      throw new NotFoundException({
-        code: 'NOT_FOUND',
-        message: 'Custom domain not found',
-      });
-    }
-    return {
-      tenantSlug: state.tenantSlug,
-      customDomain: normalized,
-    };
+    return this.snapshots.resolvePublishedCustomDomain(host);
   }
 
-  async getPublicSiteBySlug(slug: string): Promise<PublicWebsitePayload> {
-    const tenant = await this.resolveTenantBySlug(slug);
-    return this.buildProjectedSite({
-      tenantId: tenant.tenantId,
-      requirePublished: true,
-      mediaBasePath: `/v1/public/sites/${encodeURIComponent(tenant.slug)}/media`,
-    });
+  async getPublicSiteBySlug(slug: string): Promise<{
+    site: PublicWebsitePayload;
+    version: string;
+  }> {
+    const snapshot = await this.snapshots.getPublishedSnapshotBySlug(slug);
+    return {
+      site: snapshot.site,
+      version: snapshot.version,
+    };
   }
 
   async readPublicMediaBySlug(
     slug: string,
     slot: WebsiteMediaSlot
-  ): Promise<{ buffer: Buffer; contentType: string }> {
-    const tenant = await this.resolveTenantBySlug(slug);
-    const state = await this.loadTenantWebsiteState(tenant.tenantId);
-    if (state.tenantStatus !== 'active' || !state.config.published) {
-      throw new NotFoundException({
-        code: 'NOT_FOUND',
-        message: 'Public website media not found',
-      });
-    }
-    const assetPath = state.config.branding.mediaSlots[slot];
-    if (!assetPath) {
-      throw new NotFoundException({
-        code: 'NOT_FOUND',
-        message: 'Public website media not found',
-      });
-    }
-    return this.storage.getPrivateObject({
-      tenantId: tenant.tenantId,
-      objectPath: assetPath,
-    });
+  ): Promise<{ buffer: Buffer; contentType: string; version: string }> {
+    return this.snapshots.readPublishedMediaBySlug(slug, slot);
   }
 }

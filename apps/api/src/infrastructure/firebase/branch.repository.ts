@@ -28,6 +28,7 @@ import {
   computeIdempotencyScopeHash,
 } from '../../foundation/tenants/tenant-policy';
 import { FirebaseService } from './firebase.service';
+import { PublicWebsiteSnapshotService } from './public-website-snapshot.service';
 import {
   IDEMPOTENCY_TTL_MS,
   isActiveIdempotencyRecord,
@@ -73,7 +74,9 @@ function mapBranch(
 @Injectable()
 export class BranchRepository {
   constructor(
-    @Inject(FirebaseService) private readonly firebase: FirebaseService
+    @Inject(FirebaseService) private readonly firebase: FirebaseService,
+    @Inject(PublicWebsiteSnapshotService)
+    private readonly publicWebsiteSnapshots: PublicWebsiteSnapshotService
   ) {}
 
   async listBranches(params: {
@@ -174,7 +177,7 @@ export class BranchRepository {
     });
     const idemRef = db.doc(`idempotencyKeys/${scopeHash}`);
 
-    return db.runTransaction(async (tx) => {
+    const result = await db.runTransaction(async (tx) => {
       const actor = await revalidateTenantActorInTransaction(
         db,
         tx,
@@ -311,6 +314,13 @@ export class BranchRepository {
 
       return { branch: branchRecord, replayed: false };
     });
+
+    if (!result.replayed) {
+      await this.publicWebsiteSnapshots.rebuildPublishedSnapshotForTenant(
+        params.tenantId
+      );
+    }
+    return result;
   }
 
   async updateBranch(params: {
@@ -337,7 +347,7 @@ export class BranchRepository {
       .filter(([, value]) => value !== undefined)
       .map(([key]) => key);
 
-    return db.runTransaction(async (tx) => {
+    const updated = await db.runTransaction(async (tx) => {
       const actor = await revalidateTenantActorInTransaction(
         db,
         tx,
@@ -502,6 +512,11 @@ export class BranchRepository {
         ...updates,
       });
     });
+
+    await this.publicWebsiteSnapshots.rebuildPublishedSnapshotForTenant(
+      params.tenantId
+    );
+    return updated;
   }
 
   async transitionBranchStatus(params: {
@@ -516,7 +531,7 @@ export class BranchRepository {
       `tenants/${params.tenantId}/branches/${params.branchId}`
     );
 
-    return db.runTransaction(async (tx) => {
+    const updated = await db.runTransaction(async (tx) => {
       const actor = await revalidateTenantActorInTransaction(
         db,
         tx,
@@ -590,5 +605,10 @@ export class BranchRepository {
         ...updates,
       });
     });
+
+    await this.publicWebsiteSnapshots.rebuildPublishedSnapshotForTenant(
+      params.tenantId
+    );
+    return updated;
   }
 }
