@@ -65,7 +65,22 @@ export const listCustomersQuerySchema = z.object({
   branchId: resourceIdSchema.optional(),
   status: z.enum(CUSTOMER_STATUSES).optional(),
   phone: e164PhoneInputSchema.optional(),
+  q: z.string().trim().min(1).max(120).optional(),
   ...cursorPaginationQueryShape,
+});
+
+export const customersSummaryQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+});
+
+export const customersSummaryResponseSchema = z.object({
+  summary: z.object({
+    activeCount: z.number().int().min(0),
+    archivedCount: z.number().int().min(0),
+    linkedCount: z.number().int().min(0),
+    totalCount: z.number().int().min(0),
+  }),
+  subscriptionWarning: z.boolean(),
 });
 
 export const listCustomersResponseSchema = z.object({

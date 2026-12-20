@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   ArrowRight,
+  CalendarClock,
   CheckCircle2,
   FileText,
   MapPin,
@@ -46,11 +47,59 @@ export default function TenantDashboardPage() {
   const canReadInvoices = can('tenant:invoices:read');
   const canReadReconciliation = can('tenant:billing_reconciliation:read');
 
-  const customersQuery = useQuery({
+  const customersSummaryQuery = useQuery({
+    queryKey: keys.customersSummary({
+      branchId: selectedBranchId ?? undefined,
+    }),
+    enabled: canReadCustomers,
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}/customers/summary', {
+          params: {
+            path: { tenantId },
+            query: { branchId: selectedBranchId ?? undefined },
+          },
+        })
+      ),
+  });
+
+  const membershipsSummaryQuery = useQuery({
+    queryKey: keys.gymMembershipsSummary({
+      branchId: selectedBranchId ?? undefined,
+    }),
+    enabled: canReadMemberships,
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}/gym/memberships/summary', {
+          params: {
+            path: { tenantId },
+            query: { branchId: selectedBranchId ?? undefined },
+          },
+        })
+      ),
+  });
+
+  const invoicesSummaryQuery = useQuery({
+    queryKey: keys.invoicesSummary({
+      branchId: selectedBranchId ?? undefined,
+    }),
+    enabled: canReadInvoices,
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}/billing/invoices/summary', {
+          params: {
+            path: { tenantId },
+            query: { branchId: selectedBranchId ?? undefined },
+          },
+        })
+      ),
+  });
+
+  const recentCustomersQuery = useQuery({
     queryKey: keys.customers({
       branchId: selectedBranchId ?? undefined,
       status: 'active',
-      limit: 25,
+      limit: 6,
     }),
     enabled: canReadCustomers,
     queryFn: async () =>
@@ -61,37 +110,17 @@ export default function TenantDashboardPage() {
             query: {
               branchId: selectedBranchId ?? undefined,
               status: 'active',
-              limit: 25,
+              limit: 6,
             },
           },
         })
       ),
   });
 
-  const membershipsQuery = useQuery({
-    queryKey: keys.gymMemberships({
-      branchId: selectedBranchId ?? undefined,
-      limit: 25,
-    }),
-    enabled: canReadMemberships,
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/gym/memberships', {
-          params: {
-            path: { tenantId },
-            query: {
-              branchId: selectedBranchId ?? undefined,
-              limit: 25,
-            },
-          },
-        })
-      ),
-  });
-
-  const invoicesQuery = useQuery({
+  const recentInvoicesQuery = useQuery({
     queryKey: keys.invoices({
       branchId: selectedBranchId ?? undefined,
-      limit: 25,
+      limit: 6,
     }),
     enabled: canReadInvoices,
     queryFn: async () =>
@@ -101,7 +130,7 @@ export default function TenantDashboardPage() {
             path: { tenantId },
             query: {
               branchId: selectedBranchId ?? undefined,
-              limit: 25,
+              limit: 6,
             },
           },
         })
@@ -131,31 +160,12 @@ export default function TenantDashboardPage() {
     () => new Map(branches.map((b) => [b.branchId, b.name])),
     [branches]
   );
-  const customers = customersQuery.data?.data ?? [];
-  const memberships = membershipsQuery.data?.data ?? [];
-  const invoices = invoicesQuery.data?.data ?? [];
+  const customers = recentCustomersQuery.data?.data ?? [];
+  const invoices = recentInvoicesQuery.data?.data ?? [];
+  const customersSummary = customersSummaryQuery.data?.summary;
+  const membershipsSummary = membershipsSummaryQuery.data?.summary;
+  const invoicesSummary = invoicesSummaryQuery.data?.summary;
   const reconciliation = reconciliationQuery.data?.reconciliation;
-
-  const activeMembershipsCount = memberships.filter(
-    (m) => m.effectiveStatus === 'active'
-  ).length;
-
-  const openReceivablesByCurrency = React.useMemo(() => {
-    const totals = new Map<string, number>();
-    for (const inv of invoices) {
-      if (inv.balanceDueMinor > 0 && inv.status !== 'void') {
-        totals.set(
-          inv.currency,
-          (totals.get(inv.currency) ?? 0) + inv.balanceDueMinor
-        );
-      }
-    }
-    return Array.from(totals.entries());
-  }, [invoices]);
-
-  const openInvoiceCount = invoices.filter(
-    (inv) => inv.balanceDueMinor > 0 && inv.status !== 'void'
-  ).length;
 
   const base = `/t/${tenantId}`;
 
@@ -201,15 +211,15 @@ export default function TenantDashboardPage() {
             <StatCard
               label="Active Customers"
               value={
-                customersQuery.isLoading ? (
+                customersSummaryQuery.isLoading ? (
                   <Skeleton className="h-7 w-16" />
                 ) : (
-                  customers.length
+                  (customersSummary?.activeCount ?? 0).toLocaleString()
                 )
               }
               hint={
-                customersQuery.data?.page.nextCursor
-                  ? '25+ in current scope'
+                customersSummary
+                  ? `${customersSummary.archivedCount} archived · ${customersSummary.linkedCount} portal linked`
                   : 'Within authorized scope'
               }
               icon={<Users className="h-4 w-4" />}
@@ -220,13 +230,17 @@ export default function TenantDashboardPage() {
             <StatCard
               label="Active Memberships"
               value={
-                membershipsQuery.isLoading ? (
+                membershipsSummaryQuery.isLoading ? (
                   <Skeleton className="h-7 w-16" />
                 ) : (
-                  activeMembershipsCount
+                  (membershipsSummary?.activeCount ?? 0).toLocaleString()
                 )
               }
-              hint={`${memberships.length} recent memberships loaded`}
+              hint={
+                membershipsSummary
+                  ? `${membershipsSummary.expiringIn7DaysCount} expiring in 7d · ${membershipsSummary.expiredCount} expired`
+                  : 'Across authorized branches'
+              }
               icon={<Activity className="h-4 w-4" />}
             />
           ) : null}
@@ -234,23 +248,32 @@ export default function TenantDashboardPage() {
             <StatCard
               label="Open Receivables"
               value={
-                invoicesQuery.isLoading ? (
+                invoicesSummaryQuery.isLoading ? (
                   <Skeleton className="h-7 w-28" />
-                ) : openReceivablesByCurrency.length === 0 ? (
+                ) : !invoicesSummary ||
+                  invoicesSummary.openReceivablesByCurrency.length === 0 ? (
                   '0'
                 ) : (
                   <span className="flex flex-col gap-0.5 text-lg leading-tight">
-                    {openReceivablesByCurrency.map(([currency, minor]) => (
-                      <span key={currency}>
-                        {formatMinorCurrency(minor, currency)}
+                    {invoicesSummary.openReceivablesByCurrency.map((entry) => (
+                      <span key={entry.currency}>
+                        {formatMinorCurrency(entry.amountMinor, entry.currency)}
                       </span>
                     ))}
                   </span>
                 )
               }
-              hint={`${openInvoiceCount} open ${openInvoiceCount === 1 ? 'invoice' : 'invoices'}`}
+              hint={
+                invoicesSummary
+                  ? `${invoicesSummary.openInvoiceCount} open · ${invoicesSummary.paidInvoiceCount} paid`
+                  : 'Receivables summary'
+              }
               icon={<FileText className="h-4 w-4" />}
-              tone={openInvoiceCount > 0 ? 'warning' : 'default'}
+              tone={
+                (invoicesSummary?.openInvoiceCount ?? 0) > 0
+                  ? 'warning'
+                  : 'default'
+              }
             />
           ) : null}
           {canReadReconciliation ? (
@@ -277,6 +300,31 @@ export default function TenantDashboardPage() {
             />
           ) : null}
         </section>
+      ) : null}
+
+      {canReadMemberships &&
+      membershipsSummary &&
+      (membershipsSummary.expiringIn7DaysCount > 0 ||
+        membershipsSummary.expiringIn30DaysCount > 0) ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-950">
+          <div className="flex items-center gap-2.5">
+            <CalendarClock className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              <strong>{membershipsSummary.expiringIn7DaysCount}</strong>{' '}
+              {membershipsSummary.expiringIn7DaysCount === 1
+                ? 'membership expires'
+                : 'memberships expire'}{' '}
+              within 7 days ({membershipsSummary.expiringIn30DaysCount} within
+              30 days).
+            </span>
+          </div>
+          <Button asChild variant="secondary" size="sm">
+            <Link href={`${base}/gym/memberships?filter=expiring7`}>
+              Review renewals
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </Button>
+        </div>
       ) : null}
 
       {branches.length > 0 ? (
@@ -323,7 +371,7 @@ export default function TenantDashboardPage() {
               </Button>
             </CardHeader>
             <CardContent className="p-0">
-              {customersQuery.isLoading ? (
+              {recentCustomersQuery.isLoading ? (
                 <div className="space-y-3 p-5">
                   <Skeleton className="h-11 w-full" />
                   <Skeleton className="h-11 w-full" />
@@ -349,7 +397,7 @@ export default function TenantDashboardPage() {
                 </div>
               ) : (
                 <ul className="divide-y divide-[var(--border-hairline)]">
-                  {customers.slice(0, 6).map((customer) => (
+                  {customers.map((customer) => (
                     <li
                       key={customer.customerId}
                       className="flex items-center justify-between gap-3 px-5 py-3.5"
@@ -376,7 +424,7 @@ export default function TenantDashboardPage() {
                           </p>
                         </div>
                       </div>
-                      <Badge tone="neutral">
+                      <Badge tone="neutral" className="shrink-0">
                         {branchNameById.get(customer.branchId) ??
                           customer.branchId}
                       </Badge>
@@ -390,89 +438,89 @@ export default function TenantDashboardPage() {
 
         {canReadInvoices ? (
           <Card>
-          <CardHeader className="flex-row items-center justify-between">
-            <div>
-              <CardTitle>Recent Invoices</CardTitle>
-              <CardDescription>
-                Immutable invoices and current receivable balances
-              </CardDescription>
-            </div>
-            <Button asChild variant="ghost" size="sm">
-              <Link href={`${base}/billing/invoices`}>
-                All
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </Button>
-          </CardHeader>
-          <CardContent className="p-0">
-            {invoicesQuery.isLoading ? (
-              <div className="space-y-3 p-5">
-                <Skeleton className="h-11 w-full" />
-                <Skeleton className="h-11 w-full" />
-                <Skeleton className="h-11 w-full" />
+            <CardHeader className="flex-row items-center justify-between">
+              <div>
+                <CardTitle>Recent Invoices</CardTitle>
+                <CardDescription>
+                  Immutable invoices and current receivable balances
+                </CardDescription>
               </div>
-            ) : invoices.length === 0 ? (
-              <div className="p-5">
-                <EmptyState
-                  icon={<FileText className="h-5 w-5" />}
-                  title="No invoices issued"
-                  description="Invoices issued through membership enrollment or billing will appear here."
-                />
-              </div>
-            ) : (
-              <ul className="divide-y divide-[var(--border-hairline)]">
-                {invoices.slice(0, 6).map((invoice) => (
-                  <li
-                    key={invoice.invoiceId}
-                    className="flex items-center justify-between gap-3 px-5 py-3.5"
-                  >
-                    <div className="min-w-0">
-                      <Link
-                        href={`${base}/billing/invoices/${invoice.invoiceId}`}
-                        className="block truncate font-mono text-xs font-medium text-[var(--ink-primary)] hover:text-[var(--brand-primary)] hover:underline"
-                      >
-                        {invoice.invoiceNumber}
-                      </Link>
-                      <p className="truncate text-xs text-[var(--ink-muted)]">
-                        {invoice.customerSnapshot.fullName} ·{' '}
-                        {formatCalendarDate(invoice.effectiveDate)}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-3">
-                      <div className="text-right tabular-nums">
-                        <p className="text-sm font-medium text-[var(--ink-primary)]">
-                          {formatMinorCurrency(
-                            invoice.totalMinor,
-                            invoice.currency
-                          )}
+              <Button asChild variant="ghost" size="sm">
+                <Link href={`${base}/billing/invoices`}>
+                  All
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </Button>
+            </CardHeader>
+            <CardContent className="p-0">
+              {recentInvoicesQuery.isLoading ? (
+                <div className="space-y-3 p-5">
+                  <Skeleton className="h-11 w-full" />
+                  <Skeleton className="h-11 w-full" />
+                  <Skeleton className="h-11 w-full" />
+                </div>
+              ) : invoices.length === 0 ? (
+                <div className="p-5">
+                  <EmptyState
+                    icon={<FileText className="h-5 w-5" />}
+                    title="No invoices issued"
+                    description="Invoices issued through membership enrollment or billing will appear here."
+                  />
+                </div>
+              ) : (
+                <ul className="divide-y divide-[var(--border-hairline)]">
+                  {invoices.map((invoice) => (
+                    <li
+                      key={invoice.invoiceId}
+                      className="flex items-center justify-between gap-3 px-5 py-3.5"
+                    >
+                      <div className="min-w-0">
+                        <Link
+                          href={`${base}/billing/invoices/${invoice.invoiceId}`}
+                          className="block truncate font-mono text-xs font-medium text-[var(--ink-primary)] hover:text-[var(--brand-primary)] hover:underline"
+                        >
+                          {invoice.invoiceNumber}
+                        </Link>
+                        <p className="truncate text-xs text-[var(--ink-muted)]">
+                          {invoice.customerSnapshot.fullName} ·{' '}
+                          {formatCalendarDate(invoice.effectiveDate)}
                         </p>
-                        {invoice.balanceDueMinor > 0 ? (
-                          <p className="text-[11px] text-amber-700">
-                            Due{' '}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3">
+                        <div className="text-right tabular-nums">
+                          <p className="text-sm font-medium text-[var(--ink-primary)]">
                             {formatMinorCurrency(
-                              invoice.balanceDueMinor,
+                              invoice.totalMinor,
                               invoice.currency
                             )}
                           </p>
-                        ) : null}
+                          {invoice.balanceDueMinor > 0 ? (
+                            <p className="text-[11px] text-amber-700">
+                              Due{' '}
+                              {formatMinorCurrency(
+                                invoice.balanceDueMinor,
+                                invoice.currency
+                              )}
+                            </p>
+                          ) : null}
+                        </div>
+                        <Badge
+                          tone={
+                            invoice.status === 'paid'
+                              ? 'success'
+                              : invoice.status === 'void'
+                                ? 'neutral'
+                                : 'warning'
+                          }
+                        >
+                          {invoice.status.replace('_', ' ')}
+                        </Badge>
                       </div>
-                      <Badge
-                        tone={
-                          invoice.status === 'paid'
-                            ? 'success'
-                            : invoice.status === 'void'
-                              ? 'neutral'
-                              : 'warning'
-                        }
-                      >
-                        {invoice.status.replace('_', ' ')}
-                      </Badge>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CardContent>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
           </Card>
         ) : null}
       </div>

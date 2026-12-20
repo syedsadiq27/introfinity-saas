@@ -42,6 +42,7 @@ import {
   resolveMembershipEffectiveState,
 } from '../../products/gym/gym-membership-policy';
 import type {
+  GymMembershipCheckoutPreview,
   GymMembershipHistoryEvent,
   GymMembershipPlanSnapshot,
   GymMembershipRecord,
@@ -51,6 +52,7 @@ import type {
   MembershipRenewalMode,
   StoredMembershipStatus,
 } from '../../products/gym/gym.types';
+import type { TenantScope } from '../../foundation/tenants/tenant.types';
 import { FirebaseService } from './firebase.service';
 import {
   IDEMPOTENCY_TTL_MS,
@@ -2273,5 +2275,336 @@ export class GymBillingRepository {
 
       return { ...responseBody, replayed: false };
     });
+  }
+
+  async previewCheckout(params: {
+    tenantId: string;
+    actorScope: TenantScope;
+    input: {
+      mode: 'enroll' | 'renew';
+      customerId?: string;
+      membershipId?: string;
+      planId?: string;
+      startDate?: string;
+      renewalMode?: MembershipRenewalMode;
+      effectiveDate?: string;
+      taxMode?: TaxMode;
+      taxComponents?: TaxComponentInput[];
+      discountMinor?: number;
+      complimentary?: boolean;
+      initialPaymentAmountMinor?: number;
+    };
+  }): Promise<GymMembershipCheckoutPreview> {
+    const db = this.firebase.firestore;
+    const nowDate = new Date();
+    const warnings: string[] = [];
+    let allowed = true;
+
+    let customerId = params.input.customerId ?? '';
+    let branchId = '';
+    let targetPlanId = params.input.planId ?? '';
+    let currentMembershipData: Record<string, unknown> | null = null;
+
+    if (params.input.mode === 'renew') {
+      if (!params.input.membershipId) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'membershipId is required for renewal checkout preview',
+        });
+      }
+      const memSnap = await db
+        .doc(
+          `tenants/${params.tenantId}/gymMemberships/${params.input.membershipId}`
+        )
+        .get();
+      if (!memSnap.exists) {
+        if (params.actorScope.type !== 'tenant') {
+          throw new ForbiddenException({
+            code: 'FORBIDDEN',
+            message: 'Membership is outside caller scope',
+          });
+        }
+        throw new NotFoundException({
+          code: 'NOT_FOUND',
+          message: 'Gym membership not found',
+        });
+      }
+      currentMembershipData = memSnap.data() as Record<string, unknown>;
+      customerId = String(currentMembershipData.customerId ?? '');
+      branchId = String(currentMembershipData.branchId ?? '');
+      if (!targetPlanId) {
+        targetPlanId = String(currentMembershipData.planId ?? '');
+      }
+    } else {
+      if (!customerId) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'customerId is required for enrollment checkout preview',
+        });
+      }
+      if (!targetPlanId) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'planId is required for enrollment checkout preview',
+        });
+      }
+    }
+
+    const [customerSnap, planSnap] = await Promise.all([
+      db.doc(`tenants/${params.tenantId}/customers/${customerId}`).get(),
+      db.doc(`tenants/${params.tenantId}/gymPlans/${targetPlanId}`).get(),
+    ]);
+
+    if (!customerSnap.exists) {
+      if (params.actorScope.type !== 'tenant') {
+        throw new ForbiddenException({
+          code: 'FORBIDDEN',
+          message: 'Customer is outside caller scope',
+        });
+      }
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Customer not found',
+      });
+    }
+
+    if (!branchId) {
+      branchId = String(customerSnap.get('branchId') ?? '');
+    }
+    if (
+      !scopeCovers(params.actorScope, {
+        type: 'branches',
+        branchIds: [branchId],
+      })
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Customer is outside caller branch scope',
+      });
+    }
+
+    if (!planSnap.exists) {
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Gym plan not found',
+      });
+    }
+
+    const branchSnap = await db
+      .doc(`tenants/${params.tenantId}/branches/${branchId}`)
+      .get();
+    if (!branchSnap.exists) {
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Branch not found',
+      });
+    }
+
+    const branchTimeZone =
+      typeof branchSnap.get('timezone') === 'string' &&
+      String(branchSnap.get('timezone')).trim()
+        ? String(branchSnap.get('timezone'))
+        : 'UTC';
+    const currency = String(branchSnap.get('currency') ?? 'USD').toUpperCase();
+
+    if (customerSnap.get('status') !== 'active') {
+      allowed = false;
+      warnings.push('Archived customers cannot be enrolled or renewed.');
+    }
+    if (branchSnap.get('status') !== 'active') {
+      allowed = false;
+      warnings.push('Customer branch must be active.');
+    }
+
+    const planBranchId =
+      typeof planSnap.get('branchId') === 'string' &&
+      String(planSnap.get('branchId')).trim()
+        ? String(planSnap.get('branchId'))
+        : null;
+    const planCurrency = String(
+      planSnap.get('currency') ?? currency
+    ).toUpperCase();
+    const planStatus: GymPlanStatus =
+      planSnap.get('status') === 'archived' ? 'archived' : 'active';
+    const eligibility = evaluatePlanEligibilityForBranch({
+      planBranchId,
+      planCurrency,
+      planStatus,
+      targetBranchId: branchId,
+      targetBranchCurrency: currency,
+    });
+    if (!eligibility.eligible) {
+      allowed = false;
+      warnings.push(eligibility.message ?? 'Plan is not eligible for branch.');
+    }
+
+    const planPriceMinor = Number(planSnap.get('priceMinor') ?? 0);
+    const durationMonths = Number(planSnap.get('durationMonths') ?? 1);
+    const planName = String(planSnap.get('name') ?? '');
+
+    let startDate = '';
+    let endDate = '';
+    let forfeitedDays = 0;
+
+    if (params.input.mode === 'enroll') {
+      const existingSnap = await db
+        .collection(`tenants/${params.tenantId}/gymMemberships`)
+        .where('customerId', '==', customerId)
+        .get();
+      const existingMemberships = existingSnap.docs.map((doc) => ({
+        status: (doc.get('status') === 'scheduled' ||
+        doc.get('status') === 'canceled'
+          ? doc.get('status')
+          : 'active') as StoredMembershipStatus,
+        startDate: String(doc.get('startDate') ?? ''),
+        endDate: String(doc.get('endDate') ?? ''),
+      }));
+      if (
+        hasOverlappingCurrentMembership({
+          existingMemberships,
+          branchTimeZone,
+          now: nowDate,
+        })
+      ) {
+        allowed = false;
+        warnings.push(
+          'Customer already has an active or scheduled membership. Renew or cancel it instead.'
+        );
+      }
+
+      const period = computeEnrollmentPeriod({
+        durationMonths,
+        branchTimeZone,
+        startDate: params.input.startDate,
+        now: nowDate,
+      });
+      startDate = period.startDate;
+      endDate = period.endDate;
+    } else if (currentMembershipData) {
+      const currentStatus = String(currentMembershipData.status ?? 'active');
+      if (currentStatus === 'canceled') {
+        allowed = false;
+        warnings.push('Canceled memberships cannot be renewed.');
+      }
+      const renewalMode: MembershipRenewalMode =
+        params.input.renewalMode ?? 'extend';
+      const currentStartDate = String(currentMembershipData.startDate ?? '');
+      const currentEndDate = String(currentMembershipData.endDate ?? '');
+      const period = computeRenewalPeriod({
+        currentStartDate,
+        currentEndDate,
+        durationMonths,
+        branchTimeZone,
+        mode: renewalMode,
+        now: nowDate,
+      });
+      startDate = period.periodStart;
+      endDate = period.periodEnd;
+      if (renewalMode === 'restart_from_today') {
+        forfeitedDays = computeForfeitedDaysOnRestart({
+          currentEndDate,
+          branchTimeZone,
+          now: nowDate,
+        });
+        if (forfeitedDays > 0) {
+          warnings.push(
+            `Restarting from today forfeits ${forfeitedDays} remaining ${forfeitedDays === 1 ? 'day' : 'days'} from the current cycle.`
+          );
+        }
+      }
+    }
+
+    const isComplimentary = params.input.complimentary === true;
+    const rawDiscountMinor = isComplimentary
+      ? planPriceMinor
+      : Math.min(params.input.discountMinor ?? 0, planPriceMinor);
+
+    if (
+      !isComplimentary &&
+      params.input.discountMinor !== undefined &&
+      params.input.discountMinor > planPriceMinor
+    ) {
+      allowed = false;
+      warnings.push('Discount cannot exceed plan price.');
+    }
+
+    const taxOpts = normalizeTaxOptions(params.input);
+    const totals = calculateInvoiceTotals([
+      {
+        description: `${planName} (${startDate} to ${endDate})`,
+        quantity: 1,
+        unitPriceMinor: planPriceMinor,
+        discountMinor: rawDiscountMinor,
+        taxMode: taxOpts.taxMode,
+        taxComponents: taxOpts.taxComponents,
+      },
+    ]);
+
+    const payableMinor = isComplimentary ? 0 : totals.totalMinor;
+    const initialPaymentMinor = isComplimentary
+      ? 0
+      : (params.input.initialPaymentAmountMinor ?? 0);
+    const remainingBalanceMinor =
+      initialPaymentMinor >= payableMinor
+        ? 0
+        : safeSubMinor(payableMinor, initialPaymentMinor);
+    const overpaymentCreditMinor =
+      initialPaymentMinor > payableMinor
+        ? safeSubMinor(initialPaymentMinor, payableMinor)
+        : 0;
+
+    if (overpaymentCreditMinor > 0) {
+      warnings.push(
+        'Payment exceeds invoice total; the excess will be recorded as customer account credit.'
+      );
+    }
+
+    const accountKey = buildCustomerBillingAccountKey(
+      customerId,
+      branchId,
+      currency
+    );
+    const accountSnap = await db
+      .doc(`tenants/${params.tenantId}/customerBillingAccounts/${accountKey}`)
+      .get();
+    const customerCreditBalanceMinor = accountSnap.exists
+      ? Math.max(0, Number(accountSnap.get('creditBalanceMinor') ?? 0))
+      : 0;
+
+    return {
+      mode: params.input.mode,
+      branchId,
+      branchTimeZone,
+      currency,
+      plan: {
+        planId: targetPlanId,
+        name: planName,
+        durationMonths,
+        priceMinor: planPriceMinor,
+      },
+      period: {
+        startDate,
+        endDate,
+        forfeitedDays,
+      },
+      pricing: {
+        subtotalMinor: totals.subtotalMinor,
+        discountMinor: totals.discountTotalMinor,
+        taxableMinor: totals.taxableTotalMinor,
+        taxTotalMinor: totals.taxTotalMinor,
+        taxMode: taxOpts.taxMode,
+        taxSummary: totals.taxSummary,
+        totalMinor: totals.totalMinor,
+        payableMinor,
+        initialPaymentMinor,
+        remainingBalanceMinor,
+        overpaymentCreditMinor,
+      },
+      customerCreditBalanceMinor,
+      eligibility: {
+        allowed,
+        warnings,
+      },
+    };
   }
 }

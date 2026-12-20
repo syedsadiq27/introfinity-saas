@@ -9,6 +9,7 @@ import {
   Archive,
   ArrowLeft,
   Camera,
+  CreditCard,
   Dumbbell,
   FileText,
   History,
@@ -462,6 +463,13 @@ export default function CustomerDetailPage() {
     memberships.find((m) => m.effectiveStatus === 'active') ??
     memberships.find((m) => m.effectiveStatus === 'scheduled') ??
     null;
+  const primaryRenewableMembership =
+    activeMembership ??
+    memberships.find((m) => m.effectiveStatus === 'expired') ??
+    null;
+  const openInvoice =
+    invoices.find((inv) => inv.balanceDueMinor > 0 && inv.status !== 'void') ??
+    null;
   const base = `/t/${tenantId}`;
 
   const tabs: Array<{ id: ProfileTab; label: string; count?: number }> = [
@@ -575,10 +583,43 @@ export default function CustomerDetailPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {can('gym:memberships:write') && customer.status === 'active' ? (
+            {customer.status === 'active' &&
+            can('gym:memberships:write') &&
+            primaryRenewableMembership ? (
+              <Button
+                size="sm"
+                onClick={() =>
+                  setRenewTarget({
+                    membershipId: primaryRenewableMembership.membershipId,
+                    customerId: primaryRenewableMembership.customerId,
+                    branchId: primaryRenewableMembership.branchId,
+                    planId: primaryRenewableMembership.planId,
+                    renewalCount: primaryRenewableMembership.renewalCount,
+                    effectiveStatus: primaryRenewableMembership.effectiveStatus,
+                  })
+                }
+              >
+                <RefreshCw className="h-4 w-4" />
+                {primaryRenewableMembership.effectiveStatus === 'expired'
+                  ? 'Renew expired plan'
+                  : 'Renew membership'}
+              </Button>
+            ) : customer.status === 'active' && can('gym:memberships:write') ? (
               <Button size="sm" onClick={() => setEnrollOpen(true)}>
                 <Plus className="h-4 w-4" />
                 Enroll & Bill
+              </Button>
+            ) : null}
+            {customer.status === 'active' &&
+            openInvoice &&
+            can('tenant:payments:write') ? (
+              <Button asChild variant="secondary" size="sm">
+                <Link
+                  href={`/t/${tenantId}/billing/invoices/${openInvoice.invoiceId}`}
+                >
+                  <CreditCard className="h-3.5 w-3.5" />
+                  Collect payment
+                </Link>
               </Button>
             ) : null}
             {can('tenant:customers:write') && customer.status === 'active' ? (
@@ -607,13 +648,12 @@ export default function CustomerDetailPage() {
                 </Button>
               ) : (
                 <Button
-                  variant="secondary"
                   size="sm"
                   disabled={transitionMutation.isPending}
                   onClick={() => transitionMutation.mutate('restore')}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Restore
+                  Restore customer
                 </Button>
               )
             ) : null}

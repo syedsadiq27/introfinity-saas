@@ -314,6 +314,86 @@ export class BillingInvoiceRepository {
     return { items, nextCursor: paged.nextCursor };
   }
 
+  async getInvoicesSummary(params: {
+    tenantId: string;
+    actorScope: TenantScope;
+    branchId?: string;
+  }): Promise<{
+    openInvoiceCount: number;
+    paidInvoiceCount: number;
+    voidInvoiceCount: number;
+    totalInvoiceCount: number;
+    openReceivablesByCurrency: Array<{
+      currency: string;
+      amountMinor: number;
+    }>;
+  }> {
+    if (
+      params.branchId &&
+      !scopeCovers(params.actorScope, {
+        type: 'branches',
+        branchIds: [params.branchId],
+      })
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Requested branchId is outside caller scope',
+      });
+    }
+
+    let query: FirebaseFirestore.Query = this.firebase.firestore.collection(
+      `tenants/${params.tenantId}/invoiceProjections`
+    );
+    if (params.branchId) {
+      query = query.where('branchId', '==', params.branchId);
+    }
+
+    const snap = await query.get();
+    let openInvoiceCount = 0;
+    let paidInvoiceCount = 0;
+    let voidInvoiceCount = 0;
+    let totalInvoiceCount = 0;
+    const receivablesMap = new Map<string, number>();
+
+    for (const doc of snap.docs) {
+      const branchId = String(doc.get('branchId') ?? '');
+      if (
+        !scopeCovers(params.actorScope, {
+          type: 'branches',
+          branchIds: [branchId],
+        })
+      ) {
+        continue;
+      }
+      totalInvoiceCount += 1;
+      const status = parseInvoiceStatus(doc.get('status'));
+      const balanceDueMinor = Number(doc.get('balanceDueMinor') ?? 0);
+      const currency = String(doc.get('currency') ?? 'USD').toUpperCase();
+
+      if (status === 'void') {
+        voidInvoiceCount += 1;
+      } else if (status === 'paid' || balanceDueMinor <= 0) {
+        paidInvoiceCount += 1;
+      } else {
+        openInvoiceCount += 1;
+        receivablesMap.set(
+          currency,
+          safeAddMinor(receivablesMap.get(currency) ?? 0, balanceDueMinor)
+        );
+      }
+    }
+
+    return {
+      openInvoiceCount,
+      paidInvoiceCount,
+      voidInvoiceCount,
+      totalInvoiceCount,
+      openReceivablesByCurrency: Array.from(receivablesMap.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([currency, amountMinor]) => ({ currency, amountMinor })),
+    };
+  }
+
   async listInvoicesForSelf(params: {
     tenantId: string;
     customerId: string;

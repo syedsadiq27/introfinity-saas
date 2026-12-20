@@ -562,7 +562,10 @@ export async function paginateFilteredFirestoreQuery<T>(params: {
     }
     for (const doc of snap.docs) {
       const item = params.mapDoc(doc.id, doc.data() as Record<string, unknown>);
-      if (params.isAuthorized(item)) {
+      if (
+        params.isAuthorized(item) &&
+        (!params.matchesFilter || params.matchesFilter(item))
+      ) {
         matched.push(item);
         if (matched.length > cappedLimit) {
           break;

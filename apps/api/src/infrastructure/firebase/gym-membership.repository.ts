@@ -33,9 +33,11 @@ import {
   resolveMembershipEffectiveState,
 } from '../../products/gym/gym-membership-policy';
 import type {
+  EffectiveMembershipStatus,
   GymMembershipHistoryEvent,
   GymMembershipPlanSnapshot,
   GymMembershipRecord,
+  GymMembershipsSummary,
   GymPlanStatus,
   MembershipEventKind,
   MembershipRenewalMode,
@@ -498,7 +500,10 @@ export class GymMembershipRepository {
     actorScope: TenantScope;
     branchId?: string;
     customerId?: string;
+    customerIds?: string[];
     status?: StoredMembershipStatus;
+    effectiveStatus?: EffectiveMembershipStatus;
+    expiringWithinDays?: number;
     limit: number;
     cursor?: string;
   }): Promise<{ items: GymMembershipRecord[]; nextCursor: string | null }> {
@@ -514,6 +519,11 @@ export class GymMembershipRepository {
         message: 'Requested branchId is outside caller scope',
       });
     }
+
+    const customerIdSet =
+      params.customerIds && params.customerIds.length > 0
+        ? new Set(params.customerIds.slice(0, 50))
+        : null;
 
     const db = this.firebase.firestore;
     const collectionPath = `tenants/${params.tenantId}/gymMemberships`;
@@ -531,7 +541,7 @@ export class GymMembershipRepository {
     query = query.orderBy('createdAt', 'desc');
 
     const now = new Date();
-    return paginateFilteredFirestoreQuery({
+    const paged = await paginateFilteredFirestoreQuery({
       firestore: db,
       baseQuery: query,
       collectionPath,
@@ -550,13 +560,148 @@ export class GymMembershipRepository {
         if (params.customerId && membership.customerId !== params.customerId) {
           return false;
         }
+        if (customerIdSet && !customerIdSet.has(membership.customerId)) {
+          return false;
+        }
         if (params.status && membership.status !== params.status) {
+          return false;
+        }
+        if (
+          params.effectiveStatus &&
+          membership.effectiveStatus !== params.effectiveStatus
+        ) {
+          return false;
+        }
+        if (
+          params.expiringWithinDays !== undefined &&
+          (membership.effectiveStatus !== 'active' ||
+            membership.daysRemaining > params.expiringWithinDays)
+        ) {
           return false;
         }
         return true;
       },
       getItemId: (membership) => membership.membershipId,
     });
+
+    if (paged.items.length === 0) {
+      return paged;
+    }
+
+    const uniqueCustomerIds = Array.from(
+      new Set(paged.items.map((item) => item.customerId).filter(Boolean))
+    );
+    const customerRefs = uniqueCustomerIds.map((customerId) =>
+      db.doc(`tenants/${params.tenantId}/customers/${customerId}`)
+    );
+    const customerSnaps =
+      customerRefs.length > 0 ? await db.getAll(...customerRefs) : [];
+    const customerById = new Map<
+      string,
+      { fullName: string | null; phone: string | null }
+    >();
+    for (const snap of customerSnaps) {
+      if (snap.exists) {
+        customerById.set(snap.id, {
+          fullName:
+            typeof snap.get('fullName') === 'string'
+              ? String(snap.get('fullName'))
+              : null,
+          phone:
+            typeof snap.get('phone') === 'string'
+              ? String(snap.get('phone'))
+              : null,
+        });
+      }
+    }
+
+    return {
+      items: paged.items.map((item) => {
+        const cust = customerById.get(item.customerId);
+        return {
+          ...item,
+          customerFullName: cust?.fullName ?? null,
+          customerPhone: cust?.phone ?? null,
+        };
+      }),
+      nextCursor: paged.nextCursor,
+    };
+  }
+
+  async getMembershipsSummary(params: {
+    tenantId: string;
+    actorScope: TenantScope;
+    branchId?: string;
+  }): Promise<GymMembershipsSummary> {
+    if (
+      params.branchId &&
+      !scopeCovers(params.actorScope, {
+        type: 'branches',
+        branchIds: [params.branchId],
+      })
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Requested branchId is outside caller scope',
+      });
+    }
+
+    let query: FirebaseFirestore.Query = this.firebase.firestore.collection(
+      `tenants/${params.tenantId}/gymMemberships`
+    );
+    if (params.branchId) {
+      query = query.where('branchId', '==', params.branchId);
+    }
+
+    const snap = await query.get();
+    const now = new Date();
+    const summary: GymMembershipsSummary = {
+      activeCount: 0,
+      expiringIn7DaysCount: 0,
+      expiringIn30DaysCount: 0,
+      scheduledCount: 0,
+      expiredCount: 0,
+      archivedCount: 0,
+      canceledCount: 0,
+      totalCount: 0,
+    };
+
+    for (const doc of snap.docs) {
+      const record = mapGymMembership(
+        params.tenantId,
+        doc.id,
+        doc.data() as Record<string, unknown>,
+        now
+      );
+      if (
+        !scopeCovers(params.actorScope, {
+          type: 'branches',
+          branchIds: [record.branchId],
+        })
+      ) {
+        continue;
+      }
+      summary.totalCount += 1;
+      if (record.effectiveStatus === 'active') {
+        summary.activeCount += 1;
+        if (record.daysRemaining <= 7) {
+          summary.expiringIn7DaysCount += 1;
+        }
+        if (record.daysRemaining <= 30) {
+          summary.expiringIn30DaysCount += 1;
+        }
+      } else if (record.effectiveStatus === 'scheduled') {
+        summary.scheduledCount += 1;
+      } else if (record.effectiveStatus === 'expired') {
+        summary.expiredCount += 1;
+      } else if (record.effectiveStatus === 'archived') {
+        summary.archivedCount += 1;
+      } else if (record.effectiveStatus === 'canceled') {
+        summary.canceledCount += 1;
+      }
+    }
+
+    return summary;
   }
 
   async listMembershipsForSelf(params: {

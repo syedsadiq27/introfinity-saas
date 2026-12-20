@@ -54,6 +54,7 @@ import { CustomerRepository } from '../../infrastructure/firebase/customer.repos
 import {
   createCustomerBodySchema,
   createCustomerLinkInvitationBodySchema,
+  customersSummaryQuerySchema,
   listCustomersQuerySchema,
   updateCustomerBodySchema,
 } from './customers.schemas';
@@ -98,12 +99,51 @@ export class CustomersController {
       branchId: query.branchId,
       status: query.status,
       phone: query.phone,
+      q: query.q,
       limit: query.limit,
       cursor: query.cursor,
     });
     return {
       data: result.items,
       page: { nextCursor: result.nextCursor, limit: query.limit },
+      subscriptionWarning: ctx.subscriptionWarning,
+    };
+  }
+
+  @Get('summary')
+  @RequireTenantPermission('tenant:customers:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiOperation({
+    summary:
+      'Summarize business customer counts within caller branch scope independent of pagination',
+  })
+  @ApiZodQuery(customersSummaryQuerySchema)
+  @ApiZodResponse(
+    200,
+    'CustomersSummaryResponse',
+    'Branch-scoped customer counts'
+  )
+  @ApiStandardErrors([400, 401, 403])
+  async getCustomersSummary(
+    @CurrentTenantContext() ctx: TenantRequestContext,
+    @Query() rawQuery: unknown
+  ): Promise<{
+    summary: {
+      activeCount: number;
+      archivedCount: number;
+      linkedCount: number;
+      totalCount: number;
+    };
+    subscriptionWarning: boolean;
+  }> {
+    const query = parseOrThrow(customersSummaryQuerySchema, rawQuery);
+    const summary = await this.customerRepository.getCustomersSummary({
+      tenantId: ctx.tenant.tenantId,
+      actorScope: ctx.membership.scope,
+      branchId: query.branchId,
+    });
+    return {
+      summary,
       subscriptionWarning: ctx.subscriptionWarning,
     };
   }

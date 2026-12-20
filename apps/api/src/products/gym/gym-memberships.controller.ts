@@ -42,6 +42,7 @@ import { GymMembershipRepository } from '../../infrastructure/firebase/gym-membe
 import {
   cancelGymMembershipBodySchema,
   enrollGymMembershipBodySchema,
+  gymMembershipsSummaryQuerySchema,
   listGymMembershipHistoryQuerySchema,
   listGymMembershipsQuerySchema,
   renewGymMembershipBodySchema,
@@ -49,6 +50,7 @@ import {
 import type {
   GymMembershipHistoryEvent,
   GymMembershipRecord,
+  GymMembershipsSummary,
 } from './gym.types';
 
 @ApiTags('gym-memberships')
@@ -83,12 +85,22 @@ export class GymMembershipsController {
     subscriptionWarning: boolean;
   }> {
     const query = parseOrThrow(listGymMembershipsQuerySchema, rawQuery);
+    const parsedCustomerIds = query.customerIds
+      ? query.customerIds
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean)
+          .slice(0, 50)
+      : undefined;
     const result = await this.gymMemberships.listMemberships({
       tenantId: ctx.tenant.tenantId,
       actorScope: ctx.membership.scope,
       branchId: query.branchId,
       customerId: query.customerId,
+      customerIds: parsedCustomerIds,
       status: query.status,
+      effectiveStatus: query.effectiveStatus,
+      expiringWithinDays: query.expiringWithinDays,
       limit: query.limit,
       cursor: query.cursor,
     });
@@ -98,6 +110,39 @@ export class GymMembershipsController {
         limit: query.limit,
         nextCursor: result.nextCursor,
       },
+      subscriptionWarning: ctx.subscriptionWarning,
+    };
+  }
+
+  @Get('summary')
+  @RequireTenantPermission('gym:memberships:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiZodQuery(gymMembershipsSummaryQuerySchema)
+  @ApiOperation({
+    summary:
+      'Summarize gym membership counts within caller branch scope independent of pagination',
+  })
+  @ApiZodResponse(
+    200,
+    'GymMembershipsSummaryResponse',
+    'Branch-scoped gym membership counts'
+  )
+  @ApiStandardErrors([400, 401, 403])
+  async getMembershipsSummary(
+    @CurrentTenantContext() ctx: TenantRequestContext,
+    @Query() rawQuery: Record<string, unknown>
+  ): Promise<{
+    summary: GymMembershipsSummary;
+    subscriptionWarning: boolean;
+  }> {
+    const query = parseOrThrow(gymMembershipsSummaryQuerySchema, rawQuery);
+    const summary = await this.gymMemberships.getMembershipsSummary({
+      tenantId: ctx.tenant.tenantId,
+      actorScope: ctx.membership.scope,
+      branchId: query.branchId,
+    });
+    return {
+      summary,
       subscriptionWarning: ctx.subscriptionWarning,
     };
   }

@@ -2,7 +2,13 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'next/navigation';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   Activity,
   ChevronLeft,
@@ -37,21 +43,64 @@ import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
-type StatusFilter = 'all' | 'active' | 'scheduled' | 'expired' | 'canceled';
+type MembershipFilter =
+  | 'all'
+  | 'active'
+  | 'expiring7'
+  | 'expiring30'
+  | 'scheduled'
+  | 'expired'
+  | 'archived'
+  | 'canceled';
+
+function parseInitialFilter(raw: string | null): MembershipFilter {
+  if (
+    raw === 'active' ||
+    raw === 'expiring7' ||
+    raw === 'expiring30' ||
+    raw === 'scheduled' ||
+    raw === 'expired' ||
+    raw === 'archived' ||
+    raw === 'canceled'
+  ) {
+    return raw;
+  }
+  return 'all';
+}
+
+function statusBadgeTone(
+  effectiveStatus: string,
+  daysRemaining: number
+): 'success' | 'warning' | 'brand' | 'danger' | 'neutral' {
+  if (effectiveStatus === 'active') {
+    return daysRemaining <= 7 ? 'warning' : 'success';
+  }
+  if (effectiveStatus === 'scheduled') {
+    return 'brand';
+  }
+  if (effectiveStatus === 'canceled' || effectiveStatus === 'expired') {
+    return 'danger';
+  }
+  return 'neutral';
+}
 
 export default function GymMembershipsPage() {
   const { apiClient } = useAuth();
   const { tenantId, selectedBranchId } = useTenantWorkspace();
   const { can } = useTenantPermissions();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
 
-  const [statusFilter, setStatusFilter] = React.useState<StatusFilter>('all');
+  const [filter, setFilter] = React.useState<MembershipFilter>(() =>
+    parseInitialFilter(searchParams.get('filter'))
+  );
   const [cursorStack, setCursorStack] = React.useState<string[]>([]);
   const [enrollOpen, setEnrollOpen] = React.useState(false);
   const [renewTarget, setRenewTarget] = React.useState<{
     membershipId: string;
     customerId: string;
+    customerFullName?: string | null;
     branchId: string;
     planId: string;
     renewalCount: number;
@@ -65,12 +114,19 @@ export default function GymMembershipsPage() {
     null
   );
 
+  React.useEffect(() => {
+    const paramFilter = searchParams.get('filter');
+    if (paramFilter) {
+      setFilter(parseInitialFilter(paramFilter));
+    }
+  }, [searchParams]);
+
   const currentCursor =
     cursorStack.length > 0 ? cursorStack[cursorStack.length - 1] : undefined;
 
   React.useEffect(() => {
     setCursorStack([]);
-  }, [selectedBranchId, statusFilter]);
+  }, [selectedBranchId, filter]);
 
   const branchesQuery = useQuery({
     queryKey: keys.branches({ status: 'active' }),
@@ -82,18 +138,41 @@ export default function GymMembershipsPage() {
       ),
   });
 
-  const apiStatus =
-    statusFilter === 'all' || statusFilter === 'expired'
-      ? undefined
-      : statusFilter;
+  const summaryQuery = useQuery({
+    queryKey: keys.gymMembershipsSummary({
+      branchId: selectedBranchId ?? undefined,
+    }),
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}/gym/memberships/summary', {
+          params: {
+            path: { tenantId },
+            query: { branchId: selectedBranchId ?? undefined },
+          },
+        })
+      ),
+  });
+
+  const apiEffectiveStatus =
+    filter === 'active' ||
+    filter === 'scheduled' ||
+    filter === 'expired' ||
+    filter === 'archived' ||
+    filter === 'canceled'
+      ? filter
+      : undefined;
+  const apiExpiringWithinDays =
+    filter === 'expiring7' ? 7 : filter === 'expiring30' ? 30 : undefined;
 
   const membershipsQuery = useQuery({
     queryKey: keys.gymMemberships({
       branchId: selectedBranchId ?? undefined,
-      status: apiStatus,
+      effectiveStatus: apiEffectiveStatus,
+      expiringWithinDays: apiExpiringWithinDays,
       cursor: currentCursor,
       limit: 20,
     }),
+    placeholderData: keepPreviousData,
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/gym/memberships', {
@@ -101,7 +180,8 @@ export default function GymMembershipsPage() {
             path: { tenantId },
             query: {
               branchId: selectedBranchId ?? undefined,
-              status: apiStatus,
+              effectiveStatus: apiEffectiveStatus,
+              expiringWithinDays: apiExpiringWithinDays,
               cursor: currentCursor,
               limit: 20,
             },
@@ -153,13 +233,34 @@ export default function GymMembershipsPage() {
     [branchesQuery.data]
   );
 
-  const allMemberships = membershipsQuery.data?.data ?? [];
-  const memberships =
-    statusFilter === 'expired'
-      ? allMemberships.filter((m) => m.effectiveStatus === 'expired')
-      : allMemberships;
+  const memberships = membershipsQuery.data?.data ?? [];
   const nextCursor = membershipsQuery.data?.page.nextCursor ?? null;
+  const summary = summaryQuery.data?.summary;
   const base = `/t/${tenantId}`;
+  const canWrite = can('gym:memberships:write');
+
+  const filterTabs: Array<{
+    id: MembershipFilter;
+    label: string;
+    count?: number;
+  }> = [
+    { id: 'all', label: 'All', count: summary?.totalCount },
+    { id: 'active', label: 'Active', count: summary?.activeCount },
+    {
+      id: 'expiring7',
+      label: 'Expiring 7d',
+      count: summary?.expiringIn7DaysCount,
+    },
+    {
+      id: 'expiring30',
+      label: 'Expiring 30d',
+      count: summary?.expiringIn30DaysCount,
+    },
+    { id: 'scheduled', label: 'Scheduled', count: summary?.scheduledCount },
+    { id: 'expired', label: 'Expired', count: summary?.expiredCount },
+    { id: 'archived', label: 'Archived', count: summary?.archivedCount },
+    { id: 'canceled', label: 'Canceled', count: summary?.canceledCount },
+  ];
 
   return (
     <div className="space-y-6">
@@ -169,11 +270,11 @@ export default function GymMembershipsPage() {
             Memberships
           </h1>
           <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
-            Enroll, renew, cancel, and inspect immutable membership cycles with
-            integrated invoice and payment collection.
+            Track active cycles, upcoming expiries, and renewals with integrated
+            checkout billing.
           </p>
         </div>
-        {can('gym:memberships:write') ? (
+        {canWrite ? (
           <Button size="sm" onClick={() => setEnrollOpen(true)}>
             <Plus className="h-4 w-4" />
             Enroll & Bill
@@ -183,27 +284,27 @@ export default function GymMembershipsPage() {
 
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 py-3">
-          <div className="inline-flex flex-wrap rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5">
-            {(
-              ['all', 'active', 'scheduled', 'expired', 'canceled'] as const
-            ).map((tab) => (
+          <div className="flex flex-wrap gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5">
+            {filterTabs.map((tab) => (
               <button
-                key={tab}
+                key={tab.id}
                 type="button"
-                onClick={() => setStatusFilter(tab)}
-                className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium capitalize transition-colors ${
-                  statusFilter === tab
+                onClick={() => setFilter(tab.id)}
+                className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  filter === tab.id
                     ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-2xs'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
                 }`}
               >
-                {tab}
+                {tab.label}
+                {typeof tab.count === 'number' ? (
+                  <span className="ml-1.5 tabular-nums text-[var(--ink-muted)]">
+                    {tab.count}
+                  </span>
+                ) : null}
               </button>
             ))}
           </div>
-          <span className="text-xs text-[var(--ink-muted)]">
-            {memberships.length} loaded
-          </span>
         </div>
 
         {membershipsQuery.isError ? (
@@ -229,9 +330,13 @@ export default function GymMembershipsPage() {
             <EmptyState
               icon={<Activity className="h-5 w-5" />}
               title="No memberships found"
-              description="Enroll a customer into an active plan to start tracking membership cycles."
+              description={
+                filter === 'all'
+                  ? 'Enroll a customer into an active plan to start tracking membership cycles.'
+                  : 'No memberships match this filter in the current branch scope.'
+              }
               action={
-                can('gym:memberships:write') ? (
+                canWrite && filter === 'all' ? (
                   <Button size="sm" onClick={() => setEnrollOpen(true)}>
                     <Plus className="h-4 w-4" />
                     Enroll & Bill
@@ -242,12 +347,12 @@ export default function GymMembershipsPage() {
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                    <th className="px-5 py-3">Plan & Customer</th>
-                    <th className="hidden px-4 py-3 md:table-cell">Branch</th>
+                    <th className="px-5 py-3">Member & Plan</th>
+                    <th className="px-4 py-3">Branch</th>
                     <th className="px-4 py-3">Period</th>
                     <th className="px-4 py-3">Price</th>
                     <th className="px-4 py-3">Status</th>
@@ -256,27 +361,42 @@ export default function GymMembershipsPage() {
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)]">
                   {memberships.map((m) => (
-                    <tr key={m.membershipId}>
+                    <tr
+                      key={m.membershipId}
+                      className="transition-colors hover:bg-[var(--surface-canvas)]/60"
+                    >
                       <td className="px-5 py-3.5">
-                        <p className="font-medium text-[var(--ink-primary)]">
-                          {m.planSnapshot.name}
-                        </p>
                         <Link
                           href={`${base}/customers/${m.customerId}`}
-                          className="font-mono text-xs text-[var(--brand-primary)] hover:underline"
+                          className="font-medium text-[var(--ink-primary)] hover:text-[var(--brand-primary)] hover:underline"
                         >
-                          {m.customerId}
+                          {m.customerFullName || m.customerId}
                         </Link>
+                        <p className="text-xs text-[var(--ink-muted)]">
+                          <span className="font-medium text-[var(--ink-secondary)]">
+                            {m.planSnapshot.name}
+                          </span>
+                          {m.customerPhone ? (
+                            <span className="ml-1.5 font-mono">
+                              · {m.customerPhone}
+                            </span>
+                          ) : null}
+                        </p>
                       </td>
-                      <td className="hidden px-4 py-3.5 md:table-cell">
+                      <td className="px-4 py-3.5">
                         <Badge tone="neutral">
                           {branchNameById.get(m.branchId) ?? m.branchId}
                         </Badge>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-[var(--ink-secondary)]">
-                        {formatCalendarDate(m.startDate)} →{' '}
-                        {formatCalendarDate(m.endDate)}
+                        <p className="tabular-nums">
+                          {formatCalendarDate(m.startDate)} →{' '}
+                          {formatCalendarDate(m.endDate)}
+                        </p>
                         <p className="text-[11px] text-[var(--ink-muted)]">
+                          {m.effectiveStatus === 'active'
+                            ? `${m.daysRemaining} ${m.daysRemaining === 1 ? 'day' : 'days'} left · `
+                            : ''}
                           Renewals: {m.renewalCount}
                         </p>
                       </td>
@@ -288,17 +408,15 @@ export default function GymMembershipsPage() {
                       </td>
                       <td className="px-4 py-3.5">
                         <Badge
-                          tone={
-                            m.effectiveStatus === 'active'
-                              ? 'success'
-                              : m.effectiveStatus === 'scheduled'
-                                ? 'brand'
-                                : m.effectiveStatus === 'canceled'
-                                  ? 'danger'
-                                  : 'neutral'
-                          }
+                          tone={statusBadgeTone(
+                            m.effectiveStatus,
+                            m.daysRemaining
+                          )}
                         >
-                          {m.effectiveStatus}
+                          {m.effectiveStatus === 'active' &&
+                          m.daysRemaining <= 7
+                            ? `expiring (${m.daysRemaining}d)`
+                            : m.effectiveStatus}
                         </Badge>
                       </td>
                       <td className="px-5 py-3.5 text-right">
@@ -311,7 +429,7 @@ export default function GymMembershipsPage() {
                             <History className="h-3.5 w-3.5" />
                             History
                           </Button>
-                          {can('gym:memberships:write') &&
+                          {canWrite &&
                           m.effectiveStatus !== 'canceled' &&
                           m.effectiveStatus !== 'archived' ? (
                             <>
@@ -322,6 +440,7 @@ export default function GymMembershipsPage() {
                                   setRenewTarget({
                                     membershipId: m.membershipId,
                                     customerId: m.customerId,
+                                    customerFullName: m.customerFullName,
                                     branchId: m.branchId,
                                     planId: m.planId,
                                     renewalCount: m.renewalCount,
@@ -353,8 +472,99 @@ export default function GymMembershipsPage() {
               </table>
             </div>
 
-            <div className="flex items-center justify-between border-t border-[var(--border-hairline)] px-5 py-3 text-xs text-[var(--ink-muted)]">
-              <span>Showing {memberships.length} records</span>
+            <div className="divide-y divide-[var(--border-hairline)] md:hidden">
+              {memberships.map((m) => (
+                <div key={m.membershipId} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <Link
+                        href={`${base}/customers/${m.customerId}`}
+                        className="block truncate text-sm font-semibold text-[var(--ink-primary)] hover:text-[var(--brand-primary)]"
+                      >
+                        {m.customerFullName || m.customerId}
+                      </Link>
+                      <p className="truncate text-xs text-[var(--ink-secondary)]">
+                        {m.planSnapshot.name} ·{' '}
+                        {formatMinorCurrency(
+                          m.planSnapshot.priceMinor,
+                          m.planSnapshot.currency
+                        )}
+                      </p>
+                    </div>
+                    <Badge
+                      tone={statusBadgeTone(m.effectiveStatus, m.daysRemaining)}
+                      className="shrink-0"
+                    >
+                      {m.effectiveStatus === 'active' && m.daysRemaining <= 7
+                        ? `${m.daysRemaining}d left`
+                        : m.effectiveStatus}
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--surface-canvas)] px-3 py-2 text-xs text-[var(--ink-muted)]">
+                    <span className="tabular-nums">
+                      {formatCalendarDate(m.startDate)} →{' '}
+                      {formatCalendarDate(m.endDate)}
+                    </span>
+                    <span>
+                      {branchNameById.get(m.branchId) ?? m.branchId}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setHistoryTargetId(m.membershipId)}
+                    >
+                      <History className="h-3.5 w-3.5" />
+                      History
+                    </Button>
+                    {canWrite &&
+                    m.effectiveStatus !== 'canceled' &&
+                    m.effectiveStatus !== 'archived' ? (
+                      <>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() =>
+                            setRenewTarget({
+                              membershipId: m.membershipId,
+                              customerId: m.customerId,
+                              customerFullName: m.customerFullName,
+                              branchId: m.branchId,
+                              planId: m.planId,
+                              renewalCount: m.renewalCount,
+                              effectiveStatus: m.effectiveStatus,
+                            })
+                          }
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Renew
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            cancelMutation.reset();
+                            setCancelTargetId(m.membershipId);
+                          }}
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          Cancel
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-4 py-3 text-xs text-[var(--ink-muted)] sm:px-5">
+              <span>
+                Page {cursorStack.length + 1} · Showing {memberships.length}{' '}
+                {memberships.length === 1 ? 'record' : 'records'}
+              </span>
               <div className="flex items-center gap-2">
                 <Button
                   variant="secondary"
@@ -399,6 +609,7 @@ export default function GymMembershipsPage() {
             }
           }}
           mode="renew"
+          preselectedCustomerName={renewTarget.customerFullName ?? undefined}
           membership={renewTarget}
         />
       ) : null}
@@ -467,7 +678,7 @@ export default function GymMembershipsPage() {
         <DialogContent
           title="Membership History"
           description="Audit timeline of enrollment, renewals, and cancellation."
-          className="max-w-lg max-h-[85vh] overflow-y-auto"
+          className="max-h-[85vh] max-w-lg overflow-y-auto"
         >
           {historyQuery.isLoading ? (
             <div className="space-y-2">

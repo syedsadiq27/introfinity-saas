@@ -1191,6 +1191,59 @@ test('Phase 6B customer management, private photo storage, verified portal coexi
         assert.deepEqual(preservedPhoto.body, SAMPLE_PNG_BYTES);
       }
     );
+
+    await t.test(
+      'server-side customer search (name, phone digits, email) and pagination-independent summary enforce branch scope',
+      async () => {
+        const searchCustRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/customers')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p7b-search-cust-1')
+          .send({
+            branchId: branchAId,
+            fullName: 'Zainab Al-Mansoor',
+            phone: '+971 50 777 8899',
+            email: 'zainab.mansoor@example.com',
+          })
+          .expect(201);
+        const searchCustId = searchCustRes.body.customer.customerId as string;
+
+        const byName = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/customers?q=mansoor')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.ok(
+          byName.body.data.some(
+            (c: { customerId: string }) => c.customerId === searchCustId
+          )
+        );
+
+        const byPhoneDigits = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/customers?q=7778899')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(byPhoneDigits.body.data.length, 1);
+        assert.equal(byPhoneDigits.body.data[0].customerId, searchCustId);
+
+        const byEmail = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/customers?q=zainab.mansoor')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(byEmail.body.data.length, 1);
+        assert.equal(byEmail.body.data[0].customerId, searchCustId);
+
+        const summaryRes = await request(app.getHttpServer())
+          .get(`/v1/tenants/ten-alpha/customers/summary?branchId=${branchAId}`)
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.ok(summaryRes.body.summary.activeCount >= 1);
+        assert.equal(
+          summaryRes.body.summary.totalCount,
+          summaryRes.body.summary.activeCount +
+            summaryRes.body.summary.archivedCount
+        );
+      }
+    );
   } finally {
     await app.close();
     await deleteApp(helperApp);

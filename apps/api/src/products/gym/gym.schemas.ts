@@ -3,6 +3,7 @@ import {
   invoiceRecordSchema,
   paymentRecordSchema,
   taxComponentInputSchema,
+  taxComponentSnapshotSchema,
 } from '../../business/billing/billing.schemas';
 import {
   PAYMENT_METHODS,
@@ -187,6 +188,8 @@ export const gymMembershipRecordSchema = z.object({
   membershipId: z.string(),
   tenantId: z.string(),
   customerId: z.string(),
+  customerFullName: z.string().nullable().optional(),
+  customerPhone: z.string().nullable().optional(),
   branchId: z.string(),
   branchTimeZone: z.string(),
   planId: z.string(),
@@ -209,8 +212,29 @@ export const gymMembershipRecordSchema = z.object({
 export const listGymMembershipsQuerySchema = z.object({
   branchId: resourceIdSchema.optional(),
   customerId: resourceIdSchema.optional(),
+  customerIds: z.string().trim().min(1).max(2000).optional(),
   status: z.enum(STORED_MEMBERSHIP_STATUSES).optional(),
+  effectiveStatus: z.enum(EFFECTIVE_MEMBERSHIP_STATUSES).optional(),
+  expiringWithinDays: z.coerce.number().int().min(1).max(365).optional(),
   ...cursorPaginationQueryShape,
+});
+
+export const gymMembershipsSummaryQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+});
+
+export const gymMembershipsSummaryResponseSchema = z.object({
+  summary: z.object({
+    activeCount: z.number().int().min(0),
+    expiringIn7DaysCount: z.number().int().min(0),
+    expiringIn30DaysCount: z.number().int().min(0),
+    scheduledCount: z.number().int().min(0),
+    expiredCount: z.number().int().min(0),
+    archivedCount: z.number().int().min(0),
+    canceledCount: z.number().int().min(0),
+    totalCount: z.number().int().min(0),
+  }),
+  subscriptionWarning: z.boolean(),
 });
 
 export const listGymMembershipsResponseSchema = z.object({
@@ -358,5 +382,66 @@ export const gymMembershipCorrectionImpactResponseSchema = z.object({
   membership: gymMembershipRecordSchema,
   decision: z.enum(MEMBERSHIP_CORRECTION_IMPACT_DECISIONS),
   historyEvent: gymMembershipHistoryEventSchema,
+  subscriptionWarning: z.boolean(),
+});
+
+export const gymMembershipCheckoutPreviewBodySchema = z
+  .object({
+    mode: z.enum(['enroll', 'renew']),
+    customerId: resourceIdSchema.optional(),
+    membershipId: resourceIdSchema.optional(),
+    planId: resourceIdSchema.optional(),
+    startDate: calendarDateSchema.optional(),
+    renewalMode: z.enum(MEMBERSHIP_RENEWAL_MODES).optional(),
+    effectiveDate: calendarDateSchema.optional(),
+    taxMode: z.enum(TAX_MODES).optional(),
+    taxComponents: z.array(taxComponentInputSchema).max(6).optional(),
+    discountMinor: z.number().int().min(0).max(1_000_000_000).optional(),
+    complimentary: z.boolean().optional(),
+    initialPaymentAmountMinor: z
+      .number()
+      .int()
+      .min(0)
+      .max(1_000_000_000)
+      .optional(),
+  })
+  .strict();
+
+export const gymMembershipCheckoutPreviewResponseSchema = z.object({
+  preview: z.object({
+    mode: z.enum(['enroll', 'renew']),
+    branchId: z.string(),
+    branchTimeZone: z.string(),
+    currency: z.string(),
+    plan: z.object({
+      planId: z.string(),
+      name: z.string(),
+      durationMonths: z.number().int().min(1),
+      priceMinor: z.number().int().min(0),
+    }),
+    period: z.object({
+      startDate: z.string(),
+      endDate: z.string(),
+      forfeitedDays: z.number().int().min(0),
+    }),
+    pricing: z.object({
+      subtotalMinor: z.number().int().min(0),
+      discountMinor: z.number().int().min(0),
+      taxableMinor: z.number().int().min(0),
+      taxTotalMinor: z.number().int().min(0),
+      taxMode: z.enum(TAX_MODES),
+      taxSummary: z.array(taxComponentSnapshotSchema),
+      totalMinor: z.number().int().min(0),
+      payableMinor: z.number().int().min(0),
+      initialPaymentMinor: z.number().int().min(0),
+      remainingBalanceMinor: z.number().int().min(0),
+      overpaymentCreditMinor: z.number().int().min(0),
+    }),
+    customerCreditBalanceMinor: z.number().int().min(0),
+    eligibility: z.object({
+      allowed: z.boolean(),
+      warnings: z.array(z.string()),
+    }),
+  }),
   subscriptionWarning: z.boolean(),
 });

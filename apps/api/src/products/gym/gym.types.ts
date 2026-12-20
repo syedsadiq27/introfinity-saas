@@ -117,6 +117,8 @@ export type GymMembershipRecord = {
   membershipId: string;
   tenantId: string;
   customerId: string;
+  customerFullName?: string | null;
+  customerPhone?: string | null;
   branchId: string;
   branchTimeZone: string;
   planId: string;
@@ -134,6 +136,59 @@ export type GymMembershipRecord = {
   updatedByUid: string;
   createdAt: string;
   updatedAt: string;
+};
+
+export type GymMembershipCheckoutPreview = {
+  mode: 'enroll' | 'renew';
+  branchId: string;
+  branchTimeZone: string;
+  currency: string;
+  plan: {
+    planId: string;
+    name: string;
+    durationMonths: number;
+    priceMinor: number;
+  };
+  period: {
+    startDate: string;
+    endDate: string;
+    forfeitedDays: number;
+  };
+  pricing: {
+    subtotalMinor: number;
+    discountMinor: number;
+    taxableMinor: number;
+    taxTotalMinor: number;
+    taxMode: 'exclusive' | 'inclusive';
+    taxSummary: Array<{
+      code: string;
+      name: string;
+      rateBps: number;
+      taxableMinor: number;
+      taxMinor: number;
+    }>;
+    totalMinor: number;
+    payableMinor: number;
+    initialPaymentMinor: number;
+    remainingBalanceMinor: number;
+    overpaymentCreditMinor: number;
+  };
+  customerCreditBalanceMinor: number;
+  eligibility: {
+    allowed: boolean;
+    warnings: string[];
+  };
+};
+
+export type GymMembershipsSummary = {
+  activeCount: number;
+  expiringIn7DaysCount: number;
+  expiringIn30DaysCount: number;
+  scheduledCount: number;
+  expiredCount: number;
+  archivedCount: number;
+  canceledCount: number;
+  totalCount: number;
 };
 
 export type GymMembershipHistoryEvent = {

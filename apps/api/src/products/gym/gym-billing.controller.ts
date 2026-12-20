@@ -42,10 +42,12 @@ import {
 import { GymBillingRepository } from '../../infrastructure/firebase/gym-billing.repository';
 import {
   enrollAndBillGymMembershipBodySchema,
+  gymMembershipCheckoutPreviewBodySchema,
   gymMembershipCorrectionImpactBodySchema,
   renewAndBillGymMembershipBodySchema,
 } from './gym.schemas';
 import type {
+  GymMembershipCheckoutPreview,
   GymMembershipHistoryEvent,
   GymMembershipRecord,
   MembershipActivationBasis,
@@ -60,6 +62,40 @@ export class GymBillingController {
     @Inject(GymBillingRepository)
     private readonly gymBilling: GymBillingRepository
   ) {}
+
+  @Post('checkout-preview')
+  @HttpCode(HttpStatus.OK)
+  @RequireTenantPermission('gym:memberships:write')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiOperation({
+    summary:
+      'Compute a backend-authoritative checkout preview (dates, exact taxes, discounts, payable total, and remaining balance) without persisting writes',
+  })
+  @ApiZodBody('GymMembershipCheckoutPreviewRequest')
+  @ApiZodResponse(
+    200,
+    'GymMembershipCheckoutPreviewResponse',
+    'Backend-authoritative membership checkout preview'
+  )
+  @ApiStandardErrors([400, 401, 403, 404])
+  async previewCheckout(
+    @CurrentTenantContext() ctx: TenantRequestContext,
+    @Body() rawBody: unknown
+  ): Promise<{
+    preview: GymMembershipCheckoutPreview;
+    subscriptionWarning: boolean;
+  }> {
+    const input = parseOrThrow(gymMembershipCheckoutPreviewBodySchema, rawBody);
+    const preview = await this.gymBilling.previewCheckout({
+      tenantId: ctx.tenant.tenantId,
+      actorScope: ctx.membership.scope,
+      input,
+    });
+    return {
+      preview,
+      subscriptionWarning: ctx.subscriptionWarning,
+    };
+  }
 
   @Post('enroll-and-bill')
   @RequireTenantPermission('gym:memberships:write')

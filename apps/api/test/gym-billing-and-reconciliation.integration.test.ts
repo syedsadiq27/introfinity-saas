@@ -458,6 +458,88 @@ test('Phase 6D.4 coupled gym membership billing, activation gates, non-auto-canc
         );
       }
     );
+
+    await t.test(
+      'checkout-preview computes authoritative taxes, discounts, payable & remaining balance with zero writes, and summary/hydrated lists return accurate branch-scoped metrics',
+      async () => {
+        const previewCustRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/customers')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .set('Idempotency-Key', 'p7b-preview-cust')
+          .send({
+            branchId,
+            fullName: 'Vikram Menon',
+            phone: '+91 98450 33445',
+          })
+          .expect(201);
+        const previewCustId = previewCustRes.body.customer.customerId as string;
+
+        const previewRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/gym/memberships/checkout-preview')
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .send({
+            mode: 'enroll',
+            customerId: previewCustId,
+            planId,
+            discountMinor: 20000,
+            taxMode: 'exclusive',
+            taxComponents: [
+              { code: 'CGST', name: 'CGST', rateBps: 900 },
+              { code: 'SGST', name: 'SGST', rateBps: 900 },
+            ],
+            initialPaymentAmountMinor: 50000,
+          })
+          .expect(200);
+
+        const p = previewRes.body.preview;
+        assert.equal(p.currency, 'INR');
+        assert.equal(p.eligibility.allowed, true);
+        assert.equal(p.pricing.subtotalMinor, 100000);
+        assert.equal(p.pricing.discountMinor, 20000);
+        assert.equal(p.pricing.taxableMinor, 80000);
+        assert.equal(p.pricing.taxTotalMinor, 14400);
+        assert.equal(p.pricing.payableMinor, 94400);
+        assert.equal(p.pricing.initialPaymentMinor, 50000);
+        assert.equal(p.pricing.remainingBalanceMinor, 44400);
+        assert.equal(p.pricing.overpaymentCreditMinor, 0);
+
+        const memsAfterPreview = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/gym/memberships?customerId=${previewCustId}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.equal(memsAfterPreview.body.data.length, 0);
+
+        const hydratedList = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/gym/memberships?customerIds=${custPartial}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.ok(hydratedList.body.data.length >= 1);
+        assert.ok(
+          typeof hydratedList.body.data[0].customerFullName === 'string' &&
+            hydratedList.body.data[0].customerFullName.length > 0
+        );
+
+        const memSummary = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/gym/memberships/summary?branchId=${branchId}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.ok(memSummary.body.summary.totalCount >= 1);
+
+        const invSummary = await request(app.getHttpServer())
+          .get(
+            `/v1/tenants/ten-alpha/billing/invoices/summary?branchId=${branchId}`
+          )
+          .set('Authorization', `Bearer ${ownerAToken}`)
+          .expect(200);
+        assert.ok(invSummary.body.summary.totalInvoiceCount >= 1);
+      }
+    );
   } finally {
     await app.close();
     await deleteApp(helperApp);

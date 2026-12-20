@@ -125,6 +125,21 @@ export default function BillingInvoicesPage() {
       ),
   });
 
+  const invoicesSummaryQuery = useQuery({
+    queryKey: keys.invoicesSummary({
+      branchId: selectedBranchId ?? undefined,
+    }),
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}/billing/invoices/summary', {
+          params: {
+            path: { tenantId },
+            query: { branchId: selectedBranchId ?? undefined },
+          },
+        })
+      ),
+  });
+
   const invoicesQuery = useQuery({
     queryKey: keys.invoices({
       branchId: selectedBranchId ?? undefined,
@@ -351,13 +366,55 @@ export default function BillingInvoicesPage() {
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            {invoicesSummaryQuery.data?.summary &&
+            invoicesSummaryQuery.data.summary.totalInvoiceCount > 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/50 px-4 py-2.5 text-xs text-[var(--ink-muted)]">
+                <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                  <span>
+                    <strong className="text-[var(--ink-primary)]">
+                      {invoicesSummaryQuery.data.summary.openInvoiceCount}
+                    </strong>{' '}
+                    open
+                  </span>
+                  <span>
+                    <strong className="text-[var(--ink-primary)]">
+                      {invoicesSummaryQuery.data.summary.paidInvoiceCount}
+                    </strong>{' '}
+                    paid
+                  </span>
+                  <span>
+                    <strong className="text-[var(--ink-primary)]">
+                      {invoicesSummaryQuery.data.summary.totalInvoiceCount}
+                    </strong>{' '}
+                    total
+                  </span>
+                </div>
+                {invoicesSummaryQuery.data.summary.openReceivablesByCurrency
+                  .length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2 font-medium tabular-nums text-amber-800">
+                    <span>Open receivables:</span>
+                    {invoicesSummaryQuery.data.summary.openReceivablesByCurrency.map(
+                      (entry) => (
+                        <span key={entry.currency}>
+                          {formatMinorCurrency(
+                            entry.amountMinor,
+                            entry.currency
+                          )}
+                        </span>
+                      )
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
                     <th className="px-5 py-3">Invoice #</th>
                     <th className="px-4 py-3">Customer</th>
-                    <th className="hidden px-4 py-3 md:table-cell">Date</th>
+                    <th className="px-4 py-3">Date</th>
                     <th className="px-4 py-3 text-right">Total</th>
                     <th className="px-4 py-3 text-right">Balance Due</th>
                     <th className="px-4 py-3">Status</th>
@@ -366,7 +423,10 @@ export default function BillingInvoicesPage() {
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)]">
                   {invoices.map((inv) => (
-                    <tr key={inv.invoiceId}>
+                    <tr
+                      key={inv.invoiceId}
+                      className="transition-colors hover:bg-[var(--surface-canvas)]/60"
+                    >
                       <td className="px-5 py-3.5 font-mono text-xs font-medium">
                         <Link
                           href={`${base}/billing/invoices/${inv.invoiceId}`}
@@ -386,7 +446,7 @@ export default function BillingInvoicesPage() {
                           {branchMap.get(inv.branchId)?.name ?? inv.branchId}
                         </p>
                       </td>
-                      <td className="hidden px-4 py-3.5 text-xs text-[var(--ink-muted)] md:table-cell">
+                      <td className="px-4 py-3.5 text-xs text-[var(--ink-muted)]">
                         {formatCalendarDate(inv.effectiveDate)}
                       </td>
                       <td className="px-4 py-3.5 text-right text-xs font-medium tabular-nums">
@@ -434,6 +494,72 @@ export default function BillingInvoicesPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+
+            <div className="divide-y divide-[var(--border-hairline)] md:hidden">
+              {invoices.map((inv) => (
+                <div key={inv.invoiceId} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <Link
+                        href={`${base}/billing/invoices/${inv.invoiceId}`}
+                        className="block truncate font-mono text-xs font-semibold text-[var(--ink-primary)] hover:text-[var(--brand-primary)]"
+                      >
+                        {inv.invoiceNumber}
+                      </Link>
+                      <Link
+                        href={`${base}/customers/${inv.customerId}`}
+                        className="block truncate text-sm font-medium text-[var(--ink-secondary)]"
+                      >
+                        {inv.customerSnapshot.fullName}
+                      </Link>
+                    </div>
+                    <Badge
+                      tone={
+                        inv.status === 'paid'
+                          ? 'success'
+                          : inv.status === 'void'
+                            ? 'neutral'
+                            : 'warning'
+                      }
+                      className="shrink-0"
+                    >
+                      {inv.status.replace('_', ' ')}
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--surface-canvas)] px-3 py-2 text-xs">
+                    <span className="text-[var(--ink-muted)]">
+                      {formatCalendarDate(inv.effectiveDate)} ·{' '}
+                      {branchMap.get(inv.branchId)?.name ?? inv.branchId}
+                    </span>
+                    <div className="text-right tabular-nums">
+                      <span className="font-semibold text-[var(--ink-primary)]">
+                        {formatMinorCurrency(inv.totalMinor, inv.currency)}
+                      </span>
+                      {inv.balanceDueMinor > 0 ? (
+                        <span className="ml-2 text-amber-700">
+                          Due{' '}
+                          {formatMinorCurrency(
+                            inv.balanceDueMinor,
+                            inv.currency
+                          )}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <Button asChild variant="secondary" size="sm">
+                      <Link href={`${base}/billing/invoices/${inv.invoiceId}`}>
+                        {inv.balanceDueMinor > 0 && inv.status !== 'void'
+                          ? 'Collect'
+                          : 'View'}
+                      </Link>
+                    </Button>
+                  </div>
+                </div>
+              ))}
             </div>
 
             <div className="flex items-center justify-between border-t border-[var(--border-hairline)] px-5 py-3 text-xs text-[var(--ink-muted)]">

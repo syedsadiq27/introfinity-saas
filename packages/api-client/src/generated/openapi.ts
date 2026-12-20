@@ -577,6 +577,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/customers/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summarize business customer counts within caller branch scope independent of pagination */
+        get: operations["CustomersController_getCustomersSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/customers/{customerId}": {
         parameters: {
             query?: never;
@@ -710,6 +727,23 @@ export interface paths {
         put?: never;
         /** Issue an immutable billing invoice with deterministic taxes and balanced subledger entry */
         post: operations["BillingInvoicesController_issueInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/billing/invoices/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summarize open receivables and invoice counts within caller branch scope independent of pagination */
+        get: operations["BillingInvoicesController_getInvoicesSummary"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1081,6 +1115,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/gym/memberships/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summarize gym membership counts within caller branch scope independent of pagination */
+        get: operations["GymMembershipsController_getMembershipsSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/gym/memberships/{membershipId}": {
         parameters: {
             query?: never;
@@ -1143,6 +1194,23 @@ export interface paths {
         get: operations["GymMembershipsController_listHistory"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/gym/memberships/checkout-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compute a backend-authoritative checkout preview (dates, exact taxes, discounts, payable total, and remaining balance) without persisting writes */
+        post: operations["GymBillingController_previewCheckout"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2439,6 +2507,8 @@ export interface components {
             membershipId: string;
             tenantId: string;
             customerId: string;
+            customerFullName?: string | null;
+            customerPhone?: string | null;
             branchId: string;
             branchTimeZone: string;
             planId: string;
@@ -2473,6 +2543,8 @@ export interface components {
                 membershipId: string;
                 tenantId: string;
                 customerId: string;
+                customerFullName?: string | null;
+                customerPhone?: string | null;
                 branchId: string;
                 branchTimeZone: string;
                 planId: string;
@@ -2513,6 +2585,8 @@ export interface components {
                 membershipId: string;
                 tenantId: string;
                 customerId: string;
+                customerFullName?: string | null;
+                customerPhone?: string | null;
                 branchId: string;
                 branchTimeZone: string;
                 planId: string;
@@ -2940,6 +3014,108 @@ export interface components {
             page: {
                 nextCursor: string | null;
                 limit: number;
+            };
+            subscriptionWarning: boolean;
+        };
+        InvoicesSummaryResponse: {
+            summary: {
+                openInvoiceCount: number;
+                paidInvoiceCount: number;
+                voidInvoiceCount: number;
+                totalInvoiceCount: number;
+                openReceivablesByCurrency: {
+                    currency: string;
+                    amountMinor: number;
+                }[];
+            };
+            subscriptionWarning: boolean;
+        };
+        CustomersSummaryResponse: {
+            summary: {
+                activeCount: number;
+                archivedCount: number;
+                linkedCount: number;
+                totalCount: number;
+            };
+            subscriptionWarning: boolean;
+        };
+        GymMembershipsSummaryResponse: {
+            summary: {
+                activeCount: number;
+                expiringIn7DaysCount: number;
+                expiringIn30DaysCount: number;
+                scheduledCount: number;
+                expiredCount: number;
+                archivedCount: number;
+                canceledCount: number;
+                totalCount: number;
+            };
+            subscriptionWarning: boolean;
+        };
+        GymMembershipCheckoutPreviewRequest: {
+            /** @enum {string} */
+            mode: "enroll" | "renew";
+            customerId?: string;
+            membershipId?: string;
+            planId?: string;
+            startDate?: string;
+            /** @enum {string} */
+            renewalMode?: "extend" | "restart_from_today";
+            effectiveDate?: string;
+            /** @enum {string} */
+            taxMode?: "exclusive" | "inclusive";
+            taxComponents?: {
+                code: string;
+                name: string;
+                rateBps: number;
+            }[];
+            discountMinor?: number;
+            complimentary?: boolean;
+            initialPaymentAmountMinor?: number;
+        };
+        GymMembershipCheckoutPreviewResponse: {
+            preview: {
+                /** @enum {string} */
+                mode: "enroll" | "renew";
+                branchId: string;
+                branchTimeZone: string;
+                currency: string;
+                plan: {
+                    planId: string;
+                    name: string;
+                    durationMonths: number;
+                    priceMinor: number;
+                };
+                period: {
+                    startDate: string;
+                    endDate: string;
+                    forfeitedDays: number;
+                };
+                pricing: {
+                    subtotalMinor: number;
+                    discountMinor: number;
+                    taxableMinor: number;
+                    taxTotalMinor: number;
+                    /** @enum {string} */
+                    taxMode: "exclusive" | "inclusive";
+                    taxSummary: {
+                        code: string;
+                        name: string;
+                        rateBps: number;
+                        taxableMinor: number;
+                        taxMinor: number;
+                    }[];
+                    totalMinor: number;
+                    payableMinor: number;
+                    initialPaymentMinor: number;
+                    remainingBalanceMinor: number;
+                    overpaymentCreditMinor: number;
+                };
+                customerCreditBalanceMinor: number;
+                eligibility: {
+                    allowed: boolean;
+                    warnings: string[];
+                };
             };
             subscriptionWarning: boolean;
         };
@@ -3626,6 +3802,8 @@ export interface components {
                 membershipId: string;
                 tenantId: string;
                 customerId: string;
+                customerFullName?: string | null;
+                customerPhone?: string | null;
                 branchId: string;
                 branchTimeZone: string;
                 planId: string;
@@ -3792,6 +3970,8 @@ export interface components {
                 membershipId: string;
                 tenantId: string;
                 customerId: string;
+                customerFullName?: string | null;
+                customerPhone?: string | null;
                 branchId: string;
                 branchTimeZone: string;
                 planId: string;
@@ -6527,6 +6707,7 @@ export interface operations {
                 branchId?: string;
                 status?: "active" | "archived";
                 phone?: string;
+                q?: string;
                 limit?: number;
                 cursor?: string;
             };
@@ -6642,6 +6823,62 @@ export interface operations {
             };
             /** @description Conflict or idempotency payload mismatch */
             409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    CustomersController_getCustomersSummary: {
+        parameters: {
+            query?: {
+                branchId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Branch-scoped customer counts */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomersSummaryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
                     [name: string]: unknown;
@@ -7469,6 +7706,62 @@ export interface operations {
             };
             /** @description Conflict or idempotency payload mismatch */
             409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    BillingInvoicesController_getInvoicesSummary: {
+        parameters: {
+            query?: {
+                branchId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Branch-scoped invoice counts and open receivables by currency */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoicesSummaryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
                     [name: string]: unknown;
@@ -9331,7 +9624,10 @@ export interface operations {
             query?: {
                 branchId?: string;
                 customerId?: string;
+                customerIds?: string;
                 status?: "scheduled" | "active" | "canceled";
+                effectiveStatus?: "scheduled" | "active" | "expired" | "canceled" | "archived";
+                expiringWithinDays?: number;
                 limit?: number;
                 cursor?: string;
             };
@@ -9457,6 +9753,62 @@ export interface operations {
             };
             /** @description Conflict or idempotency payload mismatch */
             409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    GymMembershipsController_getMembershipsSummary: {
+        parameters: {
+            query?: {
+                branchId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Branch-scoped gym membership counts */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GymMembershipsSummaryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
                     [name: string]: unknown;
@@ -9721,6 +10073,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListGymMembershipHistoryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    GymBillingController_previewCheckout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GymMembershipCheckoutPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Backend-authoritative membership checkout preview */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GymMembershipCheckoutPreviewResponse"];
                 };
             };
             /** @description Validation error */

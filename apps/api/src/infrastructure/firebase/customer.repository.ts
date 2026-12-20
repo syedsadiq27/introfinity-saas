@@ -167,6 +167,7 @@ export class CustomerRepository {
     branchId?: string;
     status?: CustomerStatus;
     phone?: string;
+    q?: string;
     limit: number;
     cursor?: string;
   }): Promise<{ items: CustomerRecord[]; nextCursor: string | null }> {
@@ -195,6 +196,9 @@ export class CustomerRepository {
       normalizedPhone = parsed.e164;
     }
 
+    const searchLower = params.q?.trim().toLowerCase() || '';
+    const searchDigits = searchLower.replace(/\D/g, '');
+
     const collectionPath = `tenants/${params.tenantId}/customers`;
     let baseQuery: FirebaseFirestore.Query =
       this.firebase.firestore.collection(collectionPath);
@@ -221,12 +225,107 @@ export class CustomerRepository {
           type: 'branches',
           branchIds: [customer.branchId],
         }),
-      matchesFilter: (customer) =>
-        (!params.branchId || customer.branchId === params.branchId) &&
-        (!params.status || customer.status === params.status) &&
-        (!normalizedPhone || customer.phone === normalizedPhone),
+      matchesFilter: (customer) => {
+        if (params.branchId && customer.branchId !== params.branchId) {
+          return false;
+        }
+        if (params.status && customer.status !== params.status) {
+          return false;
+        }
+        if (normalizedPhone && customer.phone !== normalizedPhone) {
+          return false;
+        }
+        if (searchLower) {
+          const matchesName = customer.fullName
+            .toLowerCase()
+            .includes(searchLower);
+          const matchesEmail =
+            customer.email !== null &&
+            customer.email.toLowerCase().includes(searchLower);
+          const matchesRawPhone = customer.phone
+            .toLowerCase()
+            .includes(searchLower);
+          const matchesPhoneDigits =
+            searchDigits.length >= 3 &&
+            customer.phone.replace(/\D/g, '').includes(searchDigits);
+          if (
+            !matchesName &&
+            !matchesEmail &&
+            !matchesRawPhone &&
+            !matchesPhoneDigits
+          ) {
+            return false;
+          }
+        }
+        return true;
+      },
       getItemId: (customer) => customer.customerId,
     });
+  }
+
+  async getCustomersSummary(params: {
+    tenantId: string;
+    actorScope: TenantScope;
+    branchId?: string;
+  }): Promise<{
+    activeCount: number;
+    archivedCount: number;
+    linkedCount: number;
+    totalCount: number;
+  }> {
+    if (
+      params.branchId &&
+      !scopeCovers(params.actorScope, {
+        type: 'branches',
+        branchIds: [params.branchId],
+      })
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Requested branch is outside caller scope',
+      });
+    }
+
+    let query: FirebaseFirestore.Query = this.firebase.firestore.collection(
+      `tenants/${params.tenantId}/customers`
+    );
+    if (params.branchId) {
+      query = query.where('branchId', '==', params.branchId);
+    }
+
+    const snap = await query.get();
+    let activeCount = 0;
+    let archivedCount = 0;
+    let linkedCount = 0;
+
+    for (const doc of snap.docs) {
+      const branchId = String(doc.get('branchId') ?? '');
+      if (
+        !scopeCovers(params.actorScope, {
+          type: 'branches',
+          branchIds: [branchId],
+        })
+      ) {
+        continue;
+      }
+      const status = doc.get('status') === 'archived' ? 'archived' : 'active';
+      if (status === 'archived') {
+        archivedCount += 1;
+      } else {
+        activeCount += 1;
+      }
+      const linkedUid = doc.get('linkedUid');
+      if (typeof linkedUid === 'string' && linkedUid.trim().length > 0) {
+        linkedCount += 1;
+      }
+    }
+
+    return {
+      activeCount,
+      archivedCount,
+      linkedCount,
+      totalCount: activeCount + archivedCount,
+    };
   }
 
   async getCustomerForStaff(params: {

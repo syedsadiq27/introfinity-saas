@@ -40,6 +40,7 @@ import { BillingInvoiceRepository } from '../../infrastructure/firebase/billing-
 import {
   accountBalanceQuerySchema,
   createInvoiceBodySchema,
+  invoicesSummaryQuerySchema,
   listInvoicesQuerySchema,
   listLedgerQuerySchema,
 } from './billing.schemas';
@@ -92,6 +93,48 @@ export class BillingInvoicesController {
         limit: query.limit,
         nextCursor: result.nextCursor,
       },
+      subscriptionWarning: ctx.subscriptionWarning,
+    };
+  }
+
+  @Get('invoices/summary')
+  @RequireTenantPermission('tenant:invoices:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiZodQuery(invoicesSummaryQuerySchema)
+  @ApiOperation({
+    summary:
+      'Summarize open receivables and invoice counts within caller branch scope independent of pagination',
+  })
+  @ApiZodResponse(
+    200,
+    'InvoicesSummaryResponse',
+    'Branch-scoped invoice counts and open receivables by currency'
+  )
+  @ApiStandardErrors([400, 401, 403])
+  async getInvoicesSummary(
+    @CurrentTenantContext() ctx: TenantRequestContext,
+    @Query() rawQuery: Record<string, unknown>
+  ): Promise<{
+    summary: {
+      openInvoiceCount: number;
+      paidInvoiceCount: number;
+      voidInvoiceCount: number;
+      totalInvoiceCount: number;
+      openReceivablesByCurrency: Array<{
+        currency: string;
+        amountMinor: number;
+      }>;
+    };
+    subscriptionWarning: boolean;
+  }> {
+    const query = parseOrThrow(invoicesSummaryQuerySchema, rawQuery);
+    const summary = await this.billingInvoices.getInvoicesSummary({
+      tenantId: ctx.tenant.tenantId,
+      actorScope: ctx.membership.scope,
+      branchId: query.branchId,
+    });
+    return {
+      summary,
       subscriptionWarning: ctx.subscriptionWarning,
     };
   }

@@ -554,3 +554,23 @@ export const billingReconciliationResponseSchema = z.object({
   reconciliation: billingReconciliationReportSchema,
   subscriptionWarning: z.boolean(),
 });
+
+export const invoicesSummaryQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+});
+
+export const invoicesSummaryResponseSchema = z.object({
+  summary: z.object({
+    openInvoiceCount: z.number().int().min(0),
+    paidInvoiceCount: z.number().int().min(0),
+    voidInvoiceCount: z.number().int().min(0),
+    totalInvoiceCount: z.number().int().min(0),
+    openReceivablesByCurrency: z.array(
+      z.object({
+        currency: z.string(),
+        amountMinor: z.number().int().min(0),
+      })
+    ),
+  }),
+  subscriptionWarning: z.boolean(),
+});
