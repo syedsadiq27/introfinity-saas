@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   BookOpen,
   CreditCard,
+  MessageSquare,
   Plus,
   Receipt,
   RotateCcw,
@@ -36,6 +37,7 @@ import {
   parseMajorToMinor,
 } from '@saas/ui';
 import { PdfDownloadButton } from '@/components/pdf-download-button';
+import { WhatsAppShareDialog } from '@/components/whatsapp-share-dialog';
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
@@ -109,6 +111,11 @@ export default function BillingPaymentsPage() {
   const [refundMethod, setRefundMethod] = React.useState<PaymentMethod>('cash');
   const [refundReason, setRefundReason] = React.useState('');
   const [refundExtRef, setRefundExtRef] = React.useState('');
+  const [waReceiptTarget, setWaReceiptTarget] = React.useState<{
+    customerId: string;
+    documentKind: 'payment' | 'historical_receipt';
+    documentId: string;
+  } | null>(null);
 
   const branchesQuery = useQuery({
     queryKey: keys.branches({ status: 'active' }),
@@ -601,6 +608,23 @@ export default function BillingPaymentsPage() {
                                 variant="secondary"
                                 size="sm"
                               />
+                              {r.customerId &&
+                              can('tenant:notifications:send') ? (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() =>
+                                    setWaReceiptTarget({
+                                      customerId: r.customerId!,
+                                      documentKind: 'historical_receipt',
+                                      documentId: r.receiptId,
+                                    })
+                                  }
+                                >
+                                  <MessageSquare className="h-3.5 w-3.5" />
+                                  WhatsApp
+                                </Button>
+                              ) : null}
                             </div>
                           </td>
                         </tr>
@@ -790,6 +814,22 @@ export default function BillingPaymentsPage() {
                               variant="secondary"
                               size="sm"
                             />
+                            {can('tenant:notifications:send') ? (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() =>
+                                  setWaReceiptTarget({
+                                    customerId: p.customerId,
+                                    documentKind: 'payment',
+                                    documentId: p.paymentId,
+                                  })
+                                }
+                              >
+                                <MessageSquare className="h-3.5 w-3.5" />
+                                WhatsApp
+                              </Button>
+                            ) : null}
                             {p.status === 'posted' ? (
                               <>
                                 {can('tenant:refunds:issue') ? (
@@ -1365,6 +1405,24 @@ export default function BillingPaymentsPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <WhatsAppShareDialog
+        open={Boolean(waReceiptTarget)}
+        onOpenChange={(next) => {
+          if (!next) {
+            setWaReceiptTarget(null);
+          }
+        }}
+        tenantId={tenantId}
+        customerId={waReceiptTarget?.customerId ?? ''}
+        templateKey="payment_receipt"
+        contextKind={waReceiptTarget?.documentKind ?? 'payment'}
+        contextId={waReceiptTarget?.documentId}
+        includeDocumentShare
+        documentKind={waReceiptTarget?.documentKind}
+        documentId={waReceiptTarget?.documentId}
+        title="Share Payment Receipt via WhatsApp"
+      />
     </div>
   );
 }

@@ -10,6 +10,8 @@ import { registerBusinessPermissions } from './business.permissions';
 import { CustomerLinksController } from './customers/customer-links.controller';
 import { CustomerSelfController } from './customers/customer-self.controller';
 import { CustomersController } from './customers/customers.controller';
+import { NotificationsController } from './notifications/notifications.controller';
+import { SharedDocumentsController } from './notifications/shared-documents.controller';
 import { BusinessSettingsController } from './settings/business-settings.controller';
 
 @Module({
@@ -25,6 +27,8 @@ import { BusinessSettingsController } from './settings/business-settings.control
     BillingCorrectionsController,
     BillingReconciliationController,
     BillingReportsController,
+    NotificationsController,
+    SharedDocumentsController,
   ],
 })
 export class BusinessModule {

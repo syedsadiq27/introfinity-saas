@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   Activity,
   BarChart3,
+  BellRing,
   Building2,
   ClipboardList,
   CreditCard,
@@ -103,6 +104,12 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
                 label: 'Memberships',
                 icon: <Activity className="h-4 w-4" />,
                 active: pathname.startsWith(`${base}/gym/memberships`),
+              },
+              {
+                href: `${base}/gym/reminders`,
+                label: 'Reminders',
+                icon: <BellRing className="h-4 w-4" />,
+                active: pathname.startsWith(`${base}/gym/reminders`),
               },
             ]
           : []),

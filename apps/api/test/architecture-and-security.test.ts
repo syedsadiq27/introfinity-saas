@@ -134,11 +134,13 @@ test('enforces backend module boundaries across apps/api/src', () => {
     'business/billing/billing-payments.controller.ts',
     'business/billing/billing-corrections.controller.ts',
     'business/billing/billing-reconciliation.controller.ts',
+    'business/notifications/notifications.controller.ts',
     'products/gym/gym-settings.controller.ts',
     'products/gym/gym-customers.controller.ts',
     'products/gym/gym-plans.controller.ts',
     'products/gym/gym-memberships.controller.ts',
     'products/gym/gym-billing.controller.ts',
+    'products/gym/gym-reminders.controller.ts',
   ]) {
     const controllerContent = readFileSync(
       join(API_SRC, mutationController),
@@ -279,6 +281,11 @@ test('.env.example contains placeholders only and deny-all emulator rules are co
     'refunds:branchId:ASCENDING,postedAt:DESCENDING',
     'refunds:customerId:ASCENDING,postedAt:DESCENDING',
     'refunds:paymentId:ASCENDING,postedAt:DESCENDING',
+    'notificationDeliveries:branchId:ASCENDING,createdAt:DESCENDING',
+    'notificationDeliveries:customerId:ASCENDING,createdAt:DESCENDING',
+    'notificationDeliveries:status:ASCENDING,createdAt:DESCENDING',
+    'notificationDeliveries:branchId:ASCENDING,customerId:ASCENDING,createdAt:DESCENDING',
+    'notificationDeliveries:branchId:ASCENDING,status:ASCENDING,createdAt:DESCENDING',
   ]) {
     assert.ok(
       configured.has(required),

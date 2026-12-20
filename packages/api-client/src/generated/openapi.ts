@@ -1059,6 +1059,194 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/notifications/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read tenant notification preferences (external WhatsApp provider status is disabled pending approval) */
+        get: operations["NotificationsController_getSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update tenant notification preferences (tenant-wide scope required) */
+        patch: operations["NotificationsController_updateSettings"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/notifications/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List versioned code-defined message templates and approved variable keys */
+        get: operations["NotificationsController_listTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/notifications/document-shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a short-lived revocable PDF share token for an invoice, payment receipt, or historical receipt (never permanent) */
+        post: operations["NotificationsController_createDocumentShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/notifications/document-shares/{shareId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Immediately revoke a previously created document share token */
+        post: operations["NotificationsController_revokeDocumentShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/notifications/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Render an editable notification message preview with tenant branding and optional short-lived PDF share link */
+        post: operations["NotificationsController_previewNotification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/notifications/manual-whatsapp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record a user-initiated manual WhatsApp share (logged as whatsapp_opened, explicitly distinct from confirmed delivery) */
+        post: operations["NotificationsController_recordManualWhatsApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/notifications/deliveries/{deliveryId}/confirm-manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Optionally mark a whatsapp_opened manual share as manually confirmed by staff */
+        post: operations["NotificationsController_confirmManualDelivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/notifications/send-automated": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dispatch an automated notification via the provider-independent NotificationPort (local deterministic adapter only; external providers disabled) */
+        post: operations["NotificationsController_sendAutomated"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/notifications/deliveries/{deliveryId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry a failed or retrying automated notification delivery within configured retry bounds */
+        post: operations["NotificationsController_retryDelivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/notifications/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List branch-scoped communication history and delivery outcomes (cursor-paginated) */
+        get: operations["NotificationsController_listDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/shared-documents/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a customer-safe PDF via a short-lived revocable share token (expires automatically; never a permanent URL) */
+        get: operations["SharedDocumentsController_downloadSharedDocument"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/gym/settings": {
         parameters: {
             query?: never;
@@ -1364,6 +1552,40 @@ export interface paths {
         get: operations["GymAnalyticsController_getMembershipAnalytics"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/gym/reminders/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Evaluate branch-timezone-aware gym renewal reminders due today and upcoming within 7 days */
+        get: operations["GymRemindersController_getQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/gym/reminders/dispatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dispatch eligible due gym renewal reminders through the deterministic local NotificationPort with cycle duplicate prevention */
+        post: operations["GymRemindersController_dispatchDueReminders"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2270,6 +2492,11 @@ export interface components {
                 prefix: string;
                 footerNote: string | null;
             };
+            reminders: {
+                enabled: boolean;
+                offsetsDays: number[];
+                automatedDispatchEnabled: boolean;
+            };
             updatedByUid: string | null;
             updatedAt: string | null;
         };
@@ -2282,6 +2509,11 @@ export interface components {
                     prefix: string;
                     footerNote: string | null;
                 };
+                reminders: {
+                    enabled: boolean;
+                    offsetsDays: number[];
+                    automatedDispatchEnabled: boolean;
+                };
                 updatedByUid: string | null;
                 updatedAt: string | null;
             };
@@ -2293,9 +2525,14 @@ export interface components {
             subscriptionWarning: boolean;
         };
         UpdateGymSettingsRequest: {
-            receipt: {
+            receipt?: {
                 prefix?: string;
                 footerNote?: string | null;
+            };
+            reminders?: {
+                enabled?: boolean;
+                offsetsDays?: number[];
+                automatedDispatchEnabled?: boolean;
             };
         };
         PhotoCrop: {
@@ -2321,6 +2558,12 @@ export interface components {
             dateJoined: string;
             /** @enum {string} */
             status: "active" | "archived";
+            communicationPreferences: {
+                whatsappOptIn: boolean;
+                whatsappOptOutAt: string | null;
+                emailOptIn: boolean;
+                updatedAt: string | null;
+            };
             archivedAt: string | null;
             archivedByUid: string | null;
             linkedUid: string | null;
@@ -2348,6 +2591,12 @@ export interface components {
                 dateJoined: string;
                 /** @enum {string} */
                 status: "active" | "archived";
+                communicationPreferences: {
+                    whatsappOptIn: boolean;
+                    whatsappOptOutAt: string | null;
+                    emailOptIn: boolean;
+                    updatedAt: string | null;
+                };
                 archivedAt: string | null;
                 archivedByUid: string | null;
                 linkedUid: string | null;
@@ -2370,6 +2619,10 @@ export interface components {
             /** Format: email */
             email?: string | null;
             dateJoined?: string;
+            communicationPreferences?: {
+                whatsappOptIn?: boolean;
+                emailOptIn?: boolean;
+            };
         };
         UpdateCustomerRequest: {
             branchId?: string;
@@ -2384,6 +2637,10 @@ export interface components {
                 width: number;
                 height: number;
             } | null;
+            communicationPreferences?: {
+                whatsappOptIn?: boolean;
+                emailOptIn?: boolean;
+            };
         };
         CustomerResponse: {
             customer: {
@@ -2403,6 +2660,12 @@ export interface components {
                 dateJoined: string;
                 /** @enum {string} */
                 status: "active" | "archived";
+                communicationPreferences: {
+                    whatsappOptIn: boolean;
+                    whatsappOptOutAt: string | null;
+                    emailOptIn: boolean;
+                    updatedAt: string | null;
+                };
                 archivedAt: string | null;
                 archivedByUid: string | null;
                 linkedUid: string | null;
@@ -2464,6 +2727,12 @@ export interface components {
                 dateJoined: string;
                 /** @enum {string} */
                 status: "active" | "archived";
+                communicationPreferences: {
+                    whatsappOptIn: boolean;
+                    whatsappOptOutAt: string | null;
+                    emailOptIn: boolean;
+                    updatedAt: string | null;
+                };
                 archivedAt: string | null;
                 archivedByUid: string | null;
                 linkedUid: string | null;
@@ -4268,9 +4537,12 @@ export interface components {
             activity: {
                 newEnrollments: number;
                 renewals: number;
+                importedMembershipStarts: number;
+                historicalRenewals: number;
                 cancellations: number;
                 previousNewEnrollments: number;
                 previousRenewals: number;
+                previousImportedMembershipStarts: number;
                 newEnrollmentsDeltaPercent: number | null;
                 renewalsDeltaPercent: number | null;
             };
@@ -4297,6 +4569,7 @@ export interface components {
                 totalCount: number;
                 newEnrollmentsInPeriod: number;
                 renewalsInPeriod: number;
+                importedStartsInPeriod: number;
             }[];
             byBranch: {
                 branchId: string;
@@ -4314,11 +4587,385 @@ export interface components {
                 totalCount: number;
                 newEnrollmentsInPeriod: number;
                 renewalsInPeriod: number;
+                importedStartsInPeriod: number;
             }[];
             dataQuality: {
                 excludedMissingStartDateCount: number;
                 note: string;
             };
+        };
+        TenantNotificationSettingsResponse: {
+            settings: {
+                /** @enum {string} */
+                settingId: "default";
+                tenantId: string;
+                whatsappManualEnabled: boolean;
+                whatsappAutomatedEnabled: boolean;
+                /** @enum {string} */
+                externalProviderStatus: "disabled_pending_approval";
+                defaultSenderName: string | null;
+                receiptShareLinkTtlMinutes: number;
+                maxAutomatedRetries: number;
+                updatedByUid: string | null;
+                updatedAt: string | null;
+            };
+            subscriptionWarning: boolean;
+        };
+        UpdateTenantNotificationSettingsRequest: {
+            whatsappManualEnabled?: boolean;
+            whatsappAutomatedEnabled?: boolean;
+            defaultSenderName?: string | null;
+            receiptShareLinkTtlMinutes?: number;
+            maxAutomatedRetries?: number;
+        };
+        NotificationTemplatesResponse: {
+            templates: {
+                /** @enum {string} */
+                key: "membership_renewal_reminder" | "membership_enrolled" | "membership_renewed" | "payment_receipt" | "invoice_summary";
+                version: number;
+                label: string;
+                description: string;
+                requiredVariables: string[];
+                optionalVariables: string[];
+            }[];
+            /** @enum {string} */
+            externalProviderStatus: "disabled_pending_approval";
+            subscriptionWarning: boolean;
+        };
+        CreateDocumentShareRequest: {
+            /** @enum {string} */
+            documentKind: "invoice" | "payment" | "historical_receipt";
+            documentId: string;
+            expiresInMinutes?: number;
+        };
+        DocumentShareResponse: {
+            share: {
+                shareId: string;
+                tenantId: string;
+                branchId: string;
+                customerId: string | null;
+                /** @enum {string} */
+                documentKind: "invoice" | "payment" | "historical_receipt";
+                documentId: string;
+                sharePath: string;
+                expiresAt: string;
+                maxDownloads: number;
+                downloadCount: number;
+                revokedAt: string | null;
+                createdByUid: string;
+                createdAt: string;
+            };
+            subscriptionWarning: boolean;
+        };
+        PreviewNotificationRequest: {
+            customerId: string;
+            /** @enum {string} */
+            templateKey: "membership_renewal_reminder" | "membership_enrolled" | "membership_renewed" | "payment_receipt" | "invoice_summary";
+            /** @enum {string} */
+            contextKind: "membership" | "invoice" | "payment" | "historical_receipt" | "customer";
+            contextId?: string;
+            variables?: {
+                [key: string]: string;
+            };
+            includeDocumentShare?: boolean;
+            /** @enum {string} */
+            documentKind?: "invoice" | "payment" | "historical_receipt";
+            documentId?: string;
+            /** Format: uri */
+            publicApiBaseUrl?: string;
+        };
+        NotificationPreviewResponse: {
+            preview: {
+                /** @enum {string} */
+                templateKey: "membership_renewal_reminder" | "membership_enrolled" | "membership_renewed" | "payment_receipt" | "invoice_summary";
+                templateVersion: number;
+                customerId: string;
+                customerFullName: string;
+                recipientPhone: string;
+                whatsappOptIn: boolean;
+                canSend: boolean;
+                blockedReason: string | null;
+                renderedMessage: string;
+                whatsappUrl: string | null;
+                documentShare: {
+                    shareId: string;
+                    tenantId: string;
+                    branchId: string;
+                    customerId: string | null;
+                    /** @enum {string} */
+                    documentKind: "invoice" | "payment" | "historical_receipt";
+                    documentId: string;
+                    sharePath: string;
+                    expiresAt: string;
+                    maxDownloads: number;
+                    downloadCount: number;
+                    revokedAt: string | null;
+                    createdByUid: string;
+                    createdAt: string;
+                } | null;
+                variables: {
+                    [key: string]: string;
+                };
+            };
+            subscriptionWarning: boolean;
+        };
+        ManualWhatsAppShareRequest: {
+            customerId: string;
+            /** @enum {string} */
+            templateKey: "membership_renewal_reminder" | "membership_enrolled" | "membership_renewed" | "payment_receipt" | "invoice_summary";
+            /** @enum {string} */
+            contextKind: "membership" | "invoice" | "payment" | "historical_receipt" | "customer";
+            contextId?: string;
+            messageBody: string;
+            documentShareId?: string;
+            dedupeKey?: string;
+        };
+        ManualWhatsAppShareResponse: {
+            delivery: {
+                deliveryId: string;
+                tenantId: string;
+                branchId: string;
+                customerId: string;
+                customerFullName: string | null;
+                recipientPhone: string;
+                /** @enum {string} */
+                mode: "manual_whatsapp" | "automated_local";
+                /** @enum {string} */
+                status: "whatsapp_opened" | "manually_confirmed" | "queued" | "delivered" | "retrying" | "failed" | "suppressed_opted_out" | "suppressed_provider_disabled";
+                /** @enum {string} */
+                templateKey: "membership_renewal_reminder" | "membership_enrolled" | "membership_renewed" | "payment_receipt" | "invoice_summary";
+                templateVersion: number;
+                /** @enum {string} */
+                contextKind: "membership" | "invoice" | "payment" | "historical_receipt" | "customer";
+                contextId: string | null;
+                documentShareId: string | null;
+                messageBody: string;
+                dedupeKey: string | null;
+                attemptCount: number;
+                maxAttempts: number;
+                retryable: boolean;
+                provider: string;
+                providerMessageId: string | null;
+                lastErrorCode: string | null;
+                lastErrorMessage: string | null;
+                openedAt: string | null;
+                confirmedAt: string | null;
+                deliveredAt: string | null;
+                createdByUid: string;
+                createdAt: string;
+                updatedAt: string;
+            };
+            whatsappUrl: string;
+            subscriptionWarning: boolean;
+        };
+        SendAutomatedNotificationRequest: {
+            customerId: string;
+            /** @enum {string} */
+            templateKey: "membership_renewal_reminder" | "membership_enrolled" | "membership_renewed" | "payment_receipt" | "invoice_summary";
+            /** @enum {string} */
+            contextKind: "membership" | "invoice" | "payment" | "historical_receipt" | "customer";
+            contextId?: string;
+            /** @default {} */
+            variables: {
+                [key: string]: string;
+            };
+            dedupeKey?: string;
+        };
+        NotificationDeliveryResponse: {
+            delivery: {
+                deliveryId: string;
+                tenantId: string;
+                branchId: string;
+                customerId: string;
+                customerFullName: string | null;
+                recipientPhone: string;
+                /** @enum {string} */
+                mode: "manual_whatsapp" | "automated_local";
+                /** @enum {string} */
+                status: "whatsapp_opened" | "manually_confirmed" | "queued" | "delivered" | "retrying" | "failed" | "suppressed_opted_out" | "suppressed_provider_disabled";
+                /** @enum {string} */
+                templateKey: "membership_renewal_reminder" | "membership_enrolled" | "membership_renewed" | "payment_receipt" | "invoice_summary";
+                templateVersion: number;
+                /** @enum {string} */
+                contextKind: "membership" | "invoice" | "payment" | "historical_receipt" | "customer";
+                contextId: string | null;
+                documentShareId: string | null;
+                messageBody: string;
+                dedupeKey: string | null;
+                attemptCount: number;
+                maxAttempts: number;
+                retryable: boolean;
+                provider: string;
+                providerMessageId: string | null;
+                lastErrorCode: string | null;
+                lastErrorMessage: string | null;
+                openedAt: string | null;
+                confirmedAt: string | null;
+                deliveredAt: string | null;
+                createdByUid: string;
+                createdAt: string;
+                updatedAt: string;
+            };
+            deduplicated?: boolean;
+            subscriptionWarning: boolean;
+        };
+        ListNotificationDeliveriesResponse: {
+            data: {
+                deliveryId: string;
+                tenantId: string;
+                branchId: string;
+                customerId: string;
+                customerFullName: string | null;
+                recipientPhone: string;
+                /** @enum {string} */
+                mode: "manual_whatsapp" | "automated_local";
+                /** @enum {string} */
+                status: "whatsapp_opened" | "manually_confirmed" | "queued" | "delivered" | "retrying" | "failed" | "suppressed_opted_out" | "suppressed_provider_disabled";
+                /** @enum {string} */
+                templateKey: "membership_renewal_reminder" | "membership_enrolled" | "membership_renewed" | "payment_receipt" | "invoice_summary";
+                templateVersion: number;
+                /** @enum {string} */
+                contextKind: "membership" | "invoice" | "payment" | "historical_receipt" | "customer";
+                contextId: string | null;
+                documentShareId: string | null;
+                messageBody: string;
+                dedupeKey: string | null;
+                attemptCount: number;
+                maxAttempts: number;
+                retryable: boolean;
+                provider: string;
+                providerMessageId: string | null;
+                lastErrorCode: string | null;
+                lastErrorMessage: string | null;
+                openedAt: string | null;
+                confirmedAt: string | null;
+                deliveredAt: string | null;
+                createdByUid: string;
+                createdAt: string;
+                updatedAt: string;
+            }[];
+            page: {
+                nextCursor: string | null;
+                limit: number;
+            };
+            subscriptionWarning: boolean;
+        };
+        GymReminderQueueResponse: {
+            queue: {
+                /** Format: date-time */
+                generatedAt: string;
+                remindersEnabled: boolean;
+                automatedDispatchEnabled: boolean;
+                offsetsDays: number[];
+                summary: {
+                    dueCount: number;
+                    eligibleCount: number;
+                    alreadySentCount: number;
+                    suppressedCount: number;
+                    upcomingCount: number;
+                };
+                dueItems: {
+                    membershipId: string;
+                    customerId: string;
+                    customerFullName: string;
+                    customerPhone: string;
+                    branchId: string;
+                    branchName: string;
+                    branchTimeZone: string;
+                    branchToday: string;
+                    planId: string;
+                    planName: string;
+                    /** @enum {string} */
+                    effectiveStatus: "scheduled" | "active" | "expired" | "canceled" | "archived";
+                    endDate: string;
+                    renewalCount: number;
+                    offsetDays: number;
+                    scheduledDate: string;
+                    daysUntilDue: number;
+                    timingPhrase: string;
+                    dedupeKey: string;
+                    alreadySent: boolean;
+                    eligible: boolean;
+                    /** @enum {string|null} */
+                    suppressionReason: "membership_canceled" | "customer_archived" | "membership_scheduled" | "already_renewed" | "customer_opted_out" | "missing_phone" | null;
+                }[];
+                upcomingItems: {
+                    membershipId: string;
+                    customerId: string;
+                    customerFullName: string;
+                    customerPhone: string;
+                    branchId: string;
+                    branchName: string;
+                    branchTimeZone: string;
+                    branchToday: string;
+                    planId: string;
+                    planName: string;
+                    /** @enum {string} */
+                    effectiveStatus: "scheduled" | "active" | "expired" | "canceled" | "archived";
+                    endDate: string;
+                    renewalCount: number;
+                    offsetDays: number;
+                    scheduledDate: string;
+                    daysUntilDue: number;
+                    timingPhrase: string;
+                    dedupeKey: string;
+                    alreadySent: boolean;
+                    eligible: boolean;
+                    /** @enum {string|null} */
+                    suppressionReason: "membership_canceled" | "customer_archived" | "membership_scheduled" | "already_renewed" | "customer_opted_out" | "missing_phone" | null;
+                }[];
+            };
+            subscriptionWarning: boolean;
+        };
+        DispatchGymRemindersRequest: {
+            branchId?: string;
+            asOfDate?: string;
+            limit?: number;
+        };
+        DispatchGymRemindersResponse: {
+            summary: {
+                processedCount: number;
+                deliveredCount: number;
+                retryingCount: number;
+                failedCount: number;
+                skippedDuplicateCount: number;
+                suppressedCount: number;
+            };
+            deliveries: {
+                deliveryId: string;
+                tenantId: string;
+                branchId: string;
+                customerId: string;
+                customerFullName: string | null;
+                recipientPhone: string;
+                /** @enum {string} */
+                mode: "manual_whatsapp" | "automated_local";
+                /** @enum {string} */
+                status: "whatsapp_opened" | "manually_confirmed" | "queued" | "delivered" | "retrying" | "failed" | "suppressed_opted_out" | "suppressed_provider_disabled";
+                /** @enum {string} */
+                templateKey: "membership_renewal_reminder" | "membership_enrolled" | "membership_renewed" | "payment_receipt" | "invoice_summary";
+                templateVersion: number;
+                /** @enum {string} */
+                contextKind: "membership" | "invoice" | "payment" | "historical_receipt" | "customer";
+                contextId: string | null;
+                documentShareId: string | null;
+                messageBody: string;
+                dedupeKey: string | null;
+                attemptCount: number;
+                maxAttempts: number;
+                retryable: boolean;
+                provider: string;
+                providerMessageId: string | null;
+                lastErrorCode: string | null;
+                lastErrorMessage: string | null;
+                openedAt: string | null;
+                confirmedAt: string | null;
+                deliveredAt: string | null;
+                createdByUid: string;
+                createdAt: string;
+                updatedAt: string;
+            }[];
+            subscriptionWarning: boolean;
         };
     };
     responses: never;
@@ -9507,6 +10154,758 @@ export interface operations {
             };
         };
     };
+    NotificationsController_getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tenant notification preferences */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantNotificationSettingsResponse"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    NotificationsController_updateSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTenantNotificationSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated tenant notification preferences */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantNotificationSettingsResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    NotificationsController_listTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Versioned message template definitions */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationTemplatesResponse"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    NotificationsController_createDocumentShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDocumentShareRequest"];
+            };
+        };
+        responses: {
+            /** @description Short-lived tokenized document share summary */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentShareResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    NotificationsController_revokeDocumentShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque document share identifier */
+                shareId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked document share token summary */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentShareResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    NotificationsController_previewNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewNotificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Rendered message preview and manual WhatsApp launch metadata */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreviewResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    NotificationsController_recordManualWhatsApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualWhatsAppShareRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded manual WhatsApp share and wa.me launch URL */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualWhatsAppShareResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Conflict or idempotency payload mismatch */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    NotificationsController_confirmManualDelivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque notification delivery identifier */
+                deliveryId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated manual confirmation delivery record */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationDeliveryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Conflict or idempotency payload mismatch */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    NotificationsController_sendAutomated: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendAutomatedNotificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded automated notification delivery outcome */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationDeliveryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    NotificationsController_retryDelivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque notification delivery identifier */
+                deliveryId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated notification delivery outcome after retry */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationDeliveryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Conflict or idempotency payload mismatch */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    NotificationsController_listDeliveries: {
+        parameters: {
+            query?: {
+                branchId?: string;
+                customerId?: string;
+                mode?: "manual_whatsapp" | "automated_local";
+                status?: "whatsapp_opened" | "manually_confirmed" | "queued" | "delivered" | "retrying" | "failed" | "suppressed_opted_out" | "suppressed_provider_disabled";
+                templateKey?: "membership_renewal_reminder" | "membership_enrolled" | "membership_renewed" | "payment_receipt" | "invoice_summary";
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated notification delivery history */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListNotificationDeliveriesResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    SharedDocumentsController_downloadSharedDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Short-lived opaque document share token */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Customer-safe invoice or receipt PDF binary */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
     GymSettingsController_getSettings: {
         parameters: {
             query?: never;
@@ -11102,6 +12501,132 @@ export interface operations {
             };
             /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
             403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    GymRemindersController_getQueue: {
+        parameters: {
+            query?: {
+                branchId?: string;
+                includeSuppressed?: "true" | "false";
+                asOfDate?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Branch-scoped due and upcoming gym renewal reminders with suppression status */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GymReminderQueueResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    GymRemindersController_dispatchDueReminders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DispatchGymRemindersRequest"];
+            };
+        };
+        responses: {
+            /** @description Dispatch outcome summary and recorded deliveries */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DispatchGymRemindersResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Conflict or idempotency payload mismatch */
+            409: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
                     [name: string]: unknown;

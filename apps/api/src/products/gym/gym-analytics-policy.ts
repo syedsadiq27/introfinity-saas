@@ -33,6 +33,7 @@ export type AnalyticsMembershipHistoryInput = {
   branchId: string;
   planId: string | null;
   kind: MembershipEventKind;
+  origin?: 'operational' | 'historical_imported';
   effectiveDate: string | null;
   missingDateInLegacy: boolean;
 };
@@ -85,6 +86,7 @@ export function aggregateGymMembershipAnalytics(params: {
       totalCount: 0,
       newEnrollmentsInPeriod: 0,
       renewalsInPeriod: 0,
+      importedStartsInPeriod: 0,
     });
   }
 
@@ -107,6 +109,7 @@ export function aggregateGymMembershipAnalytics(params: {
         totalCount: 0,
         newEnrollmentsInPeriod: 0,
         renewalsInPeriod: 0,
+        importedStartsInPeriod: 0,
       };
       branchMap.set(branchId, row);
     }
@@ -149,6 +152,7 @@ export function aggregateGymMembershipAnalytics(params: {
         totalCount: 0,
         newEnrollmentsInPeriod: 0,
         renewalsInPeriod: 0,
+        importedStartsInPeriod: 0,
       };
       planMap.set(m.planId, planRow);
     }
@@ -191,9 +195,12 @@ export function aggregateGymMembershipAnalytics(params: {
 
   let newEnrollments = 0;
   let renewals = 0;
+  let importedMembershipStarts = 0;
+  let historicalRenewals = 0;
   let cancellations = 0;
   let previousNewEnrollments = 0;
   let previousRenewals = 0;
+  let previousImportedMembershipStarts = 0;
   let excludedMissingStartDateCount = 0;
 
   for (const ev of params.historyEvents) {
@@ -209,20 +216,33 @@ export function aggregateGymMembershipAnalytics(params: {
     }
 
     const planId = ev.planId ?? membershipPlanById.get(ev.membershipId) ?? null;
+    const isImported = ev.origin === 'historical_imported';
 
     if (isInWindow(ev.effectiveDate, window.from, window.to)) {
       const branchRow = getBranchRow(ev.branchId, window.timeZone);
       if (ev.kind === 'enrolled') {
-        newEnrollments += 1;
-        branchRow.newEnrollmentsInPeriod += 1;
-        if (planId && planMap.has(planId)) {
-          planMap.get(planId)!.newEnrollmentsInPeriod += 1;
+        if (isImported) {
+          importedMembershipStarts += 1;
+          branchRow.importedStartsInPeriod += 1;
+          if (planId && planMap.has(planId)) {
+            planMap.get(planId)!.importedStartsInPeriod += 1;
+          }
+        } else {
+          newEnrollments += 1;
+          branchRow.newEnrollmentsInPeriod += 1;
+          if (planId && planMap.has(planId)) {
+            planMap.get(planId)!.newEnrollmentsInPeriod += 1;
+          }
         }
       } else if (ev.kind === 'renewed') {
-        renewals += 1;
-        branchRow.renewalsInPeriod += 1;
-        if (planId && planMap.has(planId)) {
-          planMap.get(planId)!.renewalsInPeriod += 1;
+        if (isImported) {
+          historicalRenewals += 1;
+        } else {
+          renewals += 1;
+          branchRow.renewalsInPeriod += 1;
+          if (planId && planMap.has(planId)) {
+            planMap.get(planId)!.renewalsInPeriod += 1;
+          }
         }
       } else if (ev.kind === 'canceled') {
         cancellations += 1;
@@ -231,8 +251,12 @@ export function aggregateGymMembershipAnalytics(params: {
       isInWindow(ev.effectiveDate, window.previousFrom, window.previousTo)
     ) {
       if (ev.kind === 'enrolled') {
-        previousNewEnrollments += 1;
-      } else if (ev.kind === 'renewed') {
+        if (isImported) {
+          previousImportedMembershipStarts += 1;
+        } else {
+          previousNewEnrollments += 1;
+        }
+      } else if (ev.kind === 'renewed' && !isImported) {
         previousRenewals += 1;
       }
     }
@@ -256,6 +280,18 @@ export function aggregateGymMembershipAnalytics(params: {
     a.branchName.localeCompare(b.branchName)
   );
 
+  const qualityParts: string[] = [];
+  if (excludedMissingStartDateCount > 0) {
+    qualityParts.push(
+      `${excludedMissingStartDateCount} legacy membership record(s) have no verified join/start date and are excluded from period counts rather than fabricated.`
+    );
+  }
+  if (importedMembershipStarts > 0 || historicalRenewals > 0) {
+    qualityParts.push(
+      `Imported membership starts (${importedMembershipStarts}) and historical renewals (${historicalRenewals}) are reported separately from verified operational enrollments and renewals.`
+    );
+  }
+
   return {
     generatedAt: params.generatedAt,
     period: window.period,
@@ -268,9 +304,12 @@ export function aggregateGymMembershipAnalytics(params: {
     activity: {
       newEnrollments,
       renewals,
+      importedMembershipStarts,
+      historicalRenewals,
       cancellations,
       previousNewEnrollments,
       previousRenewals,
+      previousImportedMembershipStarts,
       newEnrollmentsDeltaPercent: computeDeltaPercent(
         newEnrollments,
         previousNewEnrollments
@@ -283,9 +322,9 @@ export function aggregateGymMembershipAnalytics(params: {
     dataQuality: {
       excludedMissingStartDateCount,
       note:
-        excludedMissingStartDateCount > 0
-          ? `${excludedMissingStartDateCount} legacy membership record(s) have no verified join/start date and are excluded from period enrollment metrics rather than fabricated.`
-          : 'All membership records in scope have verified start dates.',
+        qualityParts.length > 0
+          ? qualityParts.join(' ')
+          : 'All membership records in scope have verified operational start dates.',
     },
   };
 }

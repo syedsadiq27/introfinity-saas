@@ -3,10 +3,17 @@ export type GymReceiptSettings = {
   footerNote: string | null;
 };
 
+export type GymReminderSettings = {
+  enabled: boolean;
+  offsetsDays: number[];
+  automatedDispatchEnabled: boolean;
+};
+
 export type GymSettingsRecord = {
   settingId: 'default';
   tenantId: string;
   receipt: GymReceiptSettings;
+  reminders: GymReminderSettings;
   updatedByUid: string | null;
   updatedAt: string | null;
 };

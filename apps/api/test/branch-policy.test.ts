@@ -204,6 +204,11 @@ test('buildDefaultBusinessSettings and buildDefaultGymSettings return neutral un
       prefix: 'RCP',
       footerNote: null,
     },
+    reminders: {
+      enabled: true,
+      offsetsDays: [-7, -3, 0, 3],
+      automatedDispatchEnabled: false,
+    },
     updatedByUid: null,
     updatedAt: null,
   });

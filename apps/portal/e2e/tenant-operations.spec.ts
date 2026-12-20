@@ -82,7 +82,10 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(
       page.getByRole('heading', { name: 'Branches', exact: true })
     ).toBeVisible();
-    await page.getByRole('button', { name: /add branch/i }).first().click();
+    await page
+      .getByRole('button', { name: /add branch/i })
+      .first()
+      .click();
     await page.getByLabel('Branch Name').fill(branchName);
     await page.getByLabel(/Code/).fill(`marina-${uniqueSuffix}`);
     await page.getByLabel('Location / Address').fill('Dubai Marina Walk 12');
@@ -96,7 +99,10 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(
       page.getByRole('heading', { name: 'Membership Plans' })
     ).toBeVisible();
-    await page.getByRole('button', { name: /new plan/i }).first().click();
+    await page
+      .getByRole('button', { name: /new plan/i })
+      .first()
+      .click();
     const planBranchSelect = page.getByLabel('Branch Scope');
     const branchOption = planBranchSelect.locator('option', {
       hasText: branchName,
@@ -114,13 +120,14 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(
       page.getByRole('heading', { name: 'Customer Directory' })
     ).toBeVisible();
-    await page.getByRole('button', { name: /add customer/i }).first().click();
+    await page
+      .getByRole('button', { name: /add customer/i })
+      .first()
+      .click();
     await page.getByLabel('Branch', { exact: true }).selectOption(branchValue!);
     await page.getByLabel('Full name').fill(customerName);
     await page.getByLabel('Phone (E.164)').fill(customerPhone);
-    await page
-      .getByLabel('Email')
-      .fill(`layla.${uniqueSuffix}@example.com`);
+    await page.getByLabel('Email').fill(`layla.${uniqueSuffix}@example.com`);
     await page.getByRole('button', { name: 'Create customer' }).click();
     await expect(page.locator('table').getByText(customerName)).toBeVisible();
 
@@ -162,7 +169,9 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.getByLabel('Method').selectOption('card');
     await page.getByRole('button', { name: 'Record payment' }).click();
     await expect(page.getByText('paid').first()).toBeVisible();
-    await expect(page.getByText(/Customer credit available:.*50\.00/)).toBeVisible();
+    await expect(
+      page.getByText(/Customer credit available:.*50\.00/)
+    ).toBeVisible();
 
     await page.getByRole('link', { name: 'Payments & Ledger' }).click();
     await expect(
@@ -235,7 +244,10 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.locator(`a[href="/t/${TENANT_ID}"]`).first().click();
 
     await page.getByRole('link', { name: 'Branches' }).click();
-    await page.getByRole('button', { name: /add branch/i }).first().click();
+    await page
+      .getByRole('button', { name: /add branch/i })
+      .first()
+      .click();
     await page.getByLabel('Branch Name').fill(branchName);
     await page.getByLabel(/Code/).fill(`jlt-${uniqueSuffix}`);
     await page.getByLabel('Location / Address').fill('JLT Cluster D');
@@ -246,7 +258,10 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(page.locator('table').getByText(branchName)).toBeVisible();
 
     await page.getByRole('link', { name: 'Plans' }).click();
-    await page.getByRole('button', { name: /new plan/i }).first().click();
+    await page
+      .getByRole('button', { name: /new plan/i })
+      .first()
+      .click();
     const planBranchSelect = page.getByLabel('Branch Scope');
     const branchValue = await planBranchSelect
       .locator('option', { hasText: branchName })
@@ -259,14 +274,20 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(page.locator('table').getByText(planName)).toBeVisible();
 
     await page.getByRole('link', { name: 'Customers' }).click();
-    await page.getByRole('button', { name: /add customer/i }).first().click();
+    await page
+      .getByRole('button', { name: /add customer/i })
+      .first()
+      .click();
     await page.getByLabel('Branch', { exact: true }).selectOption(branchValue!);
     await page.getByLabel('Full name').fill(customerName);
     await page.getByLabel('Phone (E.164)').fill(customerPhone);
     await page.getByRole('button', { name: 'Create customer' }).click();
     await page.getByRole('link', { name: customerName }).click();
 
-    await page.getByRole('button', { name: /enroll & bill/i }).first().click();
+    await page
+      .getByRole('button', { name: /enroll & bill/i })
+      .first()
+      .click();
     const enrollPlanSelect = page.getByLabel('Membership Plan');
     const planValue = await enrollPlanSelect
       .locator('option', { hasText: planName })
@@ -494,9 +515,12 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     expect(discoveryDocRes.ok).toBeTruthy();
 
     const dualToken = await signInToken(DUAL_EMAIL);
-    const ctxRes = await fetch(`${API_BASE_URL}/v1/tenants/${TENANT_ID}/context`, {
-      headers: { Authorization: `Bearer ${dualToken}` },
-    });
+    const ctxRes = await fetch(
+      `${API_BASE_URL}/v1/tenants/${TENANT_ID}/context`,
+      {
+        headers: { Authorization: `Bearer ${dualToken}` },
+      }
+    );
     expect(ctxRes.status).toBe(200);
     const ctxJson = (await ctxRes.json()) as {
       tenant: Record<string, unknown>;
@@ -507,7 +531,11 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
         scope: { type: string; branchIds?: string[] };
         effectivePermissions: string[];
       };
-      authorizedBranches: Array<{ branchId: string; name: string; currency: string }>;
+      authorizedBranches: Array<{
+        branchId: string;
+        name: string;
+        currency: string;
+      }>;
       subscriptionWarning: boolean;
     };
     expect(ctxJson.membership.isOwner).toBe(false);
@@ -541,6 +569,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(nav.getByRole('link', { name: 'Plans' })).toBeVisible();
     for (const forbidden of [
       'Memberships',
+      'Reminders',
       'Invoices',
       'Payments & Ledger',
       'Reconciliation',
@@ -554,15 +583,19 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       ).toHaveCount(0);
     }
 
-    await expect(
-      page.getByRole('link', { name: /add customer/i })
-    ).toHaveCount(0);
+    await expect(page.getByRole('link', { name: /add customer/i })).toHaveCount(
+      0
+    );
     await expect(page.getByText('Open Receivables')).toHaveCount(0);
     await expect(page.getByText('Ledger Integrity')).toHaveCount(0);
 
     const branchSelect = page.locator('header select').first();
-    const branchOptions = await branchSelect.locator('option').allTextContents();
-    expect(branchOptions.some((o) => o.includes(allowedBranchName))).toBeTruthy();
+    const branchOptions = await branchSelect
+      .locator('option')
+      .allTextContents();
+    expect(
+      branchOptions.some((o) => o.includes(allowedBranchName))
+    ).toBeTruthy();
     expect(branchOptions.some((o) => o.includes(hiddenBranchName))).toBeFalsy();
 
     await page.goto(`/t/${TENANT_ID}/customers?new=1`);
@@ -582,7 +615,9 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(
       page.locator('table').getByText(visiblePlanName)
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: /new plan/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /new plan/i })).toHaveCount(
+      0
+    );
     await expect(page.getByRole('button', { name: 'Edit' })).toHaveCount(0);
 
     await page.goto(
@@ -592,6 +627,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(page.getByText(hiddenCustomerName)).toHaveCount(0);
 
     for (const restrictedPath of [
+      `/t/${TENANT_ID}/gym/reminders`,
       `/t/${TENANT_ID}/billing/invoices`,
       `/t/${TENANT_ID}/team`,
       `/t/${TENANT_ID}/settings`,
@@ -600,5 +636,153 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       await page.goto(restrictedPath);
       await expect(page.getByRole('alert').first()).toBeVisible();
     }
+  });
+
+  test('Phase 6F notifications settings, renewal reminders queue, manual WhatsApp preview, customer communications, and 6E report refinements', async ({
+    page,
+  }) => {
+    await enableGymProductForTenant();
+    const signInRes = await fetch(
+      `${AUTH_EMULATOR_URL}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-api-key`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: OWNER_EMAIL,
+          password: SYNTHETIC_PASSWORD,
+          returnSecureToken: true,
+        }),
+      }
+    );
+    expect(signInRes.ok).toBeTruthy();
+    const { idToken: ownerToken } = (await signInRes.json()) as {
+      idToken: string;
+    };
+
+    const apiPost = async <T>(
+      path: string,
+      body: Record<string, unknown>,
+      idempotencyKey: string
+    ): Promise<T> => {
+      const res = await fetch(`${API_BASE_URL}${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerToken}`,
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        throw new Error(
+          `POST ${path} failed: ${res.status} ${await res.text()}`
+        );
+      }
+      return (await res.json()) as T;
+    };
+
+    const suffix = Date.now().toString(36);
+
+    const branch = await apiPost<{ branch: { branchId: string } }>(
+      `/v1/tenants/${TENANT_ID}/branches`,
+      {
+        name: `Reminders Branch ${suffix}`,
+        code: `r-${suffix.slice(-5)}`,
+        location: 'Synthetic Plaza',
+        phone: '+971500008899',
+        timezone: 'Asia/Dubai',
+        currency: 'AED',
+        locale: 'en-AE',
+      },
+      `p6f-br-${suffix}`
+    );
+
+    const plan = await apiPost<{ plan: { planId: string } }>(
+      `/v1/tenants/${TENANT_ID}/gym/plans`,
+      {
+        branchId: branch.branch.branchId,
+        name: `Flex Plan ${suffix}`,
+        durationMonths: 1,
+        priceMinor: 15000,
+      },
+      `p6f-plan-${suffix}`
+    );
+
+    const memberName = `Syn Reminder Member ${suffix}`;
+    const customer = await apiPost<{ customer: { customerId: string } }>(
+      `/v1/tenants/${TENANT_ID}/customers`,
+      {
+        branchId: branch.branch.branchId,
+        fullName: memberName,
+        phone: '+971509990101',
+        email: `rem-${suffix}@synthetic.example`,
+      },
+      `p6f-cust-${suffix}`
+    );
+
+    await apiPost(
+      `/v1/tenants/${TENANT_ID}/gym/memberships/enroll-and-bill`,
+      {
+        customerId: customer.customer.customerId,
+        planId: plan.plan.planId,
+        initialPayment: {
+          amountMinor: 15000,
+          method: 'upi',
+        },
+      },
+      `p6f-enr-${suffix}`
+    );
+
+    await page.goto('/sign-in');
+    await page.getByLabel(/email/i).fill(OWNER_EMAIL);
+    await page.getByLabel(/password/i).fill(SYNTHETIC_PASSWORD);
+    await page.getByRole('button', { name: /sign in/i }).click();
+    await expect(page).toHaveURL(/\/workspaces/);
+    await page.locator(`a[href="/t/${TENANT_ID}"]`).first().click();
+
+    await page.goto(`/t/${TENANT_ID}/settings`);
+    await expect(
+      page.getByText('Notifications & WhatsApp Settings')
+    ).toBeVisible();
+    await expect(
+      page.getByText('External WhatsApp Provider: Disabled (Pending Approval)')
+    ).toBeVisible();
+    await expect(page.getByText('Renewal Reminder Schedule')).toBeVisible();
+
+    await page.goto(`/t/${TENANT_ID}/gym/reminders`);
+    await expect(
+      page.getByRole('heading', { name: 'Renewal Reminders & Delivery Queue' })
+    ).toBeVisible();
+
+    await page.goto(
+      `/t/${TENANT_ID}/customers/${customer.customer.customerId}`
+    );
+    await expect(page.getByText(memberName)).toBeVisible();
+    await expect(page.getByText('WhatsApp opt-in')).toBeVisible();
+    await page.getByRole('button', { name: 'WhatsApp Reminder' }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Send Renewal Reminder via WhatsApp' })
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        /Opening WhatsApp is logged separately from confirmed delivery/i
+      )
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Open in WhatsApp' }).click();
+    await expect(
+      page.getByText('WhatsApp opened — delivery not yet confirmed')
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Close' }).click();
+
+    await page.getByRole('button', { name: /Communications/i }).click();
+    await expect(
+      page.getByText('WhatsApp opened (unconfirmed)').first()
+    ).toBeVisible();
+
+    await page.goto(`/t/${TENANT_ID}/reports`);
+    await expect(
+      page.getByText('Net Collections', { exact: true }).first()
+    ).toBeVisible();
+    await expect(page.getByText('Net Collections (Cash)')).toHaveCount(0);
   });
 });

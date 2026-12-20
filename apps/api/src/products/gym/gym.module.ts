@@ -6,6 +6,7 @@ import { GymCustomerSelfMembershipsController } from './gym-customer-self-member
 import { GymCustomersController } from './gym-customers.controller';
 import { GymMembershipsController } from './gym-memberships.controller';
 import { GymPlansController } from './gym-plans.controller';
+import { GymRemindersController } from './gym-reminders.controller';
 import { GymSettingsController } from './gym-settings.controller';
 
 @Module({
@@ -17,6 +18,7 @@ import { GymSettingsController } from './gym-settings.controller';
     GymMembershipsController,
     GymBillingController,
     GymAnalyticsController,
+    GymRemindersController,
   ],
 })
 export class GymModule {

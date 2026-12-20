@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import PDFDocument from 'pdfkit';
 import { getCurrencyMinorUnitDigits } from '../../common/localization';
@@ -7,6 +8,20 @@ import type {
   PaymentAllocationRecord,
   PaymentRecord,
 } from '../../business/billing/billing.types';
+
+function buildPublicReceiptCode(
+  prefix: string,
+  effectiveDate: string | null | undefined,
+  opaqueId: string
+): string {
+  const datePart = (effectiveDate ?? '').replace(/[^0-9]/g, '').slice(0, 8);
+  const digest = createHash('sha256')
+    .update(opaqueId)
+    .digest('hex')
+    .slice(0, 6)
+    .toUpperCase();
+  return datePart ? `${prefix}-${datePart}-${digest}` : `${prefix}-${digest}`;
+}
 
 export type PdfBrandContext = {
   tenantName: string;
@@ -473,9 +488,6 @@ export class BillingPdfService {
             `Validity: ${line.sourceRef.periodStart} to ${line.sourceRef.periodEnd}`
           );
         }
-        if (line.discountReason) {
-          subLines.push(`Discount note: ${line.discountReason}`);
-        }
         const rowHeight = subLines.length > 0 ? 34 : 24;
 
         if (i % 2 === 1) {
@@ -663,12 +675,9 @@ export class BillingPdfService {
           doc.font('Helvetica').fontSize(8.2).fillColor('#334155');
           doc.text(item.allocation.effectiveDate, margin + 8, y, { width: 80 });
           doc.text(typeLabel, margin + 94, y, { width: 120 });
-          doc.text(
-            item.paymentReference ?? item.allocation.paymentId ?? '-',
-            margin + 220,
-            y,
-            { width: 170 }
-          );
+          doc.text(item.paymentReference ?? '-', margin + 220, y, {
+            width: 170,
+          });
           doc
             .font('Helvetica-Bold')
             .fillColor('#0F172A')
@@ -680,20 +689,6 @@ export class BillingPdfService {
             );
           y += 15;
         }
-      }
-
-      if (invoice.notes && y < doc.page.height - 110) {
-        y += 8;
-        doc
-          .font('Helvetica-Bold')
-          .fontSize(8.5)
-          .fillColor('#475569')
-          .text('NOTES', margin, y);
-        doc
-          .font('Helvetica')
-          .fontSize(8.5)
-          .fillColor('#334155')
-          .text(invoice.notes, margin, y + 12, { width: contentWidth });
       }
 
       drawFooter(doc, brand);
@@ -716,7 +711,7 @@ export class BillingPdfService {
         doc,
         brand,
         'PAYMENT RECEIPT',
-        `RCT-${payment.paymentId.slice(0, 12).toUpperCase()}`,
+        buildPublicReceiptCode('RCT', payment.effectiveDate, payment.paymentId),
         payment.status
       );
 
@@ -727,12 +722,9 @@ export class BillingPdfService {
           .font('Helvetica-Bold')
           .fontSize(9)
           .fillColor('#991B1B')
-          .text(
-            `REVERSED PAYMENT${payment.reverseReason ? ` — ${payment.reverseReason}` : ''}`,
-            margin + 10,
-            y + 7,
-            { width: contentWidth - 20 }
-          );
+          .text('REVERSED PAYMENT', margin + 10, y + 7, {
+            width: contentWidth - 20,
+          });
         doc.restore();
         y += 32;
       }
@@ -773,12 +765,14 @@ export class BillingPdfService {
         width: 204,
         align: 'right',
       });
-      doc.text(
-        `Reference: ${payment.externalTransactionId ?? payment.paymentId}`,
-        rightSummaryX,
-        y + 44,
-        { width: 204, align: 'right' }
-      );
+      if (payment.externalTransactionId) {
+        doc.text(
+          `Reference: ${payment.externalTransactionId}`,
+          rightSummaryX,
+          y + 44,
+          { width: 204, align: 'right' }
+        );
+      }
 
       y += 80;
 
@@ -871,7 +865,6 @@ export class BillingPdfService {
             margin,
             y
           );
-        y += 24;
       } else {
         doc.save();
         doc.roundedRect(margin, y, contentWidth, 22, 4).fill('#0F172A');
@@ -955,20 +948,6 @@ export class BillingPdfService {
         }
       }
 
-      if (payment.notes && y < doc.page.height - 110) {
-        y += 12;
-        doc
-          .font('Helvetica-Bold')
-          .fontSize(8.5)
-          .fillColor('#475569')
-          .text('PAYMENT NOTES', margin, y);
-        doc
-          .font('Helvetica')
-          .fontSize(8.5)
-          .fillColor('#334155')
-          .text(payment.notes, margin, y + 12, { width: contentWidth });
-      }
-
       drawFooter(doc, brand);
     });
   }
@@ -988,7 +967,12 @@ export class BillingPdfService {
         doc,
         brand,
         'HISTORICAL RECEIPT',
-        receipt.legacyTransactionId ?? receipt.legacyPaymentId,
+        receipt.legacyTransactionId ??
+          buildPublicReceiptCode(
+            'HIS',
+            receipt.effectiveDate,
+            receipt.receiptId
+          ),
         'historical'
       );
 
@@ -1057,11 +1041,11 @@ export class BillingPdfService {
           'Member',
           customer
             ? `${customer.fullName}${customer.phone ? ` (${customer.phone})` : ''}`
-            : `Unresolved Legacy Customer (${receipt.legacyCustomerId})`,
+            : 'Member record archived',
         ],
         [
-          'Plan Snapshot',
-          receipt.legacyMembershipSnapshot?.planName ?? receipt.legacyPlanId,
+          'Plan',
+          receipt.legacyMembershipSnapshot?.planName ?? 'Membership Plan',
         ],
         [
           'Validity Period',
@@ -1071,10 +1055,12 @@ export class BillingPdfService {
               ? `Valid through ${receipt.periodEnd}`
               : 'Not recorded in legacy receipt',
         ],
-        ['Legacy Payment ID', receipt.legacyPaymentId],
-        ['External Reference', receipt.legacyTransactionId ?? 'Not recorded'],
-        ['Legacy Status', receipt.legacyStatus.toUpperCase()],
-        ['Resolution Status', receipt.resolutionStatus.replace(/_/g, ' ')],
+        ...(receipt.legacyTransactionId
+          ? ([['Transaction Reference', receipt.legacyTransactionId]] as Array<
+              [string, string]
+            >)
+          : []),
+        ['Receipt Status', receipt.legacyStatus.toUpperCase()],
       ];
 
       for (let i = 0; i < rows.length; i += 1) {

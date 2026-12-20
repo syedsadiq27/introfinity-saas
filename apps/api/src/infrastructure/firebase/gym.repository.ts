@@ -5,6 +5,8 @@ import type { TenantLocalizationDefaults } from '../../business/branches/branche
 import {
   buildDefaultGymSettings,
   DEFAULT_GYM_RECEIPT_PREFIX,
+  DEFAULT_GYM_REMINDER_OFFSETS_DAYS,
+  normalizeReminderOffsetsDays,
 } from '../../products/gym/gym-policy';
 import type { GymSettingsRecord } from '../../products/gym/gym.types';
 import { FirebaseService } from './firebase.service';
@@ -27,6 +29,20 @@ function mapGymSettings(
   const rawPrefix = receiptRaw?.prefix ?? data.receiptPrefix;
   const rawFooterNote = receiptRaw?.footerNote ?? data.receiptFooterNote;
 
+  const remindersRaw =
+    data.reminders &&
+    typeof data.reminders === 'object' &&
+    !Array.isArray(data.reminders)
+      ? (data.reminders as Record<string, unknown>)
+      : undefined;
+  const parsedOffsets = Array.isArray(remindersRaw?.offsetsDays)
+    ? normalizeReminderOffsetsDays(
+        remindersRaw.offsetsDays.filter(
+          (entry): entry is number => typeof entry === 'number'
+        )
+      )
+    : [];
+
   return {
     settingId: 'default',
     tenantId,
@@ -39,6 +55,20 @@ function mapGymSettings(
         typeof rawFooterNote === 'string' && rawFooterNote.trim()
           ? rawFooterNote
           : null,
+    },
+    reminders: {
+      enabled:
+        typeof remindersRaw?.enabled === 'boolean'
+          ? remindersRaw.enabled
+          : true,
+      offsetsDays:
+        parsedOffsets.length > 0
+          ? parsedOffsets
+          : [...DEFAULT_GYM_REMINDER_OFFSETS_DAYS],
+      automatedDispatchEnabled:
+        typeof remindersRaw?.automatedDispatchEnabled === 'boolean'
+          ? remindersRaw.automatedDispatchEnabled
+          : false,
     },
     updatedByUid:
       typeof data.updatedByUid === 'string' && data.updatedByUid.trim()
@@ -86,9 +116,14 @@ export class GymRepository {
     actorUid: string;
     requestId: string;
     patch: {
-      receipt: {
+      receipt?: {
         prefix?: string;
         footerNote?: string | null;
+      };
+      reminders?: {
+        enabled?: boolean;
+        offsetsDays?: number[];
+        automatedDispatchEnabled?: boolean;
       };
     };
   }): Promise<{
@@ -102,10 +137,14 @@ export class GymRepository {
     const tenantSettingsRef = db.doc(
       `tenants/${params.tenantId}/settings/general`
     );
-    const changedFields = Object.entries(params.patch.receipt)
-      .filter(([, value]) => value !== undefined)
-      .map(([key]) => `receipt.${key}`)
-      .sort();
+    const changedFields = [
+      ...Object.entries(params.patch.receipt ?? {})
+        .filter(([, value]) => value !== undefined)
+        .map(([key]) => `receipt.${key}`),
+      ...Object.entries(params.patch.reminders ?? {})
+        .filter(([, value]) => value !== undefined)
+        .map(([key]) => `reminders.${key}`),
+    ].sort();
 
     return db.runTransaction(async (tx) => {
       const actor = await revalidateTenantActorInTransaction(
@@ -135,16 +174,31 @@ export class GymRepository {
           )
         : buildDefaultGymSettings(params.tenantId);
 
+      const nextOffsets =
+        params.patch.reminders?.offsetsDays !== undefined
+          ? normalizeReminderOffsetsDays(params.patch.reminders.offsetsDays)
+          : base.reminders.offsetsDays;
+
       const now = Timestamp.now();
       const nextDoc = {
         settingId: 'default' as const,
         tenantId: params.tenantId,
         receipt: {
-          prefix: params.patch.receipt.prefix ?? base.receipt.prefix,
+          prefix: params.patch.receipt?.prefix ?? base.receipt.prefix,
           footerNote:
-            params.patch.receipt.footerNote !== undefined
+            params.patch.receipt?.footerNote !== undefined
               ? params.patch.receipt.footerNote
               : base.receipt.footerNote,
+        },
+        reminders: {
+          enabled: params.patch.reminders?.enabled ?? base.reminders.enabled,
+          offsetsDays:
+            nextOffsets.length > 0
+              ? nextOffsets
+              : [...DEFAULT_GYM_REMINDER_OFFSETS_DAYS],
+          automatedDispatchEnabled:
+            params.patch.reminders?.automatedDispatchEnabled ??
+            base.reminders.automatedDispatchEnabled,
         },
         updatedByUid: params.actorUid,
         updatedAt: now,

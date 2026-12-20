@@ -24,6 +24,7 @@ export type GymMembershipPlanBreakdown = {
   totalCount: number;
   newEnrollmentsInPeriod: number;
   renewalsInPeriod: number;
+  importedStartsInPeriod: number;
 };
 
 export type GymMembershipBranchBreakdown = {
@@ -42,6 +43,7 @@ export type GymMembershipBranchBreakdown = {
   totalCount: number;
   newEnrollmentsInPeriod: number;
   renewalsInPeriod: number;
+  importedStartsInPeriod: number;
 };
 
 export type GymMembershipAnalyticsResponse = {
@@ -56,9 +58,12 @@ export type GymMembershipAnalyticsResponse = {
   activity: {
     newEnrollments: number;
     renewals: number;
+    importedMembershipStarts: number;
+    historicalRenewals: number;
     cancellations: number;
     previousNewEnrollments: number;
     previousRenewals: number;
+    previousImportedMembershipStarts: number;
     newEnrollmentsDeltaPercent: number | null;
     renewalsDeltaPercent: number | null;
   };

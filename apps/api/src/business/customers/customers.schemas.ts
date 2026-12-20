@@ -40,6 +40,20 @@ export const photoCropSchema = z
     'Photo crop must stay within 0..100 percentage bounds'
   );
 
+export const customerCommunicationPreferencesSchema = z.object({
+  whatsappOptIn: z.boolean(),
+  whatsappOptOutAt: z.string().nullable(),
+  emailOptIn: z.boolean(),
+  updatedAt: z.string().nullable(),
+});
+
+export const customerCommunicationPreferencesPatchSchema = z
+  .object({
+    whatsappOptIn: z.boolean().optional(),
+    emailOptIn: z.boolean().optional(),
+  })
+  .strict();
+
 export const customerRecordSchema = z.object({
   customerId: z.string(),
   tenantId: z.string(),
@@ -51,6 +65,7 @@ export const customerRecordSchema = z.object({
   photoCrop: photoCropSchema.nullable(),
   dateJoined: z.string(),
   status: z.enum(CUSTOMER_STATUSES),
+  communicationPreferences: customerCommunicationPreferencesSchema,
   archivedAt: z.string().nullable(),
   archivedByUid: z.string().nullable(),
   linkedUid: z.string().nullable(),
@@ -96,6 +111,8 @@ export const createCustomerBodySchema = z
     phone: e164PhoneInputSchema,
     email: z.string().trim().email().max(254).nullable().optional(),
     dateJoined: dateOnlySchema.optional(),
+    communicationPreferences:
+      customerCommunicationPreferencesPatchSchema.optional(),
   })
   .strict();
 
@@ -107,6 +124,8 @@ export const updateCustomerBodySchema = z
     email: z.string().trim().email().max(254).nullable().optional(),
     dateJoined: dateOnlySchema.optional(),
     photoCrop: photoCropSchema.nullable().optional(),
+    communicationPreferences:
+      customerCommunicationPreferencesPatchSchema.optional(),
   })
   .strict();
 

@@ -39,10 +39,17 @@ export const gymReceiptSettingsSchema = z.object({
   footerNote: z.string().nullable(),
 });
 
+export const gymReminderSettingsSchema = z.object({
+  enabled: z.boolean(),
+  offsetsDays: z.array(z.number().int().min(-60).max(60)),
+  automatedDispatchEnabled: z.boolean(),
+});
+
 export const gymSettingsRecordSchema = z.object({
   settingId: z.literal('default'),
   tenantId: z.string(),
   receipt: gymReceiptSettingsSchema,
+  reminders: gymReminderSettingsSchema,
   updatedByUid: z.string().nullable(),
   updatedAt: z.string().nullable(),
 });
@@ -65,7 +72,20 @@ export const patchGymSettingsBodySchema = z
           .optional(),
         footerNote: z.string().trim().min(1).max(240).nullable().optional(),
       })
-      .strict(),
+      .strict()
+      .optional(),
+    reminders: z
+      .object({
+        enabled: z.boolean().optional(),
+        offsetsDays: z
+          .array(z.number().int().min(-60).max(60))
+          .min(1)
+          .max(10)
+          .optional(),
+        automatedDispatchEnabled: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

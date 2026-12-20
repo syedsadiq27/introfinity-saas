@@ -9,6 +9,7 @@ import {
   Archive,
   ArrowLeft,
   Camera,
+  CheckCircle2,
   CreditCard,
   Dumbbell,
   FileText,
@@ -16,6 +17,7 @@ import {
   Link2,
   Mail,
   MapPin,
+  MessageSquare,
   Pencil,
   Phone,
   Plus,
@@ -49,13 +51,20 @@ import {
 } from '@saas/ui';
 import { CustomerAvatar } from '@/components/customer-avatar';
 import { MembershipBillingDialog } from '@/components/membership-billing-dialog';
+import { WhatsAppShareDialog } from '@/components/whatsapp-share-dialog';
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { portalConfig } from '@/lib/config';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
-type ProfileTab = 'overview' | 'memberships' | 'billing' | 'history' | 'notes';
+type ProfileTab =
+  | 'overview'
+  | 'memberships'
+  | 'billing'
+  | 'communications'
+  | 'history'
+  | 'notes';
 
 function formatEventKind(kind: string): string {
   switch (kind) {
@@ -239,6 +248,59 @@ export default function CustomerDetailPage() {
   const [phone, setPhone] = React.useState('');
   const [email, setEmail] = React.useState('');
   const [branchId, setBranchId] = React.useState('');
+  const [whatsappOptIn, setWhatsappOptIn] = React.useState(true);
+  const [waReminderOpen, setWaReminderOpen] = React.useState(false);
+
+  const communicationsQuery = useQuery({
+    queryKey: keys.notificationDeliveries({ customerId, limit: 30 }),
+    enabled: Boolean(customer) && can('tenant:notifications:read'),
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET(
+          '/v1/tenants/{tenantId}/notifications/deliveries',
+          {
+            params: {
+              path: { tenantId },
+              query: { customerId, limit: 30 },
+            },
+          }
+        )
+      ),
+  });
+
+  const retryNotificationMutation = useMutation({
+    mutationFn: async (deliveryId: string) =>
+      unwrapApiResponse(
+        await apiClient.POST(
+          '/v1/tenants/{tenantId}/notifications/deliveries/{deliveryId}/retry',
+          {
+            params: { path: { tenantId, deliveryId } },
+          }
+        )
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ['tenant', tenantId, 'notifications'],
+      });
+    },
+  });
+
+  const confirmManualNotificationMutation = useMutation({
+    mutationFn: async (deliveryId: string) =>
+      unwrapApiResponse(
+        await apiClient.POST(
+          '/v1/tenants/{tenantId}/notifications/deliveries/{deliveryId}/confirm-manual',
+          {
+            params: { path: { tenantId, deliveryId } },
+          }
+        )
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ['tenant', tenantId, 'notifications'],
+      });
+    },
+  });
 
   React.useEffect(() => {
     if (customer) {
@@ -246,6 +308,7 @@ export default function CustomerDetailPage() {
       setPhone(customer.phone ?? '');
       setEmail(customer.email ?? '');
       setBranchId(customer.branchId);
+      setWhatsappOptIn(customer.communicationPreferences?.whatsappOptIn ?? true);
       setLinkEmail(customer.email ?? '');
     }
   }, [customer]);
@@ -277,6 +340,9 @@ export default function CustomerDetailPage() {
             phone: phone.trim(),
             email: email.trim() ? email.trim() : null,
             branchId,
+            communicationPreferences: {
+              whatsappOptIn,
+            },
           },
         })
       ),
@@ -472,6 +538,8 @@ export default function CustomerDetailPage() {
     null;
   const base = `/t/${tenantId}`;
 
+  const communications = communicationsQuery.data?.data ?? [];
+
   const tabs: Array<{ id: ProfileTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Overview' },
     ...(can('gym:memberships:read')
@@ -479,6 +547,15 @@ export default function CustomerDetailPage() {
       : []),
     ...(can('tenant:invoices:read')
       ? [{ id: 'billing' as const, label: 'Billing', count: invoices.length }]
+      : []),
+    ...(can('tenant:notifications:read')
+      ? [
+          {
+            id: 'communications' as const,
+            label: 'Communications',
+            count: communications.length,
+          },
+        ]
       : []),
     ...(can('gym:memberships:read')
       ? [{ id: 'history' as const, label: 'History' }]
@@ -578,11 +655,34 @@ export default function CustomerDetailPage() {
                   Member since{' '}
                   {formatCalendarDate(customer.dateJoined ?? customer.createdAt)}
                 </span>
+                <Badge
+                  tone={
+                    customer.communicationPreferences?.whatsappOptIn !== false
+                      ? 'success'
+                      : 'danger'
+                  }
+                >
+                  {customer.communicationPreferences?.whatsappOptIn !== false
+                    ? 'WhatsApp opt-in'
+                    : 'WhatsApp opted out'}
+                </Badge>
               </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {customer.status === 'active' &&
+            can('tenant:notifications:send') &&
+            primaryRenewableMembership ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setWaReminderOpen(true)}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                WhatsApp Reminder
+              </Button>
+            ) : null}
             {customer.status === 'active' &&
             can('gym:memberships:write') &&
             primaryRenewableMembership ? (
@@ -1446,6 +1546,135 @@ export default function CustomerDetailPage() {
         </section>
       ) : null}
 
+      {activeTab === 'communications' ? (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                Communication History
+              </h2>
+              <p className="text-xs text-[var(--ink-muted)]">
+                Tracks manual WhatsApp shares (distinguishing WhatsApp opens
+                from confirmed sends) and local automated deliveries.
+              </p>
+            </div>
+            {customer.status === 'active' &&
+            can('tenant:notifications:send') &&
+            primaryRenewableMembership ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setWaReminderOpen(true)}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                Send WhatsApp Reminder
+              </Button>
+            ) : null}
+          </div>
+
+          {communicationsQuery.isError ? (
+            <ErrorAlert message={communicationsQuery.error.message} />
+          ) : communicationsQuery.isLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-14 w-full" />
+              <Skeleton className="h-14 w-full" />
+            </div>
+          ) : communications.length === 0 ? (
+            <EmptyState
+              icon={<MessageSquare className="h-5 w-5" />}
+              title="No communications recorded"
+              description="Manual WhatsApp shares, receipt links, and automated reminders for this member will appear here."
+            />
+          ) : (
+            <div className="space-y-2.5">
+              {communications.map((d) => (
+                <div
+                  key={d.deliveryId}
+                  className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 space-y-2"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold capitalize text-[var(--ink-primary)]">
+                        {d.templateKey.replace(/_/g, ' ')}{' '}
+                        <span className="font-normal text-[var(--ink-muted)]">
+                          · {d.mode.replace(/_/g, ' ')} (v{d.templateVersion})
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-[var(--ink-muted)]">
+                        {formatDateTime(d.createdAt)} · Attempt {d.attemptCount}
+                        /{d.maxAttempts}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        tone={
+                          d.status === 'delivered' ||
+                          d.status === 'manually_confirmed'
+                            ? 'success'
+                            : d.status === 'failed'
+                              ? 'danger'
+                              : d.status === 'whatsapp_opened' ||
+                                  d.status === 'retrying'
+                                ? 'warning'
+                                : 'neutral'
+                        }
+                      >
+                        {d.status === 'whatsapp_opened'
+                          ? 'WhatsApp opened (unconfirmed)'
+                          : d.status === 'manually_confirmed'
+                            ? 'Manually confirmed'
+                            : d.status.replace(/_/g, ' ')}
+                      </Badge>
+                      {d.mode === 'manual_whatsapp' &&
+                      d.status === 'whatsapp_opened' &&
+                      can('tenant:notifications:send') ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={confirmManualNotificationMutation.isPending}
+                          onClick={() =>
+                            confirmManualNotificationMutation.mutate(
+                              d.deliveryId
+                            )
+                          }
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Confirm sent
+                        </Button>
+                      ) : null}
+                      {d.mode === 'automated_local' &&
+                      (d.status === 'failed' || d.status === 'retrying') &&
+                      d.attemptCount < d.maxAttempts &&
+                      can('tenant:notifications:send') ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={retryNotificationMutation.isPending}
+                          onClick={() =>
+                            retryNotificationMutation.mutate(d.deliveryId)
+                          }
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Retry
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                  <p className="whitespace-pre-line rounded-xl bg-[var(--surface-canvas)]/70 p-2.5 text-xs text-[var(--ink-secondary)]">
+                    {d.messageBody}
+                  </p>
+                  {d.lastErrorMessage ? (
+                    <p className="text-xs text-rose-700">
+                      Error: {d.lastErrorMessage}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
+
       {activeTab === 'history' ? (
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1668,6 +1897,15 @@ export default function CustomerDetailPage() {
                 ))}
               </Select>
             </div>
+            <label className="flex items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 px-3 py-2 text-xs text-[var(--ink-primary)]">
+              <input
+                type="checkbox"
+                checked={whatsappOptIn}
+                onChange={(e) => setWhatsappOptIn(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
+              />
+              Customer opted in to WhatsApp reminders & receipts
+            </label>
             <div className="flex justify-end gap-2 pt-2">
               <Button
                 type="button"
@@ -1883,6 +2121,33 @@ export default function CustomerDetailPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <WhatsAppShareDialog
+        open={waReminderOpen}
+        onOpenChange={setWaReminderOpen}
+        tenantId={tenantId}
+        customerId={customer.customerId}
+        templateKey="membership_renewal_reminder"
+        contextKind="membership"
+        contextId={primaryRenewableMembership?.membershipId}
+        variables={
+          primaryRenewableMembership
+            ? {
+                planName: primaryRenewableMembership.planSnapshot.name,
+                endDate: primaryRenewableMembership.endDate,
+                timingPhrase:
+                  primaryRenewableMembership.effectiveStatus === 'expired'
+                    ? 'has expired'
+                    : primaryRenewableMembership.daysRemaining === 0
+                      ? 'expires today'
+                      : primaryRenewableMembership.daysRemaining === 1
+                        ? 'expires tomorrow'
+                        : `expires in ${primaryRenewableMembership.daysRemaining} days`,
+              }
+            : undefined
+        }
+        title="Send Renewal Reminder via WhatsApp"
+      />
     </div>
   );
 }

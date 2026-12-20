@@ -35,6 +35,22 @@ export const BUSINESS_PERMISSION_ENTRIES: readonly PermissionCatalogEntry[] = [
     description:
       'Create, update, archive, restore, manage photos, and manage portal identity links for business customers within authorized branch scope',
   },
+  {
+    key: 'tenant:notifications:read',
+    scope: 'tenant',
+    productKey: null,
+    delegable: true,
+    description:
+      'View tenant notification settings, message templates, and customer communication history within authorized branch scope',
+  },
+  {
+    key: 'tenant:notifications:send',
+    scope: 'tenant',
+    productKey: null,
+    delegable: true,
+    description:
+      'Preview and initiate manual WhatsApp messages, generate short-lived document share links, and dispatch or retry automated notifications within authorized branch scope',
+  },
   ...BILLING_PERMISSION_ENTRIES,
 ];
 

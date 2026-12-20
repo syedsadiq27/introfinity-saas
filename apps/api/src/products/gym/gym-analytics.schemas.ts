@@ -39,6 +39,7 @@ export const gymMembershipPlanBreakdownSchema = z.object({
   totalCount: z.number().int().min(0),
   newEnrollmentsInPeriod: z.number().int().min(0),
   renewalsInPeriod: z.number().int().min(0),
+  importedStartsInPeriod: z.number().int().min(0),
 });
 
 export const gymMembershipBranchBreakdownSchema = z.object({
@@ -57,6 +58,7 @@ export const gymMembershipBranchBreakdownSchema = z.object({
   totalCount: z.number().int().min(0),
   newEnrollmentsInPeriod: z.number().int().min(0),
   renewalsInPeriod: z.number().int().min(0),
+  importedStartsInPeriod: z.number().int().min(0),
 });
 
 export const gymMembershipAnalyticsResponseSchema = z.object({
@@ -71,9 +73,12 @@ export const gymMembershipAnalyticsResponseSchema = z.object({
   activity: z.object({
     newEnrollments: z.number().int().min(0),
     renewals: z.number().int().min(0),
+    importedMembershipStarts: z.number().int().min(0),
+    historicalRenewals: z.number().int().min(0),
     cancellations: z.number().int().min(0),
     previousNewEnrollments: z.number().int().min(0),
     previousRenewals: z.number().int().min(0),
+    previousImportedMembershipStarts: z.number().int().min(0),
     newEnrollmentsDeltaPercent: z.number().nullable(),
     renewalsDeltaPercent: z.number().nullable(),
   }),

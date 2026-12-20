@@ -46,7 +46,26 @@ import {
   voidInvoiceBodySchema,
 } from './business/billing/billing.schemas';
 import { financialReportResponseSchema } from './business/billing/billing-reporting.schemas';
+import {
+  createDocumentShareBodySchema,
+  documentShareResponseSchema,
+  listNotificationDeliveriesResponseSchema,
+  manualWhatsAppShareBodySchema,
+  manualWhatsAppShareResponseSchema,
+  notificationDeliveryResponseSchema,
+  notificationPreviewResponseSchema,
+  notificationTemplatesResponseSchema,
+  previewNotificationBodySchema,
+  sendAutomatedNotificationBodySchema,
+  tenantNotificationSettingsResponseSchema,
+  updateTenantNotificationSettingsBodySchema,
+} from './business/notifications/notifications.schemas';
 import { gymMembershipAnalyticsResponseSchema } from './products/gym/gym-analytics.schemas';
+import {
+  dispatchGymRemindersBodySchema,
+  dispatchGymRemindersResponseSchema,
+  gymReminderQueueResponseSchema,
+} from './products/gym/gym-reminders.schemas';
 import {
   branchRecordSchema,
   branchResponseSchema,
@@ -737,6 +756,81 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     schema: gymMembershipAnalyticsResponseSchema,
     io: 'output',
   },
+  {
+    name: 'TenantNotificationSettingsResponse',
+    schema: tenantNotificationSettingsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'UpdateTenantNotificationSettingsRequest',
+    schema: updateTenantNotificationSettingsBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'NotificationTemplatesResponse',
+    schema: notificationTemplatesResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'CreateDocumentShareRequest',
+    schema: createDocumentShareBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'DocumentShareResponse',
+    schema: documentShareResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'PreviewNotificationRequest',
+    schema: previewNotificationBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'NotificationPreviewResponse',
+    schema: notificationPreviewResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ManualWhatsAppShareRequest',
+    schema: manualWhatsAppShareBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'ManualWhatsAppShareResponse',
+    schema: manualWhatsAppShareResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'SendAutomatedNotificationRequest',
+    schema: sendAutomatedNotificationBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'NotificationDeliveryResponse',
+    schema: notificationDeliveryResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListNotificationDeliveriesResponse',
+    schema: listNotificationDeliveriesResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'GymReminderQueueResponse',
+    schema: gymReminderQueueResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'DispatchGymRemindersRequest',
+    schema: dispatchGymRemindersBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'DispatchGymRemindersResponse',
+    schema: dispatchGymRemindersResponseSchema,
+    io: 'output',
+  },
 ];
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
@@ -1287,6 +1381,84 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
   {
     method: 'get',
     path: '/v1/tenants/{tenantId}/gym/analytics/memberships',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/notifications/settings',
+    successStatus: '200',
+  },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}/notifications/settings',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/notifications/templates',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/notifications/document-shares',
+    expectsBody: true,
+    successStatus: '201',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/notifications/document-shares/{shareId}/revoke',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/notifications/preview',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/notifications/manual-whatsapp',
+    expectsBody: true,
+    successStatus: '201',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/notifications/deliveries/{deliveryId}/confirm-manual',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/notifications/send-automated',
+    expectsBody: true,
+    successStatus: '201',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/notifications/deliveries/{deliveryId}/retry',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/notifications/deliveries',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/shared-documents/{token}',
+    public: true,
+    binaryPdfResponse: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/gym/reminders/queue',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/reminders/dispatch',
+    expectsBody: true,
     successStatus: '200',
   },
 ];

@@ -17,9 +17,11 @@ import { GymBillingRepository } from './gym-billing.repository';
 import { GymCustomerProfileRepository } from './gym-customer-profile.repository';
 import { GymMembershipRepository } from './gym-membership.repository';
 import { GymPlanRepository } from './gym-plan.repository';
+import { GymRemindersRepository } from './gym-reminders.repository';
 import { GymRepository } from './gym.repository';
 import { IdentityRepository } from './identity.repository';
 import { InvitationRepository } from './invitation.repository';
+import { NotificationRepository } from './notification.repository';
 import { PrivateStorageService } from './private-storage.service';
 import { TenantRepository } from './tenant.repository';
 import { BillingPdfService } from '../pdf/billing-pdf.service';
@@ -53,6 +55,8 @@ export class FirebaseModule {
         GymCustomerProfileRepository,
         GymPlanRepository,
         GymMembershipRepository,
+        GymRemindersRepository,
+        NotificationRepository,
         LocalNotificationAdapter,
         {
           provide: NOTIFICATION_PORT,
@@ -82,6 +86,8 @@ export class FirebaseModule {
         GymCustomerProfileRepository,
         GymPlanRepository,
         GymMembershipRepository,
+        GymRemindersRepository,
+        NotificationRepository,
         LocalNotificationAdapter,
         NOTIFICATION_PORT,
       ],

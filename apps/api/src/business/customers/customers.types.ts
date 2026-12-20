@@ -9,6 +9,13 @@ export type PhotoCrop = {
   height: number;
 };
 
+export type CustomerCommunicationPreferences = {
+  whatsappOptIn: boolean;
+  whatsappOptOutAt: string | null;
+  emailOptIn: boolean;
+  updatedAt: string | null;
+};
+
 export type CustomerRecord = {
   customerId: string;
   tenantId: string;
@@ -20,6 +27,7 @@ export type CustomerRecord = {
   photoCrop: PhotoCrop | null;
   dateJoined: string;
   status: CustomerStatus;
+  communicationPreferences: CustomerCommunicationPreferences;
   archivedAt: string | null;
   archivedByUid: string | null;
   linkedUid: string | null;

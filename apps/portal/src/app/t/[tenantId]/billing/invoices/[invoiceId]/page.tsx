@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   Ban,
   CreditCard,
+  MessageSquare,
   Receipt,
   Wallet,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ import {
   parseMajorToMinor,
 } from '@saas/ui';
 import { PdfDownloadButton } from '@/components/pdf-download-button';
+import { WhatsAppShareDialog } from '@/components/whatsapp-share-dialog';
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
@@ -76,6 +78,7 @@ export default function InvoiceDetailPage() {
 
   const [voidOpen, setVoidOpen] = React.useState(false);
   const [voidReason, setVoidReason] = React.useState('');
+  const [waShareOpen, setWaShareOpen] = React.useState(false);
 
   const invoiceQuery = useQuery({
     queryKey: keys.invoice(invoiceId),
@@ -362,6 +365,16 @@ export default function InvoiceDetailPage() {
             variant="ghost"
             size="sm"
           />
+          {can('tenant:notifications:send') ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setWaShareOpen(true)}
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              Share via WhatsApp
+            </Button>
+          ) : null}
           {isOpen && can('tenant:payments:record') ? (
             <Button
               size="sm"
@@ -890,6 +903,20 @@ export default function InvoiceDetailPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <WhatsAppShareDialog
+        open={waShareOpen}
+        onOpenChange={setWaShareOpen}
+        tenantId={tenantId}
+        customerId={invoice.customerId}
+        templateKey="invoice_summary"
+        contextKind="invoice"
+        contextId={invoice.invoiceId}
+        includeDocumentShare
+        documentKind="invoice"
+        documentId={invoice.invoiceId}
+        title={`Share ${invoice.invoiceNumber} via WhatsApp`}
+      />
     </div>
   );
 }

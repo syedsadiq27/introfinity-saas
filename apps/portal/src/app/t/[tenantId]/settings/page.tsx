@@ -2,13 +2,14 @@
 
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Dumbbell, Globe, Settings } from 'lucide-react';
+import { BellRing, Dumbbell, Globe, Settings } from 'lucide-react';
 import {
   ApiClientError,
   tenantQueryKeys,
   unwrapApiResponse,
 } from '@saas/api-client';
 import {
+  Badge,
   Button,
   Card,
   CardContent,
@@ -64,6 +65,18 @@ export default function TenantSettingsPage() {
       ),
   });
 
+  const notificationsQuery = useQuery({
+    queryKey: keys.notificationSettings(),
+    enabled: can('tenant:notifications:read'),
+    retry: false,
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}/notifications/settings', {
+          params: { path: { tenantId } },
+        })
+      ),
+  });
+
   const [displayName, setDisplayName] = React.useState('');
   const [timezone, setTimezone] = React.useState('');
   const [currency, setCurrency] = React.useState('');
@@ -77,7 +90,20 @@ export default function TenantSettingsPage() {
 
   const [receiptPrefix, setReceiptPrefix] = React.useState('');
   const [receiptFooter, setReceiptFooter] = React.useState('');
+  const [remindersEnabled, setRemindersEnabled] = React.useState(true);
+  const [reminderOffsetsInput, setReminderOffsetsInput] =
+    React.useState('-7, -3, 0, 3');
+  const [gymAutoDispatch, setGymAutoDispatch] = React.useState(false);
   const [gymSaved, setGymSaved] = React.useState(false);
+
+  const [whatsappManualEnabled, setWhatsappManualEnabled] =
+    React.useState(true);
+  const [whatsappAutomatedEnabled, setWhatsappAutomatedEnabled] =
+    React.useState(false);
+  const [defaultSenderName, setDefaultSenderName] = React.useState('');
+  const [shareTtlMinutes, setShareTtlMinutes] = React.useState('60');
+  const [maxRetries, setMaxRetries] = React.useState('3');
+  const [notifSaved, setNotifSaved] = React.useState(false);
 
   React.useEffect(() => {
     const s = overviewQuery.data?.settings;
@@ -103,8 +129,22 @@ export default function TenantSettingsPage() {
     if (s) {
       setReceiptPrefix(s.receipt.prefix);
       setReceiptFooter(s.receipt.footerNote ?? '');
+      setRemindersEnabled(s.reminders.enabled);
+      setReminderOffsetsInput(s.reminders.offsetsDays.join(', '));
+      setGymAutoDispatch(s.reminders.automatedDispatchEnabled);
     }
   }, [gymQuery.data]);
+
+  React.useEffect(() => {
+    const s = notificationsQuery.data?.settings;
+    if (s) {
+      setWhatsappManualEnabled(s.whatsappManualEnabled);
+      setWhatsappAutomatedEnabled(s.whatsappAutomatedEnabled);
+      setDefaultSenderName(s.defaultSenderName ?? '');
+      setShareTtlMinutes(String(s.receiptShareLinkTtlMinutes));
+      setMaxRetries(String(s.maxAutomatedRetries));
+    }
+  }, [notificationsQuery.data]);
 
   const saveGeneralMutation = useMutation({
     mutationFn: async () =>
@@ -146,8 +186,12 @@ export default function TenantSettingsPage() {
   });
 
   const saveGymMutation = useMutation({
-    mutationFn: async () =>
-      unwrapApiResponse(
+    mutationFn: async () => {
+      const parsedOffsets = reminderOffsetsInput
+        .split(',')
+        .map((part) => Number.parseInt(part.trim(), 10))
+        .filter((n) => Number.isInteger(n) && n >= -60 && n <= 60);
+      return unwrapApiResponse(
         await apiClient.PATCH('/v1/tenants/{tenantId}/gym/settings', {
           params: { path: { tenantId } },
           body: {
@@ -155,12 +199,48 @@ export default function TenantSettingsPage() {
               prefix: receiptPrefix.trim().toUpperCase(),
               footerNote: receiptFooter.trim() || null,
             },
+            reminders: {
+              enabled: remindersEnabled,
+              ...(parsedOffsets.length > 0
+                ? { offsetsDays: parsedOffsets }
+                : {}),
+              automatedDispatchEnabled: gymAutoDispatch,
+            },
+          },
+        })
+      );
+    },
+    onSuccess: async () => {
+      setGymSaved(true);
+      await queryClient.invalidateQueries({ queryKey: keys.gymSettings() });
+    },
+  });
+
+  const saveNotificationsMutation = useMutation({
+    mutationFn: async () =>
+      unwrapApiResponse(
+        await apiClient.PATCH('/v1/tenants/{tenantId}/notifications/settings', {
+          params: { path: { tenantId } },
+          body: {
+            whatsappManualEnabled,
+            whatsappAutomatedEnabled,
+            defaultSenderName: defaultSenderName.trim() || null,
+            receiptShareLinkTtlMinutes: Math.max(
+              15,
+              Math.min(1440, Number.parseInt(shareTtlMinutes, 10) || 60)
+            ),
+            maxAutomatedRetries: Math.max(
+              1,
+              Math.min(5, Number.parseInt(maxRetries, 10) || 3)
+            ),
           },
         })
       ),
     onSuccess: async () => {
-      setGymSaved(true);
-      await queryClient.invalidateQueries({ queryKey: keys.gymSettings() });
+      setNotifSaved(true);
+      await queryClient.invalidateQueries({
+        queryKey: keys.notificationSettings(),
+      });
     },
   });
 
@@ -431,6 +511,62 @@ export default function TenantSettingsPage() {
                     />
                   </div>
                 </div>
+
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-[var(--ink-primary)]">
+                        Renewal Reminder Schedule
+                      </p>
+                      <p className="text-[11px] text-[var(--ink-muted)]">
+                        Offsets in days relative to membership expiry (negative
+                        = before expiry, 0 = expiry day, positive = after
+                        expiry). Defaults: -7, -3, 0, 3.
+                      </p>
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-primary)]">
+                      <input
+                        type="checkbox"
+                        checked={remindersEnabled}
+                        onChange={(e) => setRemindersEnabled(e.target.checked)}
+                        disabled={!can('gym:settings:write')}
+                        className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
+                      />
+                      Reminders enabled
+                    </label>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="gym-reminder-offsets">
+                        Reminder Intervals (days, comma-separated)
+                      </Label>
+                      <Input
+                        id="gym-reminder-offsets"
+                        value={reminderOffsetsInput}
+                        onChange={(e) =>
+                          setReminderOffsetsInput(e.target.value)
+                        }
+                        placeholder="-7, -3, 0, 3"
+                        disabled={!can('gym:settings:write')}
+                      />
+                    </div>
+                    <div className="flex items-end pb-2">
+                      <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-secondary)]">
+                        <input
+                          type="checkbox"
+                          checked={gymAutoDispatch}
+                          onChange={(e) =>
+                            setGymAutoDispatch(e.target.checked)
+                          }
+                          disabled={!can('gym:settings:write')}
+                          className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
+                        />
+                        Allow automated gym renewal dispatch (local adapter)
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
                 {can('gym:settings:write') ? (
                   <div className="pt-1">
                     <Button
@@ -448,6 +584,145 @@ export default function TenantSettingsPage() {
             )}
           </CardContent>
         </Card>
+
+        {can('tenant:notifications:read') ? (
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2">
+                  <BellRing className="h-4 w-4 text-[var(--brand-primary)]" />
+                  Notifications & WhatsApp Settings
+                </CardTitle>
+                <Badge tone="warning">
+                  External WhatsApp Provider: Disabled (Pending Approval)
+                </Badge>
+              </div>
+              <CardDescription>
+                Control user-initiated WhatsApp sharing, deterministic local
+                automated delivery, retry bounds, and temporary PDF share link
+                expiration
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {notificationsQuery.isLoading ? (
+                <Skeleton className="h-32 w-full" />
+              ) : notificationsQuery.isError ? (
+                <ErrorAlert message={notificationsQuery.error.message} />
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setNotifSaved(false);
+                    saveNotificationsMutation.mutate();
+                  }}
+                  className="space-y-4"
+                >
+                  {saveNotificationsMutation.isError ? (
+                    <ErrorAlert
+                      message={saveNotificationsMutation.error.message}
+                      code={
+                        saveNotificationsMutation.error instanceof
+                        ApiClientError
+                          ? saveNotificationsMutation.error.code
+                          : undefined
+                      }
+                    />
+                  ) : null}
+                  {notifSaved ? (
+                    <p className="text-xs font-medium text-emerald-700">
+                      Notification settings saved.
+                    </p>
+                  ) : null}
+
+                  <div className="flex flex-wrap gap-6">
+                    <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-primary)]">
+                      <input
+                        type="checkbox"
+                        checked={whatsappManualEnabled}
+                        onChange={(e) =>
+                          setWhatsappManualEnabled(e.target.checked)
+                        }
+                        disabled={!can('tenant:settings:write')}
+                        className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
+                      />
+                      Enable manual WhatsApp sharing (user-initiated wa.me)
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-primary)]">
+                      <input
+                        type="checkbox"
+                        checked={whatsappAutomatedEnabled}
+                        onChange={(e) =>
+                          setWhatsappAutomatedEnabled(e.target.checked)
+                        }
+                        disabled={!can('tenant:settings:write')}
+                        className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
+                      />
+                      Enable automated local adapter delivery (no real external
+                      messages)
+                    </label>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="notif-sender">
+                        Sender Brand Name Override
+                      </Label>
+                      <Input
+                        id="notif-sender"
+                        value={defaultSenderName}
+                        onChange={(e) => setDefaultSenderName(e.target.value)}
+                        placeholder="Uses tenant display name"
+                        disabled={!can('tenant:settings:write')}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="notif-ttl">
+                        PDF Share Link Expiry (15–1440 min)
+                      </Label>
+                      <Input
+                        id="notif-ttl"
+                        type="number"
+                        min={15}
+                        max={1440}
+                        value={shareTtlMinutes}
+                        onChange={(e) => setShareTtlMinutes(e.target.value)}
+                        disabled={!can('tenant:settings:write')}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="notif-retries">
+                        Max Automated Retries (1–5)
+                      </Label>
+                      <Input
+                        id="notif-retries"
+                        type="number"
+                        min={1}
+                        max={5}
+                        value={maxRetries}
+                        onChange={(e) => setMaxRetries(e.target.value)}
+                        disabled={!can('tenant:settings:write')}
+                      />
+                    </div>
+                  </div>
+
+                  {can('tenant:settings:write') ? (
+                    <div>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={saveNotificationsMutation.isPending}
+                      >
+                        {saveNotificationsMutation.isPending
+                          ? 'Saving…'
+                          : 'Save notification settings'}
+                      </Button>
+                    </div>
+                  ) : null}
+                </form>
+              )}
+            </CardContent>
+          </Card>
+        ) : null}
       </div>
     </div>
   );

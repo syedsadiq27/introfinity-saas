@@ -98,14 +98,19 @@ export class GymSettingsController {
     subscriptionWarning: boolean;
   }> {
     const patch = parseOrThrow(patchGymSettingsBodySchema, rawBody);
-    if (
-      patch.receipt.prefix === undefined &&
-      patch.receipt.footerNote === undefined
-    ) {
+    const hasReceiptChange =
+      patch.receipt !== undefined &&
+      (patch.receipt.prefix !== undefined ||
+        patch.receipt.footerNote !== undefined);
+    const hasReminderChange =
+      patch.reminders !== undefined &&
+      (patch.reminders.enabled !== undefined ||
+        patch.reminders.offsetsDays !== undefined ||
+        patch.reminders.automatedDispatchEnabled !== undefined);
+    if (!hasReceiptChange && !hasReminderChange) {
       throw new BadRequestException({
         code: 'VALIDATION_ERROR',
-        message:
-          'At least one allowlisted gym receipt setting field must be provided',
+        message: 'At least one allowlisted gym setting field must be provided',
       });
     }
     const result = await this.gymRepository.updateGymSettings({

@@ -18,6 +18,7 @@ import {
   normalizePhotoCrop,
 } from '../../business/customers/customer-policy';
 import type {
+  CustomerCommunicationPreferences,
   CustomerLinkInvitationSummary,
   CustomerRecord,
   CustomerStatus,
@@ -52,6 +53,28 @@ const CUSTOMER_LINK_ACCEPT_RATE_LIMIT_WINDOW_MS = 60_000;
 const CUSTOMER_LINK_ACCEPT_RATE_LIMIT_MAX_ATTEMPTS = 20;
 const RATE_LIMIT_RECORD_TTL_MS = 5 * 60_000;
 
+function mapCommunicationPreferences(
+  raw: unknown
+): CustomerCommunicationPreferences {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      whatsappOptIn: true,
+      whatsappOptOutAt: null,
+      emailOptIn: true,
+      updatedAt: null,
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    whatsappOptIn: obj.whatsappOptIn !== false,
+    whatsappOptOutAt: obj.whatsappOptOutAt
+      ? toIsoString(obj.whatsappOptOutAt)
+      : null,
+    emailOptIn: obj.emailOptIn !== false,
+    updatedAt: obj.updatedAt ? toIsoString(obj.updatedAt) : null,
+  };
+}
+
 function mapCustomer(
   tenantId: string,
   customerId: string,
@@ -77,6 +100,9 @@ function mapCustomer(
         ? data.dateJoined
         : toIsoString(data.createdAt).slice(0, 10),
     status,
+    communicationPreferences: mapCommunicationPreferences(
+      data.communicationPreferences
+    ),
     archivedAt: data.archivedAt ? toIsoString(data.archivedAt) : null,
     archivedByUid:
       typeof data.archivedByUid === 'string' && data.archivedByUid.trim()
@@ -400,6 +426,10 @@ export class CustomerRepository {
       phone: string;
       email?: string | null;
       dateJoined?: string;
+      communicationPreferences?: {
+        whatsappOptIn?: boolean;
+        emailOptIn?: boolean;
+      };
     };
   }): Promise<{ customer: CustomerRecord; replayed: boolean }> {
     const phoneResult = normalizeE164Phone(params.input.phone);
@@ -504,6 +534,10 @@ export class CustomerRepository {
         `tenants/${params.tenantId}/auditLogs/${auditId}`
       );
 
+      const initialWhatsappOptIn =
+        params.input.communicationPreferences?.whatsappOptIn ?? true;
+      const initialEmailOptIn =
+        params.input.communicationPreferences?.emailOptIn ?? true;
       const customerDoc = {
         customerId,
         tenantId: params.tenantId,
@@ -515,6 +549,12 @@ export class CustomerRepository {
         photoCrop: null,
         dateJoined,
         status: 'active' as const,
+        communicationPreferences: {
+          whatsappOptIn: initialWhatsappOptIn,
+          whatsappOptOutAt: initialWhatsappOptIn ? null : now,
+          emailOptIn: initialEmailOptIn,
+          updatedAt: now,
+        },
         archivedAt: null,
         archivedByUid: null,
         linkedUid: null,
@@ -570,6 +610,10 @@ export class CustomerRepository {
       email?: string | null;
       dateJoined?: string;
       photoCrop?: PhotoCrop | null;
+      communicationPreferences?: {
+        whatsappOptIn?: boolean;
+        emailOptIn?: boolean;
+      };
     };
   }): Promise<CustomerRecord> {
     let normalizedPhone: string | undefined;
@@ -708,6 +752,24 @@ export class CustomerRepository {
       }
       if (params.patch.photoCrop !== undefined) {
         updates.photoCrop = params.patch.photoCrop;
+      }
+      if (params.patch.communicationPreferences !== undefined) {
+        const nextWhatsappOptIn =
+          params.patch.communicationPreferences.whatsappOptIn ??
+          existing.communicationPreferences.whatsappOptIn;
+        const nextEmailOptIn =
+          params.patch.communicationPreferences.emailOptIn ??
+          existing.communicationPreferences.emailOptIn;
+        updates.communicationPreferences = {
+          whatsappOptIn: nextWhatsappOptIn,
+          whatsappOptOutAt: nextWhatsappOptIn
+            ? null
+            : existing.communicationPreferences.whatsappOptOutAt
+              ? existing.communicationPreferences.whatsappOptOutAt
+              : now,
+          emailOptIn: nextEmailOptIn,
+          updatedAt: now,
+        };
       }
 
       let revokedInvitations = 0;

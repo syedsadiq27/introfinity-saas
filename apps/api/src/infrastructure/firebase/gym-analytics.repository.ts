@@ -217,8 +217,10 @@ export class GymAnalyticsRepository {
           ? data.periodStart.trim()
           : null;
       const isLegacyMigrated =
-        typeof data.reason === 'string' &&
-        data.reason.toLowerCase().includes('migrated');
+        data.origin === 'historical_imported' ||
+        data.actorUid === 'migration' ||
+        (typeof data.reason === 'string' &&
+          data.reason.toLowerCase().includes('migrated'));
       const branchTz = branchTzById.get(branchId) ?? selectedTimeZone;
 
       let effectiveDate: string | null = explicitEffective ?? periodStart;
@@ -243,6 +245,7 @@ export class GymAnalyticsRepository {
             ? planSnap.planId
             : null,
         kind,
+        origin: isLegacyMigrated ? 'historical_imported' : 'operational',
         effectiveDate,
         missingDateInLegacy,
       });

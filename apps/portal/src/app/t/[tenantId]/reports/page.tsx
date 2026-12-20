@@ -72,8 +72,14 @@ export default function ReportsPage() {
   const canReadFinancials = can('tenant:payments:read');
   const canReadMemberships = hasGymProduct && can('gym:memberships:read');
 
-  const todayIso = React.useMemo(() => new Date().toISOString().slice(0, 10), []);
-  const monthStartIso = React.useMemo(() => `${todayIso.slice(0, 7)}-01`, [todayIso]);
+  const todayIso = React.useMemo(
+    () => new Date().toISOString().slice(0, 10),
+    []
+  );
+  const monthStartIso = React.useMemo(
+    () => `${todayIso.slice(0, 7)}-01`,
+    [todayIso]
+  );
 
   const [period, setPeriod] = React.useState<PeriodKey>('monthly');
   const [customFrom, setCustomFrom] = React.useState(monthStartIso);
@@ -92,32 +98,42 @@ export default function ReportsPage() {
 
   const financialQuery = useQuery({
     queryKey: keys.financialReport({ ...queryParams, includeHistorical }),
-    enabled: canReadFinancials && (period !== 'custom' || Boolean(customFrom && customTo)),
+    enabled:
+      canReadFinancials &&
+      (period !== 'custom' || Boolean(customFrom && customTo)),
     queryFn: async () =>
       unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/billing/reports/financial', {
-          params: {
-            path: { tenantId },
-            query: {
-              ...queryParams,
-              includeHistorical,
+        await apiClient.GET(
+          '/v1/tenants/{tenantId}/billing/reports/financial',
+          {
+            params: {
+              path: { tenantId },
+              query: {
+                ...queryParams,
+                includeHistorical,
+              },
             },
-          },
-        })
+          }
+        )
       ),
   });
 
   const membershipQuery = useQuery({
     queryKey: keys.gymMembershipAnalytics(queryParams),
-    enabled: canReadMemberships && (period !== 'custom' || Boolean(customFrom && customTo)),
+    enabled:
+      canReadMemberships &&
+      (period !== 'custom' || Boolean(customFrom && customTo)),
     queryFn: async () =>
       unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/gym/analytics/memberships', {
-          params: {
-            path: { tenantId },
-            query: queryParams,
-          },
-        })
+        await apiClient.GET(
+          '/v1/tenants/{tenantId}/gym/analytics/memberships',
+          {
+            params: {
+              path: { tenantId },
+              query: queryParams,
+            },
+          }
+        )
       ),
   });
 
@@ -132,8 +148,8 @@ export default function ReportsPage() {
             Reports & Analytics
           </h1>
           <p className="text-sm text-muted-foreground">
-            Server-side financial reporting, cash collections vs earned revenue,
-            and membership lifecycle analytics.
+            Server-side financial reporting, payment collections vs earned
+            revenue, and membership lifecycle analytics.
           </p>
         </div>
 
@@ -284,7 +300,7 @@ export default function ReportsPage() {
 
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                       <StatCard
-                        label="Net Collections (Cash)"
+                        label="Net Collections"
                         value={formatMinorCurrency(
                           summary.current.netCollectionsMinor,
                           summary.currency
@@ -433,7 +449,10 @@ export default function ReportsPage() {
                               </div>
                             </div>
                             <div className="font-semibold">
-                              {formatMinorCurrency(row.totalMinor, row.currency)}
+                              {formatMinorCurrency(
+                                row.totalMinor,
+                                row.currency
+                              )}
                             </div>
                           </div>
                         ))}
@@ -576,14 +595,22 @@ export default function ReportsPage() {
             <div className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <StatCard
-                  label="New Enrollments"
+                  label="Verified New Enrollments"
                   value={memberships.activity.newEnrollments}
-                  hint={`Prior period: ${memberships.activity.previousNewEnrollments}`}
+                  hint={
+                    memberships.activity.importedMembershipStarts > 0
+                      ? `Prior: ${memberships.activity.previousNewEnrollments} · Imported starts: ${memberships.activity.importedMembershipStarts}`
+                      : `Prior period: ${memberships.activity.previousNewEnrollments}`
+                  }
                 />
                 <StatCard
-                  label="Renewals in Period"
+                  label="Verified Renewals"
                   value={memberships.activity.renewals}
-                  hint={`Prior period: ${memberships.activity.previousRenewals}`}
+                  hint={
+                    memberships.activity.historicalRenewals > 0
+                      ? `Prior: ${memberships.activity.previousRenewals} · Historical: ${memberships.activity.historicalRenewals}`
+                      : `Prior period: ${memberships.activity.previousRenewals}`
+                  }
                 />
                 <Link
                   href={`/t/${tenantId}/gym/memberships?status=active`}
@@ -607,7 +634,8 @@ export default function ReportsPage() {
                 </Link>
               </div>
 
-              {memberships.dataQuality.excludedMissingStartDateCount > 0 ? (
+              {memberships.dataQuality.excludedMissingStartDateCount > 0 ||
+              memberships.activity.importedMembershipStarts > 0 ? (
                 <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-950">
                   <CalendarClock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
                   <span>{memberships.dataQuality.note}</span>
@@ -617,7 +645,9 @@ export default function ReportsPage() {
               <div className="grid gap-4 lg:grid-cols-2">
                 <Card>
                   <CardHeader>
-                    <CardTitle className="text-base">Plan-wise Breakdown</CardTitle>
+                    <CardTitle className="text-base">
+                      Plan-wise Breakdown
+                    </CardTitle>
                     <CardDescription>
                       Active members, renewals, and upcoming expiries per plan
                     </CardDescription>
@@ -651,6 +681,9 @@ export default function ReportsPage() {
                               <div className="text-xs text-muted-foreground">
                                 +{plan.newEnrollmentsInPeriod} new ·{' '}
                                 {plan.renewalsInPeriod} renewed
+                                {plan.importedStartsInPeriod > 0
+                                  ? ` · ${plan.importedStartsInPeriod} imported`
+                                  : ''}
                               </div>
                             </div>
                           </div>
@@ -666,7 +699,8 @@ export default function ReportsPage() {
                       Branch-wise Membership Breakdown
                     </CardTitle>
                     <CardDescription>
-                      Active, expiring, and expired member distribution by branch
+                      Active, expiring, and expired member distribution by
+                      branch
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
@@ -726,6 +760,14 @@ export default function ReportsPage() {
                                   {branch.renewalsInPeriod}
                                 </strong>
                               </div>
+                              {branch.importedStartsInPeriod > 0 ? (
+                                <div>
+                                  Imported:{' '}
+                                  <strong className="text-foreground">
+                                    {branch.importedStartsInPeriod}
+                                  </strong>
+                                </div>
+                              ) : null}
                             </div>
                           </div>
                         ))}

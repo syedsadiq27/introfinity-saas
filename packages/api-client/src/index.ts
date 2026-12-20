@@ -316,6 +316,14 @@ export function tenantQueryKeys(tenantId: string) {
       ['tenant', tenantId, 'billing', 'reports', 'financial', filters ?? {}] as const,
     gymMembershipAnalytics: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'gym', 'analytics', 'memberships', filters ?? {}] as const,
+    notificationSettings: () =>
+      ['tenant', tenantId, 'notifications', 'settings'] as const,
+    notificationTemplates: () =>
+      ['tenant', tenantId, 'notifications', 'templates'] as const,
+    notificationDeliveries: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'notifications', 'deliveries', filters ?? {}] as const,
+    gymReminderQueue: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'gym', 'reminders', 'queue', filters ?? {}] as const,
     roles: () => ['tenant', tenantId, 'roles'] as const,
     permissions: () => ['tenant', tenantId, 'permissions'] as const,
     staffMemberships: (filters?: Record<string, unknown>) =>

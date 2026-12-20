@@ -14,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   History,
+  MessageSquare,
   Plus,
   RefreshCw,
   XCircle,
@@ -39,6 +40,7 @@ import {
   formatMinorCurrency,
 } from '@saas/ui';
 import { MembershipBillingDialog } from '@/components/membership-billing-dialog';
+import { WhatsAppShareDialog } from '@/components/whatsapp-share-dialog';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
@@ -113,6 +115,26 @@ export default function GymMembershipsPage() {
   const [historyTargetId, setHistoryTargetId] = React.useState<string | null>(
     null
   );
+  const [waReminderTarget, setWaReminderTarget] = React.useState<{
+    customerId: string;
+    membershipId: string;
+    planName: string;
+    endDate: string;
+    timingPhrase: string;
+  } | null>(null);
+
+  function buildTimingPhrase(effectiveStatus: string, daysRemaining: number) {
+    if (effectiveStatus === 'expired') {
+      return 'has expired';
+    }
+    if (daysRemaining === 0) {
+      return 'expires today';
+    }
+    if (daysRemaining === 1) {
+      return 'expires tomorrow';
+    }
+    return `expires in ${daysRemaining} days`;
+  }
 
   React.useEffect(() => {
     const paramFilter = searchParams.get('filter');
@@ -451,6 +473,27 @@ export default function GymMembershipsPage() {
                                 <RefreshCw className="h-3.5 w-3.5" />
                                 Renew
                               </Button>
+                              {can('tenant:notifications:send') ? (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() =>
+                                    setWaReminderTarget({
+                                      customerId: m.customerId,
+                                      membershipId: m.membershipId,
+                                      planName: m.planSnapshot.name,
+                                      endDate: m.endDate,
+                                      timingPhrase: buildTimingPhrase(
+                                        m.effectiveStatus,
+                                        m.daysRemaining
+                                      ),
+                                    })
+                                  }
+                                >
+                                  <MessageSquare className="h-3.5 w-3.5" />
+                                  WhatsApp
+                                </Button>
+                              ) : null}
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -542,6 +585,27 @@ export default function GymMembershipsPage() {
                           <RefreshCw className="h-3.5 w-3.5" />
                           Renew
                         </Button>
+                        {can('tenant:notifications:send') ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              setWaReminderTarget({
+                                customerId: m.customerId,
+                                membershipId: m.membershipId,
+                                planName: m.planSnapshot.name,
+                                endDate: m.endDate,
+                                timingPhrase: buildTimingPhrase(
+                                  m.effectiveStatus,
+                                  m.daysRemaining
+                                ),
+                              })
+                            }
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            WhatsApp
+                          </Button>
+                        ) : null}
                         <Button
                           variant="ghost"
                           size="sm"
@@ -718,6 +782,30 @@ export default function GymMembershipsPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <WhatsAppShareDialog
+        open={Boolean(waReminderTarget)}
+        onOpenChange={(next) => {
+          if (!next) {
+            setWaReminderTarget(null);
+          }
+        }}
+        tenantId={tenantId}
+        customerId={waReminderTarget?.customerId ?? ''}
+        templateKey="membership_renewal_reminder"
+        contextKind="membership"
+        contextId={waReminderTarget?.membershipId}
+        variables={
+          waReminderTarget
+            ? {
+                planName: waReminderTarget.planName,
+                endDate: waReminderTarget.endDate,
+                timingPhrase: waReminderTarget.timingPhrase,
+              }
+            : undefined
+        }
+        title="Send Renewal Reminder via WhatsApp"
+      />
     </div>
   );
 }
