@@ -4,14 +4,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Building2,
-  Plus,
-  Search,
-  Upload,
-} from 'lucide-react';
+import { ArrowLeft, ArrowRight, Building2, Plus, Search } from 'lucide-react';
 import {
   ApiClientError,
   createIdempotencyKey,
@@ -35,7 +28,6 @@ import {
   Skeleton,
 } from '@saas/ui';
 import { AdminShell } from '@/components/admin-shell';
-import { BulkImportTenantsDialog } from '@/components/bulk-import-tenants-dialog';
 import {
   slugifyName,
   tenantStatusLabel,
@@ -82,7 +74,6 @@ function TenantsDirectoryContent() {
   >([undefined]);
 
   const [createOpen, setCreateOpen] = React.useState(false);
-  const [bulkImportOpen, setBulkImportOpen] = React.useState(false);
   const [name, setName] = React.useState('');
   const [slug, setSlug] = React.useState('');
   const [slugTouched, setSlugTouched] = React.useState(false);
@@ -239,21 +230,15 @@ function TenantsDirectoryContent() {
         </div>
 
         {canCreate ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" onClick={() => setBulkImportOpen(true)}>
-              <Upload className="h-4 w-4" />
-              Bulk import
-            </Button>
-            <Button
-              onClick={() => {
-                resetCreateForm();
-                setCreateOpen(true);
-              }}
-            >
-              <Plus className="h-4 w-4" />
-              Onboard tenant
-            </Button>
-          </div>
+          <Button
+            onClick={() => {
+              resetCreateForm();
+              setCreateOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            Onboard tenant
+          </Button>
         ) : null}
       </div>
 
@@ -625,19 +610,6 @@ function TenantsDirectoryContent() {
           </form>
         </DialogContent>
       </Dialog>
-
-      <BulkImportTenantsDialog
-        open={bulkImportOpen}
-        onOpenChange={setBulkImportOpen}
-        onCompleted={() => {
-          void queryClient.invalidateQueries({
-            queryKey: platformQueryKeys.tenants(),
-          });
-          void queryClient.invalidateQueries({
-            queryKey: platformQueryKeys.overview(),
-          });
-        }}
-      />
     </div>
   );
 }

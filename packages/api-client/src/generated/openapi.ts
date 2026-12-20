@@ -800,6 +800,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/imports/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate and preview core business data import rows (branches, customers, historical payments, opening balances) */
+        post: operations["ImportsController_validateCoreImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/imports/{jobId}/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute a validated core business import batch (stages opening balances for mandatory owner approval) */
+        post: operations["ImportsController_executeCoreImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/imports/{jobId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Owner-only explicit approval to post verified opening balances to the double-entry subledger */
+        post: operations["ImportsController_approveOpeningBalances"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List tenant data import history across all import types */
+        get: operations["ImportsController_listImportJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/imports/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve detailed import job summary, per-row results, and original rows for error reporting */
+        get: operations["ImportsController_getImportJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/billing/invoices": {
         parameters: {
             query?: never;
@@ -1654,6 +1739,40 @@ export interface paths {
         put?: never;
         /** Dispatch eligible due gym renewal reminders through the deterministic local NotificationPort with cycle duplicate prevention */
         post: operations["GymRemindersController_dispatchDueReminders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/gym/imports/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate and preview gym data import rows (plans, existing memberships, combined customer & membership register) */
+        post: operations["GymImportsController_validateGymImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/gym/imports/{jobId}/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute a validated gym import batch with per-row transactional atomicity */
+        post: operations["GymImportsController_executeGymImport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3657,7 +3776,7 @@ export interface components {
             currency: string;
             sequence: number;
             /** @enum {string} */
-            sourceType: "invoice_issued" | "invoice_voided" | "payment_posted" | "credit_applied" | "payment_reversed" | "credit_note_issued" | "refund_issued";
+            sourceType: "invoice_issued" | "invoice_voided" | "payment_posted" | "credit_applied" | "payment_reversed" | "credit_note_issued" | "refund_issued" | "opening_balance_recorded";
             sourceId: string;
             effectiveDate: string;
             postedAt: string;
@@ -3666,7 +3785,7 @@ export interface components {
             description: string;
             lines: {
                 /** @enum {string} */
-                account: "RECEIVABLE" | "DEFERRED_REVENUE" | "EARNED_REVENUE" | "TAX_LIABILITY" | "CASH_CLEARING" | "CUSTOMER_CREDIT" | "CONTRA_REVENUE";
+                account: "RECEIVABLE" | "DEFERRED_REVENUE" | "EARNED_REVENUE" | "TAX_LIABILITY" | "CASH_CLEARING" | "CUSTOMER_CREDIT" | "CONTRA_REVENUE" | "OPENING_BALANCE_EQUITY";
                 /** @enum {string} */
                 direction: "debit" | "credit";
                 amountMinor: number;
@@ -3687,7 +3806,7 @@ export interface components {
                 currency: string;
                 sequence: number;
                 /** @enum {string} */
-                sourceType: "invoice_issued" | "invoice_voided" | "payment_posted" | "credit_applied" | "payment_reversed" | "credit_note_issued" | "refund_issued";
+                sourceType: "invoice_issued" | "invoice_voided" | "payment_posted" | "credit_applied" | "payment_reversed" | "credit_note_issued" | "refund_issued" | "opening_balance_recorded";
                 sourceId: string;
                 effectiveDate: string;
                 postedAt: string;
@@ -3696,7 +3815,7 @@ export interface components {
                 description: string;
                 lines: {
                     /** @enum {string} */
-                    account: "RECEIVABLE" | "DEFERRED_REVENUE" | "EARNED_REVENUE" | "TAX_LIABILITY" | "CASH_CLEARING" | "CUSTOMER_CREDIT" | "CONTRA_REVENUE";
+                    account: "RECEIVABLE" | "DEFERRED_REVENUE" | "EARNED_REVENUE" | "TAX_LIABILITY" | "CASH_CLEARING" | "CUSTOMER_CREDIT" | "CONTRA_REVENUE" | "OPENING_BALANCE_EQUITY";
                     /** @enum {string} */
                     direction: "debit" | "credit";
                     amountMinor: number;
@@ -4269,6 +4388,278 @@ export interface components {
                 }[];
             };
             subscriptionWarning: boolean;
+        };
+        ValidateCoreImportRequest: {
+            /** @enum {string} */
+            importType: "branches" | "customers" | "historical_payments" | "opening_balances";
+            fileName: string;
+            columnMapping: {
+                headers: string[];
+                mapping: {
+                    [key: string]: string;
+                };
+                /** @default [] */
+                excludedColumns: string[];
+            };
+            options: {
+                /** @enum {string} */
+                dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
+                defaultCountryCode?: string | null;
+                defaultBranchName?: string | null;
+            };
+            rows: {
+                sourceLineNumber: number;
+                values: {
+                    [key: string]: string;
+                };
+            }[];
+        };
+        ValidateGymImportRequest: {
+            /** @enum {string} */
+            importType: "gym_plans" | "gym_memberships" | "gym_customer_membership_register";
+            fileName: string;
+            columnMapping: {
+                headers: string[];
+                mapping: {
+                    [key: string]: string;
+                };
+                /** @default [] */
+                excludedColumns: string[];
+            };
+            options: {
+                /** @enum {string} */
+                dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
+                defaultCountryCode?: string | null;
+                defaultBranchName?: string | null;
+            };
+            rows: {
+                sourceLineNumber: number;
+                values: {
+                    [key: string]: string;
+                };
+            }[];
+        };
+        ValidateImportResponse: {
+            job: {
+                jobId: string;
+                tenantId: string;
+                importType: string;
+                fileName: string;
+                headers: string[];
+                /** @enum {string} */
+                status: "validated" | "processing" | "pending_owner_approval" | "completed";
+                options: {
+                    /** @enum {string} */
+                    dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
+                    defaultCountryCode?: string | null;
+                    defaultBranchName?: string | null;
+                };
+                summary: {
+                    totalRecords: number;
+                    readyCount: number;
+                    importedCount: number;
+                    alreadyImportedCount: number;
+                    failedCount: number;
+                    warningCount: number;
+                };
+                requiresOwnerApproval: boolean;
+                approvedByUid: string | null;
+                approvedAt: string | null;
+                approvalReason: string | null;
+                createdByUid: string;
+                createdAt: string;
+                updatedAt: string;
+                completedAt: string | null;
+            };
+            columnErrors: {
+                field: string;
+                code: string;
+                message: string;
+            }[];
+            rows: {
+                sourceLineNumber: number;
+                originalValues: {
+                    [key: string]: string;
+                };
+                /** @enum {string} */
+                status: "ready" | "already_imported" | "failed";
+                rowFingerprint: string | null;
+                normalized: {
+                    [key: string]: unknown;
+                } | null;
+                errors: {
+                    field: string;
+                    code: string;
+                    message: string;
+                }[];
+                warnings: string[];
+            }[];
+        };
+        ExecuteImportRequest: {
+            /** @default true */
+            proceedWithValidRows: boolean;
+        };
+        ExecuteImportResponse: {
+            job: {
+                jobId: string;
+                tenantId: string;
+                importType: string;
+                fileName: string;
+                headers: string[];
+                /** @enum {string} */
+                status: "validated" | "processing" | "pending_owner_approval" | "completed";
+                options: {
+                    /** @enum {string} */
+                    dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
+                    defaultCountryCode?: string | null;
+                    defaultBranchName?: string | null;
+                };
+                summary: {
+                    totalRecords: number;
+                    readyCount: number;
+                    importedCount: number;
+                    alreadyImportedCount: number;
+                    failedCount: number;
+                    warningCount: number;
+                };
+                requiresOwnerApproval: boolean;
+                approvedByUid: string | null;
+                approvedAt: string | null;
+                approvalReason: string | null;
+                createdByUid: string;
+                createdAt: string;
+                updatedAt: string;
+                completedAt: string | null;
+            };
+            rows: {
+                sourceLineNumber: number;
+                originalValues: {
+                    [key: string]: string;
+                };
+                /** @enum {string} */
+                outcome: "imported" | "already_imported" | "failed";
+                rowFingerprint: string | null;
+                createdIds: {
+                    [key: string]: string;
+                };
+                errors: {
+                    field: string;
+                    code: string;
+                    message: string;
+                }[];
+                warnings: string[];
+            }[];
+        };
+        ApproveOpeningBalanceImportRequest: {
+            /** @enum {boolean} */
+            confirmApproval: true;
+            approvalReason: string;
+        };
+        ListImportJobsResponse: {
+            data: {
+                jobId: string;
+                tenantId: string;
+                importType: string;
+                fileName: string;
+                headers: string[];
+                /** @enum {string} */
+                status: "validated" | "processing" | "pending_owner_approval" | "completed";
+                options: {
+                    /** @enum {string} */
+                    dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
+                    defaultCountryCode?: string | null;
+                    defaultBranchName?: string | null;
+                };
+                summary: {
+                    totalRecords: number;
+                    readyCount: number;
+                    importedCount: number;
+                    alreadyImportedCount: number;
+                    failedCount: number;
+                    warningCount: number;
+                };
+                requiresOwnerApproval: boolean;
+                approvedByUid: string | null;
+                approvedAt: string | null;
+                approvalReason: string | null;
+                createdByUid: string;
+                createdAt: string;
+                updatedAt: string;
+                completedAt: string | null;
+            }[];
+            page: {
+                limit: number;
+                nextCursor: string | null;
+            };
+        };
+        GetImportJobResponse: {
+            job: {
+                jobId: string;
+                tenantId: string;
+                importType: string;
+                fileName: string;
+                headers: string[];
+                /** @enum {string} */
+                status: "validated" | "processing" | "pending_owner_approval" | "completed";
+                options: {
+                    /** @enum {string} */
+                    dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
+                    defaultCountryCode?: string | null;
+                    defaultBranchName?: string | null;
+                };
+                summary: {
+                    totalRecords: number;
+                    readyCount: number;
+                    importedCount: number;
+                    alreadyImportedCount: number;
+                    failedCount: number;
+                    warningCount: number;
+                };
+                requiresOwnerApproval: boolean;
+                approvedByUid: string | null;
+                approvedAt: string | null;
+                approvalReason: string | null;
+                createdByUid: string;
+                createdAt: string;
+                updatedAt: string;
+                completedAt: string | null;
+            };
+            rows: {
+                sourceLineNumber: number;
+                originalValues: {
+                    [key: string]: string;
+                };
+                /** @enum {string} */
+                outcome: "imported" | "already_imported" | "failed";
+                rowFingerprint: string | null;
+                createdIds: {
+                    [key: string]: string;
+                };
+                errors: {
+                    field: string;
+                    code: string;
+                    message: string;
+                }[];
+                warnings: string[];
+            }[];
+            previewRows: {
+                sourceLineNumber: number;
+                originalValues: {
+                    [key: string]: string;
+                };
+                /** @enum {string} */
+                status: "ready" | "already_imported" | "failed";
+                rowFingerprint: string | null;
+                normalized: {
+                    [key: string]: unknown;
+                } | null;
+                errors: {
+                    field: string;
+                    code: string;
+                    message: string;
+                }[];
+                warnings: string[];
+            }[];
         };
         EnrollAndBillGymMembershipRequest: {
             customerId: string;
@@ -8966,6 +9357,354 @@ export interface operations {
             };
         };
     };
+    ImportsController_validateCoreImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateCoreImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Validated import preview with row-level errors and summary */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidateImportResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    ImportsController_executeCoreImport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique key to prevent duplicate batch execution */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Opaque import job identifier */
+                jobId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecuteImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Import execution summary and per-row outcomes */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecuteImportResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Conflict or idempotency payload mismatch */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    ImportsController_approveOpeningBalances: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique key for opening balance approval */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Opaque import job identifier */
+                jobId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveOpeningBalanceImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Opening balance approval outcomes and updated job summary */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecuteImportResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Conflict or idempotency payload mismatch */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    ImportsController_listImportJobs: {
+        parameters: {
+            query?: {
+                importType?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated import jobs */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListImportJobsResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    ImportsController_getImportJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque import job identifier */
+                jobId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Import job detail and row results */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetImportJobResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
     BillingInvoicesController_listInvoices: {
         parameters: {
             query?: {
@@ -13004,6 +13743,147 @@ export interface operations {
             };
             /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
             403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Conflict or idempotency payload mismatch */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    GymImportsController_validateGymImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateGymImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Validated gym import preview with row-level errors and summary */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidateImportResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    GymImportsController_executeGymImport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique key to prevent duplicate gym import execution */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Opaque import job identifier */
+                jobId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecuteImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Gym import execution summary and per-row outcomes */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecuteImportResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
                     [name: string]: unknown;

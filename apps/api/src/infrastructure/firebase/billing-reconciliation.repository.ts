@@ -96,6 +96,7 @@ export class BillingReconciliationRepository {
       paymentsSnap,
       paymentProjsSnap,
       creditNoteProjsSnap,
+      openingBalancesSnap,
       accountsSnap,
     ] = await Promise.all([
       db.collection(`tenants/${params.tenantId}/ledgerEntries`).get(),
@@ -104,6 +105,7 @@ export class BillingReconciliationRepository {
       db.collection(`tenants/${params.tenantId}/payments`).get(),
       db.collection(`tenants/${params.tenantId}/paymentProjections`).get(),
       db.collection(`tenants/${params.tenantId}/creditNoteProjections`).get(),
+      db.collection(`tenants/${params.tenantId}/openingBalances`).get(),
       db.collection(`tenants/${params.tenantId}/customerBillingAccounts`).get(),
     ]);
 
@@ -371,6 +373,51 @@ export class BillingReconciliationRepository {
         });
       }
       const accountKey = String(proj.accountKey ?? '');
+      if (accountKey) {
+        traceableRemainingCreditByAccount.set(
+          accountKey,
+          safeAddMinor(
+            traceableRemainingCreditByAccount.get(accountKey) ?? 0,
+            rem
+          )
+        );
+      }
+    }
+
+    for (const doc of openingBalancesSnap.docs) {
+      const ob = doc.data() as Record<string, unknown>;
+      const branchId = String(ob.branchId ?? '');
+      const customerId = String(ob.customerId ?? '');
+      if (!matchesFilter(branchId, customerId)) {
+        continue;
+      }
+      if (ob.balanceType !== 'customer_credit') {
+        continue;
+      }
+      const amountMinor = Number(ob.amountMinor ?? 0);
+      const rem = Number(ob.remainingCreditMinor ?? 0);
+      const consumed = Number(ob.consumedMinor ?? 0);
+      const refunded = Number(ob.refundedMinor ?? 0);
+      if (
+        rem < 0 ||
+        consumed < 0 ||
+        refunded < 0 ||
+        safeAddMinor(safeAddMinor(rem, consumed), refunded) !== amountMinor
+      ) {
+        issues.push({
+          severity: 'error',
+          category: 'account_projection_mismatch',
+          resourceId: doc.id,
+          message: `Opening balance credit ${doc.id} violates credit conservation invariant`,
+          details: {
+            amountMinor,
+            remainingCreditMinor: rem,
+            consumedMinor: consumed,
+            refundedMinor: refunded,
+          },
+        });
+      }
+      const accountKey = String(ob.accountKey ?? '');
       if (accountKey) {
         traceableRemainingCreditByAccount.set(
           accountKey,

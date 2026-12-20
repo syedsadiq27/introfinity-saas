@@ -757,6 +757,47 @@ export function buildRefundJournalLines(params: {
   return lines;
 }
 
+export function buildOpeningBalanceLedgerLines(params: {
+  balanceType: 'receivable' | 'customer_credit';
+  amountMinor: number;
+}): LedgerEntryLine[] {
+  const amountMinor = assertSafeNonNegativeMinor(
+    params.amountMinor,
+    'amountMinor'
+  );
+  if (amountMinor <= 0) {
+    throw new Error('Opening balance amount must be greater than zero');
+  }
+  const lines: LedgerEntryLine[] =
+    params.balanceType === 'receivable'
+      ? [
+          {
+            account: 'RECEIVABLE',
+            direction: 'debit',
+            amountMinor,
+          },
+          {
+            account: 'OPENING_BALANCE_EQUITY',
+            direction: 'credit',
+            amountMinor,
+          },
+        ]
+      : [
+          {
+            account: 'OPENING_BALANCE_EQUITY',
+            direction: 'debit',
+            amountMinor,
+          },
+          {
+            account: 'CUSTOMER_CREDIT',
+            direction: 'credit',
+            amountMinor,
+          },
+        ];
+  assertBalancedJournalLines(lines);
+  return lines;
+}
+
 export function reconstructBalancesFromLedger(params: {
   accountKey: string;
   customerId: string;
@@ -814,6 +855,8 @@ export function reconstructBalancesFromLedger(params: {
           break;
         case 'TAX_LIABILITY':
           taxLiabilityMinor += signedCredit;
+          break;
+        case 'OPENING_BALANCE_EQUITY':
           break;
       }
     }

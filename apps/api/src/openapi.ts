@@ -47,6 +47,16 @@ import {
 } from './business/billing/billing.schemas';
 import { financialReportResponseSchema } from './business/billing/billing-reporting.schemas';
 import {
+  approveOpeningBalanceImportRequestSchema,
+  executeImportRequestSchema,
+  executeImportResponseSchema,
+  getImportJobResponseSchema,
+  listImportJobsResponseSchema,
+  validateCoreImportRequestSchema,
+  validateImportResponseSchema,
+} from './business/imports/import.schemas';
+import { validateGymImportRequestSchema } from './products/gym/gym-imports.schemas';
+import {
   createDocumentShareBodySchema,
   documentShareResponseSchema,
   listNotificationDeliveriesResponseSchema,
@@ -737,6 +747,46 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
   {
     name: 'BillingReconciliationResponse',
     schema: billingReconciliationResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ValidateCoreImportRequest',
+    schema: validateCoreImportRequestSchema,
+    io: 'input',
+  },
+  {
+    name: 'ValidateGymImportRequest',
+    schema: validateGymImportRequestSchema,
+    io: 'input',
+  },
+  {
+    name: 'ValidateImportResponse',
+    schema: validateImportResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ExecuteImportRequest',
+    schema: executeImportRequestSchema,
+    io: 'input',
+  },
+  {
+    name: 'ExecuteImportResponse',
+    schema: executeImportResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ApproveOpeningBalanceImportRequest',
+    schema: approveOpeningBalanceImportRequestSchema,
+    io: 'input',
+  },
+  {
+    name: 'ListImportJobsResponse',
+    schema: listImportJobsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'GetImportJobResponse',
+    schema: getImportJobResponseSchema,
     io: 'output',
   },
   {
@@ -1488,6 +1538,46 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
   {
     method: 'post',
     path: '/v1/tenants/{tenantId}/gym/reminders/dispatch',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/imports/validate',
+    expectsBody: true,
+    successStatus: '201',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/imports/{jobId}/execute',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/imports/{jobId}/approve',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/imports',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/imports/{jobId}',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/imports/validate',
+    expectsBody: true,
+    successStatus: '201',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/gym/imports/{jobId}/execute',
     expectsBody: true,
     successStatus: '200',
   },

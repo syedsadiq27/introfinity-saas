@@ -1,0 +1,178 @@
+export const CORE_IMPORT_TYPES = [
+  'branches',
+  'customers',
+  'historical_payments',
+  'opening_balances',
+] as const;
+
+export type CoreImportType = (typeof CORE_IMPORT_TYPES)[number];
+
+export const IMPORT_DATE_FORMATS = [
+  'YYYY-MM-DD',
+  'DD/MM/YYYY',
+  'MM/DD/YYYY',
+] as const;
+
+export type ImportDateFormat = (typeof IMPORT_DATE_FORMATS)[number];
+
+export const IMPORT_JOB_STATUSES = [
+  'validated',
+  'processing',
+  'pending_owner_approval',
+  'completed',
+] as const;
+
+export type ImportJobStatus = (typeof IMPORT_JOB_STATUSES)[number];
+
+export const IMPORT_ROW_PREVIEW_STATUSES = [
+  'ready',
+  'already_imported',
+  'failed',
+] as const;
+
+export type ImportRowPreviewStatus =
+  (typeof IMPORT_ROW_PREVIEW_STATUSES)[number];
+
+export const IMPORT_ROW_OUTCOMES = [
+  'imported',
+  'already_imported',
+  'failed',
+] as const;
+
+export type ImportRowOutcome = (typeof IMPORT_ROW_OUTCOMES)[number];
+
+export const SYSTEM_ERROR_METADATA_COLUMNS = [
+  '__import_line',
+  '__import_error_field',
+  '__import_error_code',
+  '__import_error_reason',
+] as const;
+
+export const MAX_IMPORT_ROWS = 500;
+export const MAX_IMPORT_COLUMNS = 50;
+export const MAX_IMPORT_CELL_LENGTH = 2000;
+
+export type ImportFieldError = {
+  field: string;
+  code: string;
+  message: string;
+};
+
+export type ImportSubmittedRow = {
+  sourceLineNumber: number;
+  values: Record<string, string>;
+};
+
+export type ImportOptions = {
+  dateFormat: ImportDateFormat;
+  defaultCountryCode?: string | null;
+  defaultBranchName?: string | null;
+};
+
+export type ImportColumnMapping = {
+  headers: string[];
+  mapping: Record<string, string>;
+  excludedColumns: string[];
+};
+
+export type ImportRowPreview = {
+  sourceLineNumber: number;
+  originalValues: Record<string, string>;
+  status: ImportRowPreviewStatus;
+  rowFingerprint: string | null;
+  normalized: Record<string, unknown> | null;
+  errors: ImportFieldError[];
+  warnings: string[];
+};
+
+export type ImportRowResult = {
+  sourceLineNumber: number;
+  originalValues: Record<string, string>;
+  outcome: ImportRowOutcome;
+  rowFingerprint: string | null;
+  createdIds: Record<string, string>;
+  errors: ImportFieldError[];
+  warnings: string[];
+};
+
+export type ImportSummary = {
+  totalRecords: number;
+  readyCount: number;
+  importedCount: number;
+  alreadyImportedCount: number;
+  failedCount: number;
+  warningCount: number;
+};
+
+export type ImportJobRecord = {
+  jobId: string;
+  tenantId: string;
+  importType: string;
+  fileName: string;
+  headers: string[];
+  status: ImportJobStatus;
+  options: ImportOptions;
+  summary: ImportSummary;
+  requiresOwnerApproval: boolean;
+  approvedByUid: string | null;
+  approvedAt: string | null;
+  approvalReason: string | null;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+};
+
+export type NormalizedBranchRow = {
+  name: string;
+  code: string;
+  location: string | null;
+  managerName: string | null;
+  phone: string | null;
+  timezone: string;
+  currency: string;
+  locale: string;
+};
+
+export type NormalizedCustomerRow = {
+  branchName: string;
+  branchId: string;
+  fullName: string;
+  phone: string;
+  email: string | null;
+  dateJoined: string | null;
+  notes: string | null;
+  status: 'active' | 'archived';
+};
+
+export type NormalizedHistoricalPaymentRow = {
+  branchName: string;
+  branchId: string;
+  currency: string;
+  customerPhone: string | null;
+  customerEmail: string | null;
+  customerId: string;
+  externalReference: string;
+  amountMinor: number;
+  amountPaidMinor: number;
+  method: 'cash' | 'upi' | 'card' | 'bank_transfer' | 'other';
+  paidDate: string;
+  periodStart: string | null;
+  periodEnd: string | null;
+  planName: string | null;
+  notes: string | null;
+};
+
+export type NormalizedOpeningBalanceRow = {
+  branchName: string;
+  branchId: string;
+  currency: string;
+  customerPhone: string | null;
+  customerEmail: string | null;
+  customerId: string;
+  balanceType: 'receivable' | 'customer_credit';
+  amountMinor: number;
+  asOfDate: string;
+  reference: string;
+  notes: string | null;
+};

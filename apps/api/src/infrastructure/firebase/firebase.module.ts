@@ -20,6 +20,7 @@ import { GymPlanRepository } from './gym-plan.repository';
 import { GymRemindersRepository } from './gym-reminders.repository';
 import { GymRepository } from './gym.repository';
 import { IdentityRepository } from './identity.repository';
+import { ImportRepository } from './import.repository';
 import { InvitationRepository } from './invitation.repository';
 import { NotificationRepository } from './notification.repository';
 import { PrivateStorageService } from './private-storage.service';
@@ -37,6 +38,7 @@ export class FirebaseModule {
         FirebaseService,
         PrivateStorageService,
         IdentityRepository,
+        ImportRepository,
         TenantRepository,
         AccessControlRepository,
         InvitationRepository,
@@ -68,6 +70,7 @@ export class FirebaseModule {
         FirebaseService,
         PrivateStorageService,
         IdentityRepository,
+        ImportRepository,
         TenantRepository,
         AccessControlRepository,
         InvitationRepository,

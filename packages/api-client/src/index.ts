@@ -76,7 +76,10 @@ export function unwrapApiResponse<T>(result: {
 }
 
 export function createIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
     return crypto.randomUUID();
   }
   return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -113,7 +116,9 @@ export function createApiClient(options: CreateApiClientOptions) {
       const retryHeaders = new Headers(request.headers);
       retryHeaders.set('Authorization', `Bearer ${refreshedToken}`);
       retryHeaders.set('X-Auth-Retried', '1');
-      const retried = await fetch(new Request(request, { headers: retryHeaders }));
+      const retried = await fetch(
+        new Request(request, { headers: retryHeaders })
+      );
       if (retried.status === 401) {
         options.onUnauthorized?.();
       }
@@ -220,7 +225,10 @@ export async function fetchBillingPdfBlob(params: {
   const token = await params.getAccessToken(false);
   if (!token) {
     throw normalizeApiError(401, {
-      error: { code: 'UNAUTHENTICATED', message: 'Sign in to download documents' },
+      error: {
+        code: 'UNAUTHENTICATED',
+        message: 'Sign in to download documents',
+      },
     });
   }
   const base = params.baseUrl.replace(/\/+$/, '');
@@ -275,7 +283,14 @@ export function tenantQueryKeys(tenantId: string) {
     customerGymProfile: (customerId: string) =>
       ['tenant', tenantId, 'customers', customerId, 'gym-profile'] as const,
     customerBalance: (customerId: string, filters?: Record<string, unknown>) =>
-      ['tenant', tenantId, 'billing', 'balance', customerId, filters ?? {}] as const,
+      [
+        'tenant',
+        tenantId,
+        'billing',
+        'balance',
+        customerId,
+        filters ?? {},
+      ] as const,
     gymPlans: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'gym', 'plans', filters ?? {}] as const,
     gymPlan: (planId: string) =>
@@ -283,25 +298,59 @@ export function tenantQueryKeys(tenantId: string) {
     gymMemberships: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'gym', 'memberships', filters ?? {}] as const,
     gymMembershipsSummary: (filters?: Record<string, unknown>) =>
-      ['tenant', tenantId, 'gym', 'memberships', 'summary', filters ?? {}] as const,
+      [
+        'tenant',
+        tenantId,
+        'gym',
+        'memberships',
+        'summary',
+        filters ?? {},
+      ] as const,
     gymCheckoutPreview: (payload?: Record<string, unknown>) =>
       ['tenant', tenantId, 'gym', 'checkout-preview', payload ?? {}] as const,
     gymMembership: (membershipId: string) =>
       ['tenant', tenantId, 'gym', 'memberships', membershipId] as const,
     gymMembershipHistory: (membershipId: string) =>
-      ['tenant', tenantId, 'gym', 'memberships', membershipId, 'history'] as const,
+      [
+        'tenant',
+        tenantId,
+        'gym',
+        'memberships',
+        membershipId,
+        'history',
+      ] as const,
     invoices: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'billing', 'invoices', filters ?? {}] as const,
     invoicesSummary: (filters?: Record<string, unknown>) =>
-      ['tenant', tenantId, 'billing', 'invoices', 'summary', filters ?? {}] as const,
+      [
+        'tenant',
+        tenantId,
+        'billing',
+        'invoices',
+        'summary',
+        filters ?? {},
+      ] as const,
     invoice: (invoiceId: string) =>
       ['tenant', tenantId, 'billing', 'invoices', invoiceId] as const,
     invoiceAllocations: (invoiceId: string) =>
-      ['tenant', tenantId, 'billing', 'invoices', invoiceId, 'allocations'] as const,
+      [
+        'tenant',
+        tenantId,
+        'billing',
+        'invoices',
+        invoiceId,
+        'allocations',
+      ] as const,
     payments: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'billing', 'payments', filters ?? {}] as const,
     historicalReceipts: (filters?: Record<string, unknown>) =>
-      ['tenant', tenantId, 'billing', 'historical-receipts', filters ?? {}] as const,
+      [
+        'tenant',
+        tenantId,
+        'billing',
+        'historical-receipts',
+        filters ?? {},
+      ] as const,
     payment: (paymentId: string) =>
       ['tenant', tenantId, 'billing', 'payments', paymentId] as const,
     creditNotes: (filters?: Record<string, unknown>) =>
@@ -313,15 +362,35 @@ export function tenantQueryKeys(tenantId: string) {
     reconciliation: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'billing', 'reconciliation', filters ?? {}] as const,
     financialReport: (filters?: Record<string, unknown>) =>
-      ['tenant', tenantId, 'billing', 'reports', 'financial', filters ?? {}] as const,
+      [
+        'tenant',
+        tenantId,
+        'billing',
+        'reports',
+        'financial',
+        filters ?? {},
+      ] as const,
     gymMembershipAnalytics: (filters?: Record<string, unknown>) =>
-      ['tenant', tenantId, 'gym', 'analytics', 'memberships', filters ?? {}] as const,
+      [
+        'tenant',
+        tenantId,
+        'gym',
+        'analytics',
+        'memberships',
+        filters ?? {},
+      ] as const,
     notificationSettings: () =>
       ['tenant', tenantId, 'notifications', 'settings'] as const,
     notificationTemplates: () =>
       ['tenant', tenantId, 'notifications', 'templates'] as const,
     notificationDeliveries: (filters?: Record<string, unknown>) =>
-      ['tenant', tenantId, 'notifications', 'deliveries', filters ?? {}] as const,
+      [
+        'tenant',
+        tenantId,
+        'notifications',
+        'deliveries',
+        filters ?? {},
+      ] as const,
     gymReminderQueue: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'gym', 'reminders', 'queue', filters ?? {}] as const,
     roles: () => ['tenant', tenantId, 'roles'] as const,
@@ -334,6 +403,10 @@ export function tenantQueryKeys(tenantId: string) {
     gymSettings: () => ['tenant', tenantId, 'gym-settings'] as const,
     audit: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'audit', filters ?? {}] as const,
+    imports: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'imports', filters ?? {}] as const,
+    importJob: (jobId: string) =>
+      ['tenant', tenantId, 'imports', jobId] as const,
     selfProfile: () => ['tenant', tenantId, 'self', 'profile'] as const,
     selfMemberships: () => ['tenant', tenantId, 'self', 'memberships'] as const,
     selfInvoices: () => ['tenant', tenantId, 'self', 'invoices'] as const,

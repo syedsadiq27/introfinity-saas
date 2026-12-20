@@ -18,6 +18,7 @@ import {
   Scale,
   Settings,
   ShieldCheck,
+  Upload,
   Users,
 } from 'lucide-react';
 import { ApiClientError } from '@saas/api-client';
@@ -188,6 +189,24 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
           },
         ]
       : []),
+    ...(canAny([
+      'tenant:branches:write',
+      'tenant:customers:write',
+      'tenant:payments:record',
+      'tenant:invoices:write',
+      'gym:plans:write',
+      'gym:memberships:write',
+      'tenant:audit:read',
+    ])
+      ? [
+          {
+            href: `${base}/imports`,
+            label: 'Data Import',
+            icon: <Upload className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/imports`),
+          },
+        ]
+      : []),
     ...(can('tenant:audit:read')
       ? [
           {
@@ -203,7 +222,9 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
   const sections: NavSection[] = [
     { title: 'Operations', items: operationsItems },
     ...(gymItems.length > 0 ? [{ title: 'Gym', items: gymItems }] : []),
-    ...(billingItems.length > 0 ? [{ title: 'Billing', items: billingItems }] : []),
+    ...(billingItems.length > 0
+      ? [{ title: 'Billing', items: billingItems }]
+      : []),
     ...(adminItems.length > 0
       ? [{ title: 'Administration', items: adminItems }]
       : []),
@@ -255,7 +276,12 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
 
   const topBarRight = (
     <div className="flex items-center gap-2">
-      <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
+      <Button
+        asChild
+        variant="ghost"
+        size="sm"
+        className="hidden sm:inline-flex"
+      >
         <Link href="/workspaces">
           <Building2 className="h-3.5 w-3.5" />
           Workspaces

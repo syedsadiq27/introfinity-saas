@@ -10,6 +10,7 @@ import { registerBusinessPermissions } from './business.permissions';
 import { CustomerLinksController } from './customers/customer-links.controller';
 import { CustomerSelfController } from './customers/customer-self.controller';
 import { CustomersController } from './customers/customers.controller';
+import { ImportsController } from './imports/imports.controller';
 import { NotificationsController } from './notifications/notifications.controller';
 import { SharedDocumentsController } from './notifications/shared-documents.controller';
 import { BusinessSettingsController } from './settings/business-settings.controller';
@@ -22,6 +23,7 @@ import { BusinessSettingsController } from './settings/business-settings.control
     BillingCustomerSelfInvoicesController,
     CustomersController,
     CustomerLinksController,
+    ImportsController,
     BillingInvoicesController,
     BillingPaymentsController,
     BillingCorrectionsController,

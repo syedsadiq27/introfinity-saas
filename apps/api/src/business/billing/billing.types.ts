@@ -6,6 +6,7 @@ export const LEDGER_ACCOUNTS = [
   'CASH_CLEARING',
   'CUSTOMER_CREDIT',
   'CONTRA_REVENUE',
+  'OPENING_BALANCE_EQUITY',
 ] as const;
 export type LedgerAccount = (typeof LEDGER_ACCOUNTS)[number];
 
@@ -20,6 +21,7 @@ export const LEDGER_SOURCE_TYPES = [
   'payment_reversed',
   'credit_note_issued',
   'refund_issued',
+  'opening_balance_recorded',
 ] as const;
 export type LedgerSourceType = (typeof LEDGER_SOURCE_TYPES)[number];
 
