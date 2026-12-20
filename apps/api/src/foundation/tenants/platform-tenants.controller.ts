@@ -33,6 +33,7 @@ import {
   type ProvisionTenantResponse,
   TenantRepository,
 } from '../../infrastructure/firebase/tenant.repository';
+import { getRegisteredProductKeys } from '../access-control/access-policy';
 import {
   CurrentIdentity,
   RequireFreshAuth,
@@ -46,9 +47,11 @@ import {
   NOTIFICATION_PORT,
   type NotificationPort,
 } from '../notifications/notification.port';
+import type { PlatformOverviewSummary } from './platform-overview-policy';
 import {
   lifecycleBodySchema,
   listPlatformAuditQuerySchema,
+  listSubscriptionHistoryQuerySchema,
   listTenantsQuerySchema,
   ownerInvitationBodySchema,
   provisionTenantBodySchema,
@@ -299,6 +302,100 @@ export class PlatformTenantsController {
     }
 
     return result.body;
+  }
+
+  @Get(':tenantId/owner-invitations')
+  @RequirePlatformPermission('platform:tenants:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiOperation({
+    summary: 'List owner onboarding and recovery invitations for a tenant',
+  })
+  @ApiZodResponse(
+    200,
+    'ListOwnerInvitationsResponse',
+    'Owner bootstrap and recovery invitations for the tenant'
+  )
+  @ApiStandardErrors([400, 401, 403, 404])
+  async listOwnerInvitations(
+    @Param('tenantId') rawTenantId: string
+  ): Promise<{ data: OwnerInvitationSummary[] }> {
+    const tenantId = parseOrThrow(
+      resourceIdSchema,
+      rawTenantId,
+      'Invalid tenant ID'
+    );
+    const data =
+      await this.tenantRepository.listTenantOwnerInvitations(tenantId);
+    return { data };
+  }
+
+  @Get(':tenantId/subscription-history')
+  @RequirePlatformPermission(
+    'platform:tenants:read',
+    'platform:subscriptions:write'
+  )
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiOperation({
+    summary:
+      'List subscription and product entitlement change history for a tenant',
+  })
+  @ApiZodQuery(listSubscriptionHistoryQuerySchema)
+  @ApiZodResponse(
+    200,
+    'ListAuditLogsResponse',
+    'Paginated subscription and entitlement audit entries for the tenant'
+  )
+  @ApiStandardErrors([400, 401, 403, 404])
+  async listSubscriptionHistory(
+    @Param('tenantId') rawTenantId: string,
+    @Query() rawQuery: unknown
+  ): Promise<{
+    data: AuditLogRecord[];
+    page: { nextCursor: string | null; limit: number };
+  }> {
+    const tenantId = parseOrThrow(
+      resourceIdSchema,
+      rawTenantId,
+      'Invalid tenant ID'
+    );
+    const query = parseOrThrow(listSubscriptionHistoryQuerySchema, rawQuery);
+    const result = await this.tenantRepository.listTenantSubscriptionHistory({
+      tenantId,
+      limit: query.limit,
+      cursor: query.cursor,
+    });
+    return {
+      data: result.items,
+      page: { nextCursor: result.nextCursor, limit: query.limit },
+    };
+  }
+}
+
+@ApiTags('platform-tenants')
+@ApiBearerAuth('FirebaseBearerAuth')
+@Controller('platform/overview')
+@RequirePlatformPermission('platform:tenants:read')
+export class PlatformOverviewController {
+  constructor(
+    @Inject(TenantRepository)
+    private readonly tenantRepository: TenantRepository
+  ) {}
+
+  @Get()
+  @ApiOperation({
+    summary:
+      'Get aggregate tenant counts, subscription status, upcoming expirations, and product adoption',
+  })
+  @ApiZodResponse(
+    200,
+    'PlatformOverviewResponse',
+    'Aggregate platform operational overview'
+  )
+  @ApiStandardErrors([401, 403])
+  async getOverview(): Promise<PlatformOverviewSummary> {
+    return this.tenantRepository.getPlatformOverview(
+      getRegisteredProductKeys()
+    );
   }
 }
 

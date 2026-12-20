@@ -19,21 +19,91 @@ import {
   ApiZodResponse,
 } from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
+import type { AppEnv } from '../../config/env';
+import { APP_ENV_TOKEN } from '../../infrastructure/firebase/firebase.service';
 import { IdentityRepository } from '../../infrastructure/firebase/identity.repository';
+import { getRegisteredProductKeys } from '../access-control/access-policy';
+import { formatProductKeyLabel } from '../tenants/platform-overview-policy';
 import {
   CurrentIdentity,
   RequireFreshAuth,
   RequirePlatformPermission,
 } from './auth.decorators';
 import {
+  FRESH_AUTH_WINDOW_SECONDS,
+  hasValidPlatformMfa,
+  isPlatformMfaRequired,
+} from './auth-policy';
+import {
   grantAdminBodySchema,
   listAdminsQuerySchema,
 } from './identity.schemas';
-import type {
-  AuthenticatedRequest,
-  PlatformAdminRecord,
-  VerifiedIdentity,
+import {
+  type AuthenticatedRequest,
+  PLATFORM_PERMISSION_CATALOG,
+  PLATFORM_PERMISSIONS,
+  type PlatformAdminRecord,
+  type VerifiedIdentity,
 } from './identity.types';
+
+@ApiTags('platform-admins')
+@ApiBearerAuth('FirebaseBearerAuth')
+@Controller('platform')
+@RequirePlatformPermission(...PLATFORM_PERMISSIONS)
+export class PlatformSessionController {
+  constructor(
+    @Inject(IdentityRepository)
+    private readonly identityRepository: IdentityRepository,
+    @Inject(APP_ENV_TOKEN) private readonly env: AppEnv
+  ) {}
+
+  @Get('me')
+  @ApiOperation({
+    summary:
+      'Get authenticated platform operator permissions, security state, and registered product catalog',
+  })
+  @ApiZodResponse(
+    200,
+    'PlatformMeResponse',
+    'Authenticated platform operator context and product catalog'
+  )
+  @ApiStandardErrors([401, 403])
+  async getPlatformMe(
+    @CurrentIdentity() identity: VerifiedIdentity,
+    @Req() request: AuthenticatedRequest
+  ) {
+    const profile =
+      await this.identityRepository.getOrCreateUserProfile(identity);
+    const admin = request.platformAdmin!;
+    const registeredProducts = getRegisteredProductKeys().map((key) => ({
+      key,
+      label: formatProductKeyLabel(key),
+    }));
+    const freshAuthExpiresAt = new Date(
+      (identity.authTime + FRESH_AUTH_WINDOW_SECONDS) * 1000
+    ).toISOString();
+
+    return {
+      operator: {
+        uid: identity.uid,
+        email: profile.email ?? identity.email,
+        displayName: profile.displayName,
+        status: admin.status,
+        permissions: admin.permissions,
+        mfaRequired: isPlatformMfaRequired(this.env.appEnv),
+        mfaVerified: hasValidPlatformMfa(identity),
+        authTime: identity.authTime,
+        freshAuthExpiresAt,
+      },
+      registeredProducts,
+      availablePermissions: PLATFORM_PERMISSION_CATALOG.map((entry) => ({
+        key: entry.key,
+        label: entry.label,
+        description: entry.description,
+      })),
+    };
+  }
+}
 
 @ApiTags('platform-admins')
 @ApiBearerAuth('FirebaseBearerAuth')
@@ -77,15 +147,18 @@ export class PlatformAdminsController {
   @ApiOperation({ summary: 'Grant or update platform operator permissions' })
   @ApiZodBody('GrantPlatformAdminRequest')
   @ApiZodResponse(201, 'PlatformAdminResponse', 'Platform operator record')
-  @ApiStandardErrors([400, 401, 403, 409])
+  @ApiStandardErrors([400, 401, 403, 404, 409])
   async grantAdmin(
     @CurrentIdentity() identity: VerifiedIdentity,
     @Req() request: AuthenticatedRequest,
     @Body() rawBody: unknown
   ): Promise<{ admin: PlatformAdminRecord }> {
     const input = parseOrThrow(grantAdminBodySchema, rawBody);
+    const targetUid =
+      input.uid ??
+      (await this.identityRepository.resolveUserUidByEmail(input.email!));
     const admin = await this.identityRepository.upsertPlatformAdmin({
-      uid: input.uid,
+      uid: targetUid,
       permissions: input.permissions,
       actorUid: identity.uid,
       requestId: request.requestId ?? 'unknown',

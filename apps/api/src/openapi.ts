@@ -118,6 +118,7 @@ import {
   meResponseSchema,
   platformAdminResponseSchema,
   platformAdminSchema,
+  platformMeResponseSchema,
   tenantDiscoverySchema,
   updateMeBodySchema,
   updateMeResponseSchema,
@@ -130,11 +131,13 @@ import {
   invitationResponseSchema,
   lifecycleBodySchema,
   listAuditLogsResponseSchema,
+  listOwnerInvitationsResponseSchema,
   listTenantAuditResponseSchema,
   listTenantsResponseSchema,
   ownerInvitationBodySchema,
   ownerInvitationSummarySchema,
   patchTenantSettingsBodySchema,
+  platformOverviewResponseSchema,
   platformTenantSummaryResponseSchema,
   provisionTenantBodySchema,
   provisionTenantResponseSchema,
@@ -220,6 +223,21 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
   {
     name: 'PlatformAdminResponse',
     schema: platformAdminResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'PlatformMeResponse',
+    schema: platformMeResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'PlatformOverviewResponse',
+    schema: platformOverviewResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListOwnerInvitationsResponse',
+    schema: listOwnerInvitationsResponseSchema,
     io: 'output',
   },
   { name: 'TenantScope', schema: tenantScopeSchema, io: 'output' },
@@ -855,6 +873,8 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     expectsBody: true,
     successStatus: '200',
   },
+  { method: 'get', path: '/v1/platform/me', successStatus: '200' },
+  { method: 'get', path: '/v1/platform/overview', successStatus: '200' },
   { method: 'get', path: '/v1/platform/admins', successStatus: '200' },
   {
     method: 'post',
@@ -874,6 +894,16 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
   {
     method: 'get',
     path: '/v1/platform/tenants/{tenantId}',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/platform/tenants/{tenantId}/owner-invitations',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/platform/tenants/{tenantId}/subscription-history',
     successStatus: '200',
   },
   {

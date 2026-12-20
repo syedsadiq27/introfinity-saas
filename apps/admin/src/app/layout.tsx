@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
+import { AdminAuthProvider } from '@/providers/admin-auth-provider';
 import './globals.css';
 
 const geistSans = Geist({
@@ -13,8 +14,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Platform Admin — Gym Operations SaaS',
-  description: 'Platform tenant provisioning, subscriptions, and audit console.',
+  title: 'Platform Admin — Control Plane',
+  description:
+    'Isolated platform control plane for tenant onboarding, lifecycle, manual subscriptions, operator governance, and audit history.',
 };
 
 export default function AdminRootLayout({
@@ -27,7 +29,9 @@ export default function AdminRootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full font-sans">{children}</body>
+      <body className="min-h-full font-sans">
+        <AdminAuthProvider>{children}</AdminAuthProvider>
+      </body>
     </html>
   );
 }

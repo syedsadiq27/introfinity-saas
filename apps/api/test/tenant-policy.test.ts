@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ServiceUnavailableException } from '@nestjs/common';
 import {
+  computePlatformOverview,
+  formatProductKeyLabel,
+} from '../src/foundation/tenants/platform-overview-policy';
+import {
   FOUNDATION_TENANT_PERMISSIONS,
   OWNER_ROLE_ID,
   type SubscriptionStatus,
@@ -543,4 +547,101 @@ test('LocalNotificationAdapter fails closed in staging and production', async ()
       }),
     (err: unknown) => err instanceof ServiceUnavailableException
   );
+});
+
+test('computePlatformOverview aggregates tenant statuses, subscriptions, upcoming expirations, and product-independent adoption', () => {
+  const now = new Date('2026-12-20T00:00:00.000Z');
+  const summary = computePlatformOverview({
+    now,
+    registeredProductKeys: ['alpha_suite', 'beta_tools'],
+    entries: [
+      {
+        tenant: { ...BASE_TENANT, tenantId: 't-1', status: 'active' },
+        subscription: {
+          subscriptionId: 'current',
+          tenantId: 't-1',
+          planCode: 'pro',
+          status: 'active',
+          enabledProducts: ['alpha_suite'],
+          effectiveFrom: '2026-01-01T00:00:00.000Z',
+          effectiveUntil: '2026-12-28T00:00:00.000Z',
+          updatedByUid: 'admin-1',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      },
+      {
+        tenant: {
+          ...BASE_TENANT,
+          tenantId: 't-2',
+          name: 'Pending Org',
+          slug: 'pending-org',
+          status: 'pending',
+        },
+        subscription: {
+          subscriptionId: 'current',
+          tenantId: 't-2',
+          planCode: 'starter',
+          status: 'trial',
+          enabledProducts: ['alpha_suite', 'beta_tools'],
+          effectiveFrom: '2026-12-01T00:00:00.000Z',
+          effectiveUntil: '2027-03-01T00:00:00.000Z',
+          updatedByUid: 'admin-1',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      },
+      {
+        tenant: {
+          ...BASE_TENANT,
+          tenantId: 't-3',
+          name: 'Archived Org',
+          slug: 'archived-org',
+          status: 'archived',
+        },
+        subscription: {
+          subscriptionId: 'current',
+          tenantId: 't-3',
+          planCode: 'starter',
+          status: 'canceled',
+          enabledProducts: ['alpha_suite'],
+          effectiveFrom: '2025-01-01T00:00:00.000Z',
+          effectiveUntil: '2026-12-21T00:00:00.000Z',
+          updatedByUid: 'admin-1',
+          updatedAt: '2025-01-01T00:00:00.000Z',
+        },
+      },
+    ],
+  });
+
+  assert.deepEqual(summary.tenantCounts, {
+    total: 3,
+    active: 1,
+    pending: 1,
+    suspended: 0,
+    archived: 1,
+  });
+  assert.deepEqual(summary.subscriptionCounts, {
+    trial: 1,
+    active: 1,
+    past_due: 0,
+    suspended: 0,
+    canceled: 1,
+    missing: 0,
+  });
+  assert.equal(summary.upcomingExpirations.length, 1);
+  assert.equal(summary.upcomingExpirations[0]?.tenantId, 't-1');
+  assert.equal(summary.upcomingExpirations[0]?.daysRemaining, 8);
+  assert.deepEqual(summary.productAdoption, [
+    {
+      productKey: 'alpha_suite',
+      label: formatProductKeyLabel('alpha_suite'),
+      enabledTenantCount: 2,
+      activeTenantCount: 1,
+    },
+    {
+      productKey: 'beta_tools',
+      label: formatProductKeyLabel('beta_tools'),
+      enabledTenantCount: 1,
+      activeTenantCount: 0,
+    },
+  ]);
 });

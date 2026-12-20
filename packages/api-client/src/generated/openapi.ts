@@ -56,6 +56,23 @@ export interface paths {
         patch: operations["MeController_updateMe"];
         trace?: never;
     };
+    "/v1/platform/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get authenticated platform operator permissions, security state, and registered product catalog */
+        get: operations["PlatformSessionController_getPlatformMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/platform/admins": {
         parameters: {
             query?: never;
@@ -86,6 +103,23 @@ export interface paths {
         post?: never;
         /** Revoke platform operator permissions */
         delete: operations["PlatformAdminsController_revokeAdmin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get aggregate tenant counts, subscription status, upcoming expirations, and product adoption */
+        get: operations["PlatformOverviewController_getOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -171,6 +205,40 @@ export interface paths {
         put?: never;
         /** Re-issue owner bootstrap or audited owner recovery invitation */
         post: operations["PlatformTenantsController_issueOwnerInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/tenants/{tenantId}/owner-invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List owner onboarding and recovery invitations for a tenant */
+        get: operations["PlatformTenantsController_listOwnerInvitations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/tenants/{tenantId}/subscription-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List subscription and product entitlement change history for a tenant */
+        get: operations["PlatformTenantsController_listSubscriptionHistory"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1657,6 +1725,8 @@ export interface components {
         };
         PlatformAdminRecord: {
             uid: string;
+            email?: string | null;
+            displayName?: string | null;
             permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read")[];
             /** @enum {string} */
             status: "active" | "revoked";
@@ -1706,6 +1776,8 @@ export interface components {
         ListPlatformAdminsResponse: {
             data: {
                 uid: string;
+                email?: string | null;
+                displayName?: string | null;
                 permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read")[];
                 /** @enum {string} */
                 status: "active" | "revoked";
@@ -1719,12 +1791,16 @@ export interface components {
             };
         };
         GrantPlatformAdminRequest: {
-            uid: string;
+            uid?: string;
+            /** Format: email */
+            email?: string;
             permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read")[];
         };
         PlatformAdminResponse: {
             admin: {
                 uid: string;
+                email?: string | null;
+                displayName?: string | null;
                 permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read")[];
                 /** @enum {string} */
                 status: "active" | "revoked";
@@ -1732,6 +1808,88 @@ export interface components {
                 createdAt: string;
                 updatedAt: string;
             };
+        };
+        PlatformMeResponse: {
+            operator: {
+                uid: string;
+                email: string | null;
+                displayName: string | null;
+                /** @enum {string} */
+                status: "active" | "revoked";
+                permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read")[];
+                mfaRequired: boolean;
+                mfaVerified: boolean;
+                authTime: number;
+                freshAuthExpiresAt: string;
+            };
+            registeredProducts: {
+                key: string;
+                label: string;
+            }[];
+            availablePermissions: {
+                /** @enum {string} */
+                key: "platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read";
+                label: string;
+                description: string;
+            }[];
+        };
+        PlatformOverviewResponse: {
+            generatedAt: string;
+            tenantCounts: {
+                total: number;
+                active: number;
+                pending: number;
+                suspended: number;
+                archived: number;
+            };
+            subscriptionCounts: {
+                trial: number;
+                active: number;
+                past_due: number;
+                suspended: number;
+                canceled: number;
+                missing: number;
+            };
+            upcomingExpirations: {
+                tenantId: string;
+                tenantName: string;
+                tenantSlug: string;
+                /** @enum {string} */
+                tenantStatus: "pending" | "active" | "suspended" | "archived";
+                planCode: string;
+                /** @enum {string} */
+                subscriptionStatus: "trial" | "active" | "past_due" | "suspended" | "canceled";
+                effectiveUntil: string;
+                daysRemaining: number;
+            }[];
+            productAdoption: {
+                productKey: string;
+                label: string;
+                enabledTenantCount: number;
+                activeTenantCount: number;
+            }[];
+        };
+        ListOwnerInvitationsResponse: {
+            data: {
+                invitationId: string;
+                tenantId: string;
+                /** @enum {string} */
+                kind: "owner_bootstrap" | "owner_recovery" | "staff" | "ownership_transfer";
+                recipientEmail: string;
+                roleId: string;
+                scope?: {
+                    /** @enum {string} */
+                    type: "tenant";
+                } | {
+                    /** @enum {string} */
+                    type: "branches";
+                    branchIds: string[];
+                };
+                /** @enum {string} */
+                status: "pending" | "accepted" | "revoked" | "expired";
+                expiresAt: string;
+                createdAt: string;
+            }[];
         };
         TenantScope: {
             /** @enum {string} */
@@ -5137,6 +5295,47 @@ export interface operations {
             };
         };
     };
+    PlatformSessionController_getPlatformMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authenticated platform operator context and product catalog */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformMeResponse"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
     PlatformAdminsController_listAdmins: {
         parameters: {
             query?: {
@@ -5244,6 +5443,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorEnvelope"];
                 };
             };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
             /** @description Conflict or idempotency payload mismatch */
             409: {
                 headers: {
@@ -5330,10 +5539,52 @@ export interface operations {
             };
         };
     };
+    PlatformOverviewController_getOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aggregate platform operational overview */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformOverviewResponse"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
     PlatformTenantsController_listTenants: {
         parameters: {
             query?: {
                 status?: "pending" | "active" | "suspended" | "archived";
+                search?: string;
                 limit?: number;
                 cursor?: string;
             };
@@ -5744,10 +5995,146 @@ export interface operations {
             };
         };
     };
+    PlatformTenantsController_listOwnerInvitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Owner bootstrap and recovery invitations for the tenant */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListOwnerInvitationsResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformTenantsController_listSubscriptionHistory: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated subscription and entitlement audit entries for the tenant */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListAuditLogsResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
     PlatformAuditController_listAuditLogs: {
         parameters: {
             query?: {
                 tenantId?: string;
+                actorUid?: string;
+                action?: string;
+                from?: string;
+                to?: string;
+                search?: string;
                 limit?: number;
                 cursor?: string;
             };

@@ -12,6 +12,57 @@ export const PLATFORM_PERMISSIONS = [
 
 export type PlatformPermission = (typeof PLATFORM_PERMISSIONS)[number];
 
+export type PlatformPermissionCatalogEntry = {
+  key: PlatformPermission;
+  label: string;
+  description: string;
+};
+
+export const PLATFORM_PERMISSION_CATALOG: readonly PlatformPermissionCatalogEntry[] =
+  Object.freeze([
+    {
+      key: 'platform:tenants:read',
+      label: 'View Tenants & Subscriptions',
+      description:
+        'Browse tenant directory, status overview, subscriptions, and owner invitations',
+    },
+    {
+      key: 'platform:tenants:create',
+      label: 'Onboard Tenants',
+      description:
+        'Create new tenants and reissue initial owner onboarding invitations',
+    },
+    {
+      key: 'platform:tenants:lifecycle',
+      label: 'Manage Tenant Lifecycle',
+      description: 'Suspend, reactivate, and archive tenants with audit reason',
+    },
+    {
+      key: 'platform:tenants:recover_owner',
+      label: 'Owner Account Recovery',
+      description:
+        'Issue audited owner recovery invitations with verification evidence',
+    },
+    {
+      key: 'platform:subscriptions:write',
+      label: 'Manage Subscriptions & Products',
+      description:
+        'Update subscription plans, validity dates, and enabled product modules',
+    },
+    {
+      key: 'platform:admins:manage',
+      label: 'Manage Platform Operators',
+      description:
+        'Grant, update, and revoke platform operator access with last-manager protection',
+    },
+    {
+      key: 'platform:audit:read',
+      label: 'View Platform Audit History',
+      description:
+        'Search and inspect redacted administrative activity across the platform',
+    },
+  ]);
+
 export type VerifiedIdentity = {
   uid: string;
   email: string | null;
@@ -44,6 +95,8 @@ export type TenantDiscoveryRecord = {
 
 export type PlatformAdminRecord = {
   uid: string;
+  email?: string | null;
+  displayName?: string | null;
   permissions: PlatformPermission[];
   status: 'active' | 'revoked';
   grantedByUid: string;

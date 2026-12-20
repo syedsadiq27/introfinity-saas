@@ -342,8 +342,24 @@ export function tenantQueryKeys(tenantId: string) {
 
 export const platformQueryKeys = {
   all: ['platform'] as const,
+  me: () => ['platform', 'me'] as const,
+  overview: () => ['platform', 'overview'] as const,
   tenants: (filters?: Record<string, unknown>) =>
     ['platform', 'tenants', filters ?? {}] as const,
+  tenant: (tenantId: string) => ['platform', 'tenants', tenantId] as const,
+  tenantOwnerInvitations: (tenantId: string) =>
+    ['platform', 'tenants', tenantId, 'owner-invitations'] as const,
+  tenantSubscriptionHistory: (
+    tenantId: string,
+    filters?: Record<string, unknown>
+  ) =>
+    [
+      'platform',
+      'tenants',
+      tenantId,
+      'subscription-history',
+      filters ?? {},
+    ] as const,
   admins: (filters?: Record<string, unknown>) =>
     ['platform', 'admins', filters ?? {}] as const,
   audit: (filters?: Record<string, unknown>) =>

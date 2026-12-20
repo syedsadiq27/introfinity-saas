@@ -34,11 +34,40 @@ export const tenantDiscoverySchema = z.object({
 
 export const platformAdminSchema = z.object({
   uid: z.string(),
+  email: z.string().nullable().optional(),
+  displayName: z.string().nullable().optional(),
   permissions: z.array(z.enum(PLATFORM_PERMISSIONS)),
   status: z.enum(['active', 'revoked']),
   grantedByUid: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
+});
+
+export const platformMeResponseSchema = z.object({
+  operator: z.object({
+    uid: z.string(),
+    email: z.string().nullable(),
+    displayName: z.string().nullable(),
+    status: z.enum(['active', 'revoked']),
+    permissions: z.array(z.enum(PLATFORM_PERMISSIONS)),
+    mfaRequired: z.boolean(),
+    mfaVerified: z.boolean(),
+    authTime: z.number().int(),
+    freshAuthExpiresAt: z.string(),
+  }),
+  registeredProducts: z.array(
+    z.object({
+      key: z.string(),
+      label: z.string(),
+    })
+  ),
+  availablePermissions: z.array(
+    z.object({
+      key: z.enum(PLATFORM_PERMISSIONS),
+      label: z.string(),
+      description: z.string(),
+    })
+  ),
 });
 
 export const meResponseSchema = z.object({
@@ -67,10 +96,14 @@ export const listAdminsResponseSchema = z.object({
 
 export const grantAdminBodySchema = z
   .object({
-    uid: resourceIdSchema,
+    uid: resourceIdSchema.optional(),
+    email: z.string().trim().email().max(254).optional(),
     permissions: z.array(z.enum(PLATFORM_PERMISSIONS)).min(1),
   })
-  .strict();
+  .strict()
+  .refine((value) => Boolean(value.uid || value.email), {
+    message: 'Either uid or email must be provided',
+  });
 
 export const platformAdminResponseSchema = z.object({
   admin: platformAdminSchema,

@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
+  BadRequestException,
   ConflictException,
   Inject,
   Injectable,
@@ -8,6 +9,11 @@ import {
 import { Timestamp } from 'firebase-admin/firestore';
 import type { CustomerLinkRecord } from '../../foundation/access-control/access-policy';
 import type { InvitationNotification } from '../../foundation/notifications/notification.port';
+import {
+  computePlatformOverview,
+  type PlatformOverviewSummary,
+  type PlatformOverviewTenantInput,
+} from '../../foundation/tenants/platform-overview-policy';
 import {
   type AuditLogRecord,
   FOUNDATION_TENANT_PERMISSIONS,
@@ -34,12 +40,14 @@ import {
   IDEMPOTENCY_TTL_MS,
   isActiveIdempotencyRecord,
   mapAuditLog,
+  mapInvitationSummary,
   mapMembership,
   mapProductEntitlementVersions,
   mapRole,
   mapSettings,
   mapSubscription,
   mapTenant,
+  paginateFilteredFirestoreQuery,
   paginateFirestoreQuery,
   revalidatePlatformActorInTransaction,
   revalidateTenantActorInTransaction,
@@ -310,6 +318,7 @@ export class TenantRepository {
 
   async listTenants(params: {
     status?: TenantStatus;
+    search?: string;
     limit: number;
     cursor?: string;
   }): Promise<{ items: TenantRecord[]; nextCursor: string | null }> {
@@ -320,6 +329,25 @@ export class TenantRepository {
     }
     query = query.orderBy('createdAt', 'desc');
 
+    const normalizedSearch = params.search?.trim().toLowerCase() ?? '';
+    if (normalizedSearch.length > 0) {
+      return paginateFilteredFirestoreQuery({
+        firestore: this.firebase.firestore,
+        baseQuery: query,
+        collectionPath: 'tenants',
+        limit: params.limit,
+        cursor: params.cursor,
+        mapDoc: mapTenant,
+        isAuthorized: (tenant) =>
+          !params.status || tenant.status === params.status,
+        matchesFilter: (tenant) =>
+          tenant.name.toLowerCase().includes(normalizedSearch) ||
+          tenant.slug.toLowerCase().includes(normalizedSearch) ||
+          tenant.tenantId.toLowerCase().includes(normalizedSearch),
+        getItemId: (tenant) => tenant.tenantId,
+      });
+    }
+
     return paginateFirestoreQuery({
       firestore: this.firebase.firestore,
       query,
@@ -329,6 +357,129 @@ export class TenantRepository {
       validateCursor: (snap) =>
         !params.status || snap.get('status') === params.status,
       mapDoc: mapTenant,
+    });
+  }
+
+  async getPlatformOverview(
+    registeredProductKeys: readonly string[]
+  ): Promise<PlatformOverviewSummary> {
+    const tenantsSnap = await this.firebase.firestore
+      .collection('tenants')
+      .orderBy('createdAt', 'desc')
+      .get();
+
+    const tenants = tenantsSnap.docs.map((doc) =>
+      mapTenant(doc.id, doc.data() as Record<string, unknown>)
+    );
+    const subByTenantId = new Map<string, TenantSubscriptionRecord | null>();
+
+    const chunkSize = 200;
+    for (let i = 0; i < tenants.length; i += chunkSize) {
+      const slice = tenants.slice(i, i + chunkSize);
+      const refs = slice.map((tenant) =>
+        this.firebase.firestore.doc(
+          `tenants/${tenant.tenantId}/subscriptions/current`
+        )
+      );
+      const snaps =
+        refs.length > 0 ? await this.firebase.firestore.getAll(...refs) : [];
+      for (let idx = 0; idx < slice.length; idx++) {
+        const tenant = slice[idx]!;
+        const snap = snaps[idx];
+        subByTenantId.set(
+          tenant.tenantId,
+          snap?.exists
+            ? mapSubscription(
+                tenant.tenantId,
+                snap.data() as Record<string, unknown>
+              )
+            : null
+        );
+      }
+    }
+
+    const entries: PlatformOverviewTenantInput[] = tenants.map((tenant) => ({
+      tenant,
+      subscription: subByTenantId.get(tenant.tenantId) ?? null,
+    }));
+
+    return computePlatformOverview({
+      entries,
+      registeredProductKeys,
+    });
+  }
+
+  async listTenantOwnerInvitations(
+    tenantId: string
+  ): Promise<OwnerInvitationSummary[]> {
+    const tenantSnap = await this.firebase.firestore
+      .doc(`tenants/${tenantId}`)
+      .get();
+    if (!tenantSnap.exists) {
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Tenant not found',
+      });
+    }
+
+    const snap = await this.firebase.firestore
+      .collection(`tenants/${tenantId}/invitations`)
+      .orderBy('createdAt', 'desc')
+      .limit(100)
+      .get();
+
+    const results: OwnerInvitationSummary[] = [];
+    for (const doc of snap.docs) {
+      const mapped = mapInvitationSummary(
+        tenantId,
+        doc.id,
+        doc.data() as Record<string, unknown>
+      );
+      if (
+        mapped.kind === 'owner_bootstrap' ||
+        mapped.kind === 'owner_recovery'
+      ) {
+        results.push(mapped);
+        if (results.length >= 50) {
+          break;
+        }
+      }
+    }
+    return results;
+  }
+
+  async listTenantSubscriptionHistory(params: {
+    tenantId: string;
+    limit: number;
+    cursor?: string;
+  }): Promise<{ items: AuditLogRecord[]; nextCursor: string | null }> {
+    const tenantSnap = await this.firebase.firestore
+      .doc(`tenants/${params.tenantId}`)
+      .get();
+    if (!tenantSnap.exists) {
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Tenant not found',
+      });
+    }
+
+    const baseQuery = this.firebase.firestore
+      .collection('platformAuditLogs')
+      .where('tenantId', '==', params.tenantId)
+      .orderBy('createdAt', 'desc');
+
+    return paginateFilteredFirestoreQuery({
+      firestore: this.firebase.firestore,
+      baseQuery,
+      collectionPath: 'platformAuditLogs',
+      limit: params.limit,
+      cursor: params.cursor,
+      mapDoc: mapAuditLog,
+      isAuthorized: (log) => log.tenantId === params.tenantId,
+      matchesFilter: (log) =>
+        log.action === 'subscription.updated' ||
+        log.action === 'tenant.provisioned',
+      getItemId: (log) => log.eventId,
     });
   }
 
@@ -817,15 +968,111 @@ export class TenantRepository {
 
   async listPlatformAuditLogs(params: {
     tenantId?: string;
+    actorUid?: string;
+    action?: string;
+    from?: string;
+    to?: string;
+    search?: string;
     limit: number;
     cursor?: string;
   }): Promise<{ items: AuditLogRecord[]; nextCursor: string | null }> {
+    let fromMs: number | null = null;
+    if (params.from) {
+      const normalizedFrom = /^\d{4}-\d{2}-\d{2}$/.test(params.from)
+        ? `${params.from}T00:00:00.000Z`
+        : params.from;
+      const parsed = Date.parse(normalizedFrom);
+      if (!Number.isFinite(parsed)) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid from date filter',
+        });
+      }
+      fromMs = parsed;
+    }
+
+    let toMs: number | null = null;
+    if (params.to) {
+      const normalizedTo = /^\d{4}-\d{2}-\d{2}$/.test(params.to)
+        ? `${params.to}T23:59:59.999Z`
+        : params.to;
+      const parsed = Date.parse(normalizedTo);
+      if (!Number.isFinite(parsed)) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid to date filter',
+        });
+      }
+      toMs = parsed;
+    }
+
+    if (fromMs !== null && toMs !== null && fromMs > toMs) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'from date must not be after to date',
+      });
+    }
+
     let query = this.firebase.firestore.collection('platformAuditLogs') as
       FirebaseFirestore.CollectionReference | FirebaseFirestore.Query;
     if (params.tenantId) {
       query = query.where('tenantId', '==', params.tenantId);
     }
     query = query.orderBy('createdAt', 'desc');
+
+    const normalizedSearch = params.search?.trim().toLowerCase() ?? '';
+    const hasExtraFilters = Boolean(
+      params.actorUid ||
+      params.action ||
+      fromMs !== null ||
+      toMs !== null ||
+      normalizedSearch.length > 0
+    );
+
+    if (hasExtraFilters) {
+      return paginateFilteredFirestoreQuery({
+        firestore: this.firebase.firestore,
+        baseQuery: query,
+        collectionPath: 'platformAuditLogs',
+        limit: params.limit,
+        cursor: params.cursor,
+        mapDoc: mapAuditLog,
+        isAuthorized: (log) =>
+          !params.tenantId || log.tenantId === params.tenantId,
+        matchesFilter: (log) => {
+          if (params.actorUid && log.actorUid !== params.actorUid) {
+            return false;
+          }
+          if (params.action && log.action !== params.action) {
+            return false;
+          }
+          const createdMs = Date.parse(log.createdAt);
+          if (fromMs !== null && createdMs < fromMs) {
+            return false;
+          }
+          if (toMs !== null && createdMs > toMs) {
+            return false;
+          }
+          if (normalizedSearch.length > 0) {
+            const haystack = [
+              log.action,
+              log.actorUid,
+              log.targetType,
+              log.targetId,
+              log.tenantId ?? '',
+              log.requestId,
+            ]
+              .join(' ')
+              .toLowerCase();
+            if (!haystack.includes(normalizedSearch)) {
+              return false;
+            }
+          }
+          return true;
+        },
+        getItemId: (log) => log.eventId,
+      });
+    }
 
     return paginateFirestoreQuery({
       firestore: this.firebase.firestore,

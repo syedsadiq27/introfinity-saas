@@ -195,6 +195,78 @@ export class IdentityRepository {
     return mapPlatformAdmin(uid, snap.data() as Record<string, unknown>);
   }
 
+  async resolveUserUidByEmail(email: string): Promise<string> {
+    const normalized = email.trim().toLowerCase();
+    try {
+      const userRecord = await this.firebase.auth.getUserByEmail(normalized);
+      return userRecord.uid;
+    } catch {
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'No existing account found for that email address',
+      });
+    }
+  }
+
+  private async enrichPlatformAdmins(
+    admins: PlatformAdminRecord[]
+  ): Promise<PlatformAdminRecord[]> {
+    if (admins.length === 0) {
+      return [];
+    }
+    const refs = admins.map((a) =>
+      this.firebase.firestore.doc(`users/${a.uid}`)
+    );
+    const snaps = await this.firebase.firestore.getAll(...refs);
+    const byUid = new Map<
+      string,
+      { email: string | null; displayName: string | null }
+    >();
+    const missingAuthUids: string[] = [];
+
+    for (let idx = 0; idx < admins.length; idx++) {
+      const uid = admins[idx]!.uid;
+      const snap = snaps[idx];
+      if (snap?.exists) {
+        const data = snap.data() as Record<string, unknown>;
+        byUid.set(uid, {
+          email: typeof data.email === 'string' ? data.email : null,
+          displayName:
+            typeof data.displayName === 'string' ? data.displayName : null,
+        });
+      } else {
+        missingAuthUids.push(uid);
+      }
+    }
+
+    if (missingAuthUids.length > 0) {
+      try {
+        const authLookup = await this.firebase.auth.getUsers(
+          missingAuthUids.map((uid) => ({ uid }))
+        );
+        for (const u of authLookup.users) {
+          byUid.set(u.uid, {
+            email: u.email ?? null,
+            displayName: u.displayName ?? null,
+          });
+        }
+      } catch {
+        for (const uid of missingAuthUids) {
+          byUid.set(uid, { email: null, displayName: null });
+        }
+      }
+    }
+
+    return admins.map((admin) => {
+      const meta = byUid.get(admin.uid);
+      return {
+        ...admin,
+        email: meta?.email ?? null,
+        displayName: meta?.displayName ?? null,
+      };
+    });
+  }
+
   async listPlatformAdmins(
     limit: number,
     cursor?: string
@@ -202,7 +274,7 @@ export class IdentityRepository {
     const query = this.firebase.firestore
       .collection('platformAdmins')
       .orderBy('__name__', 'asc');
-    return paginateFirestoreQuery({
+    const result = await paginateFirestoreQuery({
       firestore: this.firebase.firestore,
       query,
       collectionPath: 'platformAdmins',
@@ -210,6 +282,11 @@ export class IdentityRepository {
       cursor,
       mapDoc: mapPlatformAdmin,
     });
+    const enriched = await this.enrichPlatformAdmins(result.items);
+    return {
+      items: enriched,
+      nextCursor: result.nextCursor,
+    };
   }
 
   async upsertPlatformAdmin(input: {

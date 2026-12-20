@@ -148,6 +148,7 @@ export const auditLogRecordSchema = z.object({
 
 export const listTenantsQuerySchema = z.object({
   status: z.enum(TENANT_STATUSES).optional(),
+  search: z.string().trim().min(1).max(120).optional(),
   ...cursorPaginationQueryShape,
 });
 
@@ -227,7 +228,59 @@ export const invitationResponseSchema = z.object({
 
 export const listPlatformAuditQuerySchema = z.object({
   tenantId: z.string().trim().min(1).max(128).optional(),
+  actorUid: z.string().trim().min(1).max(128).optional(),
+  action: z.string().trim().min(1).max(128).optional(),
+  from: z.string().trim().min(10).max(40).optional(),
+  to: z.string().trim().min(10).max(40).optional(),
+  search: z.string().trim().min(1).max(120).optional(),
   ...cursorPaginationQueryShape,
+});
+
+export const listSubscriptionHistoryQuerySchema = z.object({
+  ...cursorPaginationQueryShape,
+});
+
+export const listOwnerInvitationsResponseSchema = z.object({
+  data: z.array(ownerInvitationSummarySchema),
+});
+
+export const platformOverviewResponseSchema = z.object({
+  generatedAt: z.string(),
+  tenantCounts: z.object({
+    total: z.number().int().min(0),
+    active: z.number().int().min(0),
+    pending: z.number().int().min(0),
+    suspended: z.number().int().min(0),
+    archived: z.number().int().min(0),
+  }),
+  subscriptionCounts: z.object({
+    trial: z.number().int().min(0),
+    active: z.number().int().min(0),
+    past_due: z.number().int().min(0),
+    suspended: z.number().int().min(0),
+    canceled: z.number().int().min(0),
+    missing: z.number().int().min(0),
+  }),
+  upcomingExpirations: z.array(
+    z.object({
+      tenantId: z.string(),
+      tenantName: z.string(),
+      tenantSlug: z.string(),
+      tenantStatus: z.enum(TENANT_STATUSES),
+      planCode: z.string(),
+      subscriptionStatus: z.enum(SUBSCRIPTION_STATUSES),
+      effectiveUntil: z.string(),
+      daysRemaining: z.number().int(),
+    })
+  ),
+  productAdoption: z.array(
+    z.object({
+      productKey: z.string(),
+      label: z.string(),
+      enabledTenantCount: z.number().int().min(0),
+      activeTenantCount: z.number().int().min(0),
+    })
+  ),
 });
 
 export const listAuditLogsResponseSchema = z.object({

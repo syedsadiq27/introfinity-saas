@@ -3,11 +3,18 @@
 @source '../../../../packages/ui/src';
 
 :root {
+  --surface-canvas: #f6f7fb;
+  --surface-card: #ffffff;
+  --surface-subtle: #eef1f7;
+  --border-hairline: #dde2ec;
+  --ink-primary: #0f172a;
+  --ink-secondary: #334155;
+  --ink-muted: #64748b;
   --brand-primary: #1e293b;
   --brand-primary-hover: #0f172a;
-  --brand-soft: #f1f5f9;
-  --brand-soft-border: #cbd5e1;
-  --brand-ring: #475569;
+  --brand-soft: #e8edf8;
+  --brand-soft-border: #c5d0e6;
+  --brand-ring: #334155;
 }
 
 @theme inline {
