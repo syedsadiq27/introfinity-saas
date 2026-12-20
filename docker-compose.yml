@@ -62,6 +62,8 @@ services:
     command: pnpm --filter @saas/website exec next dev --hostname 0.0.0.0 --port 3000
     environment:
       NEXT_PUBLIC_PORTAL_URL: http://localhost:3002
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:3001
+      INTERNAL_API_BASE_URL: http://firebase-emulator:3001
 
   portal:
     build:

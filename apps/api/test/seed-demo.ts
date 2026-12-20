@@ -284,6 +284,152 @@ export async function seedDemoData(): Promise<void> {
     },
     'demo-enroll-yusuf'
   );
+
+  await api('PUT', `/v1/tenants/${TENANT_ID}/website`, ownerToken, {
+    customDomain: 'alpha-athletics.example.com',
+    branding: {
+      displayName: 'Alpha Athletics',
+      tagline: 'Strength, conditioning, and coached training across Dubai',
+      description:
+        'Alpha Athletics pairs competition-grade lifting floors with structured small-group coaching and recovery amenities across Downtown and Dubai Marina.',
+      primaryColor: '#0f172a',
+      accentColor: '#059669',
+    },
+    contact: {
+      showEmail: true,
+      email: 'frontdesk@alpha-athletics.example',
+      showPhone: true,
+      phone: '+971 4 555 0100',
+      showWhatsapp: true,
+      whatsappNumber: '+971 50 555 0199',
+      showAddress: true,
+      address: 'Downtown Boulevard Tower 2, Dubai, UAE',
+      inquiryCtaLabel: 'Book a Free Gym Tour',
+    },
+    visibility: {
+      showBranches: true,
+      showBranchPhone: true,
+      showBranchHours: true,
+      showPricing: true,
+      showInquiryForm: true,
+    },
+    seo: {
+      metaTitle: 'Alpha Athletics — Strength & Conditioning Gyms in Dubai',
+      metaDescription:
+        'Explore Alpha Athletics branches in Downtown Dubai and Dubai Marina. View membership plans, facilities, hours, and book a trial visit.',
+    },
+    highlights: [
+      {
+        title: 'Competition-Grade Free Weights',
+        description:
+          'Calibrated Olympic platforms, Eleiko bars, and dedicated turf lanes in every branch.',
+      },
+      {
+        title: 'Certified Performance Coaches',
+        description:
+          'Structured strength cycles, mobility clinics, and 1-on-1 personal training.',
+      },
+      {
+        title: 'Flexible Multi-Branch Plans',
+        description:
+          'Transparent monthly and quarterly memberships with clear renewal reminders.',
+      },
+    ],
+    branchOverrides: {
+      [downtownId]: {
+        visible: true,
+        publicDescription:
+          'Our 14,000 sq ft flagship club with Olympic lifting platforms, recovery sauna, and member lounge.',
+        businessHours: 'Mon–Sat 5:30 AM – 11:00 PM · Sun 7:00 AM – 9:00 PM',
+        publicPhone: '+971 4 555 0100',
+        publicAddress: 'Downtown Boulevard Tower 2, Dubai',
+        mapUrl: 'https://maps.google.com/?q=Downtown+Dubai',
+      },
+      [marinaId]: {
+        visible: true,
+        publicDescription:
+          'Waterfront functional training studio specializing in strength conditioning and morning group classes.',
+        businessHours: 'Mon–Sat 6:00 AM – 10:00 PM · Sun 8:00 AM – 8:00 PM',
+        publicPhone: '+971 4 555 0200',
+        publicAddress: 'Marina Walk Promenade, Dubai',
+        mapUrl: 'https://maps.google.com/?q=Dubai+Marina',
+      },
+    },
+    productSections: {
+      gym: {
+        showPlans: true,
+        showPrices: true,
+        headline:
+          'Purpose-built lifting floors, turf zones, and coached classes',
+        facilities: [
+          'Olympic Lifting Platforms',
+          'Functional Turf & Sled Lane',
+          'Cardio Performance Deck',
+          'Recovery Sauna & Cold Plunge',
+          'Private Shower Suites',
+        ],
+        services: [
+          '1-on-1 Personal Training',
+          'Strength & Conditioning Classes',
+          'Body Composition Assessment',
+          'Mobility & Recovery Sessions',
+        ],
+      },
+    },
+  });
+
+  await api('POST', `/v1/tenants/${TENANT_ID}/website/publish`, ownerToken);
+
+  await api('POST', `/v1/tenants/${TENANT_ID}/inquiries`, ownerToken, {
+    source: 'walk_in',
+    branchId: downtownId,
+    fullName: 'Nadia Al-Mansoor',
+    phone: '+971501112233',
+    email: 'nadia.prospect@synthetic.example',
+    interestedService: 'Quarterly Gold (3 mo)',
+    followUpDate: '2026-12-20',
+    notes: 'Toured Downtown flagship; wants morning personal training intro.',
+  });
+
+  await api('POST', `/v1/tenants/${TENANT_ID}/inquiries`, ownerToken, {
+    source: 'phone',
+    branchId: marinaId,
+    fullName: 'Rami Khoury',
+    phone: '+971504445566',
+    interestedService: 'Marina Monthly (1 mo)',
+    followUpDate: '2026-12-22',
+    notes: 'Called asking about evening class schedule.',
+  });
+
+  await fetch(`${API_BASE_URL}/v1/public/sites/alpha-athletics/inquiries`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      branchId: downtownId,
+      fullName: 'Maya Patel',
+      phone: '+971507778899',
+      email: 'maya.patel@synthetic.example',
+      interestedService: 'Monthly Standard (1 mo)',
+      message: 'Interested in booking a weekend gym tour.',
+      submittedAfterMs: 3200,
+    }),
+  });
+
+  await fetch(`${API_BASE_URL}/v1/public/platform/inquiries`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      kind: 'demo_request',
+      fullName: 'Samir Haddad',
+      businessName: 'Summit Barbell Clubs',
+      email: 'samir@summitbarbell.example',
+      phone: '+971 50 900 1122',
+      branchCount: 3,
+      message:
+        'Looking for multi-branch membership billing and historical data migration for 3 studios.',
+      submittedAfterMs: 4100,
+    }),
+  });
 }
 
 if (require.main === module) {

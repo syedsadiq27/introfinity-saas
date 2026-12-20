@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { PlatformInquiriesController } from '../inquiries/platform-inquiries.controller';
+import { PublicPlatformInquiriesController } from '../inquiries/public-platform-inquiries.controller';
 import { InvitationsController } from './invitations.controller';
 import {
   PlatformAuditController,
@@ -14,6 +16,8 @@ import { TenantContextGuard } from './tenant-context.guard';
     PlatformOverviewController,
     PlatformTenantsController,
     PlatformAuditController,
+    PlatformInquiriesController,
+    PublicPlatformInquiriesController,
     InvitationsController,
     TenantController,
   ],

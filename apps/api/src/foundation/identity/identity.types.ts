@@ -10,6 +10,8 @@ export const PLATFORM_PERMISSIONS = [
   'platform:audit:read',
   'platform:data:import',
   'platform:data:export',
+  'platform:inquiries:read',
+  'platform:inquiries:write',
 ] as const;
 
 export type PlatformPermission = (typeof PLATFORM_PERMISSIONS)[number];
@@ -74,6 +76,18 @@ export const PLATFORM_PERMISSION_CATALOG: readonly PlatformPermissionCatalogEntr
       label: 'Tenant Data Export',
       description:
         'Generate audited CSV, Excel, and ZIP data portability exports for a selected tenant',
+    },
+    {
+      key: 'platform:inquiries:read',
+      label: 'View Onboarding Inquiries',
+      description:
+        'Inspect SaaS website demo requests and platform onboarding inquiries',
+    },
+    {
+      key: 'platform:inquiries:write',
+      label: 'Manage Onboarding Inquiries',
+      description:
+        'Update status and operator notes for SaaS onboarding and demo requests',
     },
   ]);
 

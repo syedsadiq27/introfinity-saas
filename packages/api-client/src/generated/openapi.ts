@@ -262,6 +262,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/platform/inquiries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List SaaS website onboarding and demo inquiries */
+        get: operations["PlatformInquiriesController_listInquiries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/inquiries/{inquiryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get details of a single platform onboarding inquiry */
+        get: operations["PlatformInquiriesController_getInquiry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update status or operator notes on a platform onboarding inquiry */
+        patch: operations["PlatformInquiriesController_updateInquiry"];
+        trace?: never;
+    };
+    "/v1/public/platform/inquiries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit a SaaS platform demo request or onboarding contact inquiry (never auto-creates tenants) */
+        post: operations["PublicPlatformInquiriesController_submitInquiry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/invitations/accept": {
         parameters: {
             query?: never;
@@ -1502,6 +1554,232 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/website": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get tenant public website configuration and branch visibility options */
+        get: operations["TenantWebsiteController_getWebsiteConfig"];
+        /** Update tenant website branding, contact visibility, branch overrides, and product sections */
+        put: operations["TenantWebsiteController_updateWebsiteConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/website/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview the exact projected public website payload before publishing */
+        get: operations["TenantWebsiteController_previewWebsite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/website/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish the tenant public website */
+        post: operations["TenantWebsiteController_publishWebsite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/website/unpublish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unpublish the tenant public website immediately */
+        post: operations["TenantWebsiteController_unpublishWebsite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/website/media/{slot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview an uploaded tenant website image while authenticated */
+        get: operations["TenantWebsiteController_getMedia"];
+        /** Upload a validated branding image for a website media slot */
+        put: operations["TenantWebsiteController_uploadMedia"];
+        post?: never;
+        /** Delete an uploaded website branding image */
+        delete: operations["TenantWebsiteController_deleteMedia"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/sites/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve a published tenant public website slug from a custom domain hostname */
+        get: operations["PublicWebsitesController_resolveCustomDomain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/sites/{tenantSlug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve strictly published public website content for an active tenant */
+        get: operations["PublicWebsitesController_getPublicSite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/sites/{tenantSlug}/media/{slot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve an uploaded branding image for a published tenant public website */
+        get: operations["PublicWebsitesController_getPublicMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/inquiries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List website, walk-in, and telephone prospect inquiries within authorized branch scope */
+        get: operations["TenantInquiriesController_listInquiries"];
+        put?: never;
+        /** Record a walk-in or telephone inquiry from the tenant portal */
+        post: operations["TenantInquiriesController_createPortalInquiry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/inquiries/{inquiryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a single inquiry with full communication history */
+        get: operations["TenantInquiriesController_getInquiry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update inquiry status, branch, follow-up date, staff assignment, or notes */
+        patch: operations["TenantInquiriesController_updateInquiry"];
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/inquiries/{inquiryId}/communications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Append a communication entry (call, WhatsApp, email, in-person, or note) to inquiry history */
+        post: operations["TenantInquiriesController_addCommunication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/inquiries/{inquiryId}/convert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Convert an inquiry into an active customer without duplicate data entry while preserving inquiry history */
+        post: operations["TenantInquiriesController_convertToCustomer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/sites/{tenantSlug}/inquiries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit a public prospect inquiry from a published tenant website (rate-limited and spam-protected) */
+        post: operations["PublicTenantInquiriesController_submitPublicInquiry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/gym/settings": {
         parameters: {
             query?: never;
@@ -1948,7 +2226,7 @@ export interface components {
             uid: string;
             email?: string | null;
             displayName?: string | null;
-            permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export")[];
+            permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export" | "platform:inquiries:read" | "platform:inquiries:write")[];
             /** @enum {string} */
             status: "active" | "revoked";
             grantedByUid: string;
@@ -1999,7 +2277,7 @@ export interface components {
                 uid: string;
                 email?: string | null;
                 displayName?: string | null;
-                permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export")[];
+                permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export" | "platform:inquiries:read" | "platform:inquiries:write")[];
                 /** @enum {string} */
                 status: "active" | "revoked";
                 grantedByUid: string;
@@ -2015,14 +2293,14 @@ export interface components {
             uid?: string;
             /** Format: email */
             email?: string;
-            permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export")[];
+            permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export" | "platform:inquiries:read" | "platform:inquiries:write")[];
         };
         PlatformAdminResponse: {
             admin: {
                 uid: string;
                 email?: string | null;
                 displayName?: string | null;
-                permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export")[];
+                permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export" | "platform:inquiries:read" | "platform:inquiries:write")[];
                 /** @enum {string} */
                 status: "active" | "revoked";
                 grantedByUid: string;
@@ -2037,7 +2315,7 @@ export interface components {
                 displayName: string | null;
                 /** @enum {string} */
                 status: "active" | "revoked";
-                permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export")[];
+                permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export" | "platform:inquiries:read" | "platform:inquiries:write")[];
                 mfaRequired: boolean;
                 mfaVerified: boolean;
                 authTime: number;
@@ -2049,7 +2327,7 @@ export interface components {
             }[];
             availablePermissions: {
                 /** @enum {string} */
-                key: "platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export";
+                key: "platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export" | "platform:inquiries:read" | "platform:inquiries:write";
                 label: string;
                 description: string;
             }[];
@@ -4961,6 +5239,635 @@ export interface components {
             }[];
             subscriptionWarning: boolean;
         };
+        SubmitPublicPlatformInquiryBody: {
+            /**
+             * @default demo_request
+             * @enum {string}
+             */
+            kind: "demo_request" | "contact" | "migration";
+            fullName: string;
+            businessName: string;
+            /** Format: email */
+            email: string;
+            phone?: string | null;
+            branchCount?: number | null;
+            message: string;
+            websiteTrap?: string;
+            submittedAfterMs?: number;
+        };
+        SubmitPublicPlatformInquiryResponse: {
+            inquiryId: string;
+            /** @enum {string} */
+            status: "new" | "contacted" | "qualified" | "archived";
+            /** Format: date-time */
+            receivedAt: string;
+        };
+        PlatformInquiryRecord: {
+            inquiryId: string;
+            /** @enum {string} */
+            kind: "demo_request" | "contact" | "migration";
+            /** @enum {string} */
+            status: "new" | "contacted" | "qualified" | "archived";
+            fullName: string;
+            businessName: string;
+            /** Format: email */
+            email: string;
+            phone: string | null;
+            branchCount: number | null;
+            message: string;
+            operatorNotes: string | null;
+            updatedByUid: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ListPlatformInquiriesResponse: {
+            items: {
+                inquiryId: string;
+                /** @enum {string} */
+                kind: "demo_request" | "contact" | "migration";
+                /** @enum {string} */
+                status: "new" | "contacted" | "qualified" | "archived";
+                fullName: string;
+                businessName: string;
+                /** Format: email */
+                email: string;
+                phone: string | null;
+                branchCount: number | null;
+                message: string;
+                operatorNotes: string | null;
+                updatedByUid: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            }[];
+            summary: {
+                total: number;
+                newCount: number;
+                contactedCount: number;
+                qualifiedCount: number;
+            };
+        };
+        GetPlatformInquiryResponse: {
+            inquiry: {
+                inquiryId: string;
+                /** @enum {string} */
+                kind: "demo_request" | "contact" | "migration";
+                /** @enum {string} */
+                status: "new" | "contacted" | "qualified" | "archived";
+                fullName: string;
+                businessName: string;
+                /** Format: email */
+                email: string;
+                phone: string | null;
+                branchCount: number | null;
+                message: string;
+                operatorNotes: string | null;
+                updatedByUid: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            };
+        };
+        UpdatePlatformInquiryBody: {
+            /** @enum {string} */
+            status?: "new" | "contacted" | "qualified" | "archived";
+            operatorNotes?: string | null;
+        };
+        TenantWebsiteConfig: {
+            tenantId: string;
+            published: boolean;
+            /** Format: date-time */
+            publishedAt: string | null;
+            /** Format: date-time */
+            unpublishedAt: string | null;
+            customDomain: string | null;
+            branding: {
+                displayName: string;
+                tagline: string | null;
+                description: string | null;
+                primaryColor: string;
+                accentColor: string;
+                mediaSlots: {
+                    [key: string]: string;
+                };
+            };
+            contact: {
+                showEmail: boolean;
+                email: string | null;
+                showPhone: boolean;
+                phone: string | null;
+                showWhatsapp: boolean;
+                whatsappNumber: string | null;
+                showAddress: boolean;
+                address: string | null;
+                inquiryCtaLabel: string;
+            };
+            visibility: {
+                showBranches: boolean;
+                showBranchPhone: boolean;
+                showBranchHours: boolean;
+                showPricing: boolean;
+                showInquiryForm: boolean;
+            };
+            seo: {
+                metaTitle: string | null;
+                metaDescription: string | null;
+            };
+            highlights: {
+                title: string;
+                description: string;
+            }[];
+            branchOverrides: {
+                [key: string]: {
+                    visible: boolean;
+                    publicDescription: string | null;
+                    businessHours: string | null;
+                    publicPhone: string | null;
+                    publicAddress: string | null;
+                    mapUrl: string | null;
+                };
+            };
+            productSections: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            updatedByUid: string | null;
+            /** Format: date-time */
+            updatedAt: string | null;
+        };
+        UpdateTenantWebsiteBody: {
+            customDomain?: string | null;
+            branding: {
+                displayName: string;
+                tagline?: string | null;
+                description?: string | null;
+                primaryColor: string;
+                accentColor: string;
+            };
+            contact: {
+                showEmail: boolean;
+                email?: (string | "") | null;
+                showPhone: boolean;
+                phone?: string | null;
+                showWhatsapp: boolean;
+                whatsappNumber?: string | null;
+                showAddress: boolean;
+                address?: string | null;
+                inquiryCtaLabel: string;
+            };
+            visibility: {
+                showBranches: boolean;
+                showBranchPhone: boolean;
+                showBranchHours: boolean;
+                showPricing: boolean;
+                showInquiryForm: boolean;
+            };
+            seo: {
+                metaTitle?: string | null;
+                metaDescription?: string | null;
+            };
+            /** @default [] */
+            highlights: {
+                title: string;
+                description: string;
+            }[];
+            /** @default {} */
+            branchOverrides: {
+                [key: string]: {
+                    visible: boolean;
+                    publicDescription?: string | null;
+                    businessHours?: string | null;
+                    publicPhone?: string | null;
+                    publicAddress?: string | null;
+                    mapUrl?: string | null;
+                };
+            };
+            /** @default {} */
+            productSections: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        GetTenantWebsiteResponse: {
+            tenantSlug: string;
+            enabledProducts: string[];
+            config: {
+                tenantId: string;
+                published: boolean;
+                /** Format: date-time */
+                publishedAt: string | null;
+                /** Format: date-time */
+                unpublishedAt: string | null;
+                customDomain: string | null;
+                branding: {
+                    displayName: string;
+                    tagline: string | null;
+                    description: string | null;
+                    primaryColor: string;
+                    accentColor: string;
+                    mediaSlots: {
+                        [key: string]: string;
+                    };
+                };
+                contact: {
+                    showEmail: boolean;
+                    email: string | null;
+                    showPhone: boolean;
+                    phone: string | null;
+                    showWhatsapp: boolean;
+                    whatsappNumber: string | null;
+                    showAddress: boolean;
+                    address: string | null;
+                    inquiryCtaLabel: string;
+                };
+                visibility: {
+                    showBranches: boolean;
+                    showBranchPhone: boolean;
+                    showBranchHours: boolean;
+                    showPricing: boolean;
+                    showInquiryForm: boolean;
+                };
+                seo: {
+                    metaTitle: string | null;
+                    metaDescription: string | null;
+                };
+                highlights: {
+                    title: string;
+                    description: string;
+                }[];
+                branchOverrides: {
+                    [key: string]: {
+                        visible: boolean;
+                        publicDescription: string | null;
+                        businessHours: string | null;
+                        publicPhone: string | null;
+                        publicAddress: string | null;
+                        mapUrl: string | null;
+                    };
+                };
+                productSections: {
+                    [key: string]: {
+                        [key: string]: unknown;
+                    };
+                };
+                updatedByUid: string | null;
+                /** Format: date-time */
+                updatedAt: string | null;
+            };
+            branches: {
+                branchId: string;
+                name: string;
+                location: string;
+                phone: string | null;
+                currency: string;
+                /** @enum {string} */
+                status: "active" | "archived";
+            }[];
+        };
+        PublicWebsitePayload: {
+            slug: string;
+            published: boolean;
+            customDomain: string | null;
+            branding: {
+                displayName: string;
+                tagline: string | null;
+                description: string | null;
+                primaryColor: string;
+                accentColor: string;
+                logoUrl: string | null;
+                heroImageUrl: string | null;
+                galleryImageUrls: string[];
+            };
+            contact: {
+                email: string | null;
+                phone: string | null;
+                whatsappNumber: string | null;
+                address: string | null;
+                inquiryCtaLabel: string;
+            };
+            features: {
+                showPricing: boolean;
+                showInquiryForm: boolean;
+            };
+            seo: {
+                metaTitle: string;
+                metaDescription: string;
+            };
+            highlights: {
+                title: string;
+                description: string;
+            }[];
+            branches: {
+                branchId: string;
+                name: string;
+                location: string | null;
+                publicDescription: string | null;
+                businessHours: string | null;
+                phone: string | null;
+                mapUrl: string | null;
+            }[];
+            productSections: {
+                productKey: string;
+                title: string;
+                subtitle: string | null;
+                data: {
+                    [key: string]: unknown;
+                };
+            }[];
+            /** Format: date-time */
+            updatedAt: string | null;
+        };
+        GetPublicWebsiteResponse: {
+            site: {
+                slug: string;
+                published: boolean;
+                customDomain: string | null;
+                branding: {
+                    displayName: string;
+                    tagline: string | null;
+                    description: string | null;
+                    primaryColor: string;
+                    accentColor: string;
+                    logoUrl: string | null;
+                    heroImageUrl: string | null;
+                    galleryImageUrls: string[];
+                };
+                contact: {
+                    email: string | null;
+                    phone: string | null;
+                    whatsappNumber: string | null;
+                    address: string | null;
+                    inquiryCtaLabel: string;
+                };
+                features: {
+                    showPricing: boolean;
+                    showInquiryForm: boolean;
+                };
+                seo: {
+                    metaTitle: string;
+                    metaDescription: string;
+                };
+                highlights: {
+                    title: string;
+                    description: string;
+                }[];
+                branches: {
+                    branchId: string;
+                    name: string;
+                    location: string | null;
+                    publicDescription: string | null;
+                    businessHours: string | null;
+                    phone: string | null;
+                    mapUrl: string | null;
+                }[];
+                productSections: {
+                    productKey: string;
+                    title: string;
+                    subtitle: string | null;
+                    data: {
+                        [key: string]: unknown;
+                    };
+                }[];
+                /** Format: date-time */
+                updatedAt: string | null;
+            };
+        };
+        ResolvePublicDomainResponse: {
+            tenantSlug: string;
+            customDomain: string;
+        };
+        UploadWebsiteMediaResponse: {
+            /** @enum {string} */
+            slot: "logo" | "hero" | "gallery_1" | "gallery_2" | "gallery_3";
+            assetPath: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        TenantInquiryRecord: {
+            inquiryId: string;
+            tenantId: string;
+            branchId: string | null;
+            branchName: string | null;
+            /** @enum {string} */
+            source: "website" | "walk_in" | "phone";
+            /** @enum {string} */
+            status: "new" | "contacted" | "follow_up" | "converted" | "closed";
+            fullName: string;
+            phone: string;
+            email: string | null;
+            interestedService: string | null;
+            message: string | null;
+            followUpDate: string | null;
+            assignedStaffUid: string | null;
+            assignedStaffLabel: string | null;
+            notes: string | null;
+            communications: {
+                entryId: string;
+                /** @enum {string} */
+                channel: "note" | "phone" | "whatsapp" | "email" | "in_person";
+                summary: string;
+                actorUid: string;
+                actorLabel: string | null;
+                /** Format: date-time */
+                createdAt: string;
+            }[];
+            convertedCustomerId: string | null;
+            /** Format: date-time */
+            convertedAt: string | null;
+            convertedByUid: string | null;
+            createdByUid: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SubmitPublicTenantInquiryBody: {
+            branchId?: string | null;
+            fullName: string;
+            phone: string;
+            email?: (string | "") | null;
+            interestedService?: string | null;
+            message?: string | null;
+            websiteTrap?: string;
+            submittedAfterMs?: number;
+        };
+        SubmitPublicTenantInquiryResponse: {
+            inquiryId: string;
+            /** @enum {string} */
+            status: "new" | "contacted" | "follow_up" | "converted" | "closed";
+            /** Format: date-time */
+            receivedAt: string;
+        };
+        CreatePortalInquiryBody: {
+            /** @enum {string} */
+            source: "walk_in" | "phone";
+            branchId?: string | null;
+            fullName: string;
+            phone: string;
+            email?: (string | "") | null;
+            interestedService?: string | null;
+            message?: string | null;
+            followUpDate?: string | null;
+            assignedStaffUid?: string | null;
+            notes?: string | null;
+        };
+        UpdatePortalInquiryBody: {
+            /** @enum {string} */
+            status?: "new" | "contacted" | "follow_up" | "closed";
+            branchId?: string | null;
+            interestedService?: string | null;
+            followUpDate?: string | null;
+            assignedStaffUid?: string | null;
+            notes?: string | null;
+        };
+        AddInquiryCommunicationBody: {
+            /** @enum {string} */
+            channel: "note" | "phone" | "whatsapp" | "email" | "in_person";
+            summary: string;
+            nextFollowUpDate?: string | null;
+            /** @enum {string} */
+            nextStatus?: "contacted" | "follow_up" | "closed";
+        };
+        ConvertInquiryBody: {
+            branchId: string;
+            fullName?: string;
+            phone?: string;
+            email?: (string | "") | null;
+        };
+        ListTenantInquiriesResponse: {
+            items: {
+                inquiryId: string;
+                tenantId: string;
+                branchId: string | null;
+                branchName: string | null;
+                /** @enum {string} */
+                source: "website" | "walk_in" | "phone";
+                /** @enum {string} */
+                status: "new" | "contacted" | "follow_up" | "converted" | "closed";
+                fullName: string;
+                phone: string;
+                email: string | null;
+                interestedService: string | null;
+                message: string | null;
+                followUpDate: string | null;
+                assignedStaffUid: string | null;
+                assignedStaffLabel: string | null;
+                notes: string | null;
+                communications: {
+                    entryId: string;
+                    /** @enum {string} */
+                    channel: "note" | "phone" | "whatsapp" | "email" | "in_person";
+                    summary: string;
+                    actorUid: string;
+                    actorLabel: string | null;
+                    /** Format: date-time */
+                    createdAt: string;
+                }[];
+                convertedCustomerId: string | null;
+                /** Format: date-time */
+                convertedAt: string | null;
+                convertedByUid: string | null;
+                createdByUid: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            }[];
+            summary: {
+                total: number;
+                newCount: number;
+                followUpDueCount: number;
+                convertedCount: number;
+            };
+        };
+        GetTenantInquiryResponse: {
+            inquiry: {
+                inquiryId: string;
+                tenantId: string;
+                branchId: string | null;
+                branchName: string | null;
+                /** @enum {string} */
+                source: "website" | "walk_in" | "phone";
+                /** @enum {string} */
+                status: "new" | "contacted" | "follow_up" | "converted" | "closed";
+                fullName: string;
+                phone: string;
+                email: string | null;
+                interestedService: string | null;
+                message: string | null;
+                followUpDate: string | null;
+                assignedStaffUid: string | null;
+                assignedStaffLabel: string | null;
+                notes: string | null;
+                communications: {
+                    entryId: string;
+                    /** @enum {string} */
+                    channel: "note" | "phone" | "whatsapp" | "email" | "in_person";
+                    summary: string;
+                    actorUid: string;
+                    actorLabel: string | null;
+                    /** Format: date-time */
+                    createdAt: string;
+                }[];
+                convertedCustomerId: string | null;
+                /** Format: date-time */
+                convertedAt: string | null;
+                convertedByUid: string | null;
+                createdByUid: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            };
+        };
+        ConvertInquiryResponse: {
+            inquiry: {
+                inquiryId: string;
+                tenantId: string;
+                branchId: string | null;
+                branchName: string | null;
+                /** @enum {string} */
+                source: "website" | "walk_in" | "phone";
+                /** @enum {string} */
+                status: "new" | "contacted" | "follow_up" | "converted" | "closed";
+                fullName: string;
+                phone: string;
+                email: string | null;
+                interestedService: string | null;
+                message: string | null;
+                followUpDate: string | null;
+                assignedStaffUid: string | null;
+                assignedStaffLabel: string | null;
+                notes: string | null;
+                communications: {
+                    entryId: string;
+                    /** @enum {string} */
+                    channel: "note" | "phone" | "whatsapp" | "email" | "in_person";
+                    summary: string;
+                    actorUid: string;
+                    actorLabel: string | null;
+                    /** Format: date-time */
+                    createdAt: string;
+                }[];
+                convertedCustomerId: string | null;
+                /** Format: date-time */
+                convertedAt: string | null;
+                convertedByUid: string | null;
+                createdByUid: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            };
+            customerId: string;
+            branchId: string;
+        };
         EnrollAndBillGymMembershipRequest: {
             customerId: string;
             planId: string;
@@ -6867,6 +7774,241 @@ export interface operations {
             };
             /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
             403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformInquiriesController_listInquiries: {
+        parameters: {
+            query?: {
+                status?: "new" | "contacted" | "qualified" | "archived";
+                kind?: "demo_request" | "contact" | "migration";
+                search?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Platform onboarding inquiries */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListPlatformInquiriesResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformInquiriesController_getInquiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Platform inquiry identifier */
+                inquiryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Platform onboarding inquiry detail */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetPlatformInquiryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformInquiriesController_updateInquiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Platform inquiry identifier */
+                inquiryId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Updated status and/or operator notes */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePlatformInquiryBody"];
+            };
+        };
+        responses: {
+            /** @description Updated platform onboarding inquiry */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetPlatformInquiryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PublicPlatformInquiriesController_submitInquiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Public SaaS website demo or contact request */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitPublicPlatformInquiryBody"];
+            };
+        };
+        responses: {
+            /** @description Platform inquiry accepted */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitPublicPlatformInquiryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
                     [name: string]: unknown;
@@ -12703,6 +13845,1072 @@ export interface operations {
                 };
                 content: {
                     "application/pdf": string;
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantWebsiteController_getWebsiteConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tenant website configuration */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetTenantWebsiteResponse"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantWebsiteController_updateWebsiteConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Website configuration update payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTenantWebsiteBody"];
+            };
+        };
+        responses: {
+            /** @description Updated tenant website configuration */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetTenantWebsiteResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Conflict or idempotency payload mismatch */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantWebsiteController_previewWebsite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Projected public website preview */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetPublicWebsiteResponse"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantWebsiteController_publishWebsite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Published tenant website configuration */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetTenantWebsiteResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantWebsiteController_unpublishWebsite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unpublished tenant website configuration */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetTenantWebsiteResponse"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantWebsiteController_getMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Website media slot */
+                slot: "logo" | "hero" | "gallery_1" | "gallery_2" | "gallery_3";
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Website image binary */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantWebsiteController_uploadMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Website media slot (logo, hero, gallery_1, gallery_2, gallery_3) */
+                slot: "logo" | "hero" | "gallery_1" | "gallery_2" | "gallery_3";
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        /** @description JPEG, PNG, or WebP website image (max 5 MiB) */
+        requestBody: {
+            content: {
+                "image/jpeg": string;
+                "image/png": string;
+                "image/webp": string;
+            };
+        };
+        responses: {
+            /** @description Website image uploaded */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadWebsiteMediaResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantWebsiteController_deleteMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Website media slot */
+                slot: "logo" | "hero" | "gallery_1" | "gallery_2" | "gallery_3";
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated website configuration after image deletion */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetTenantWebsiteResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PublicWebsitesController_resolveCustomDomain: {
+        parameters: {
+            query: {
+                host: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resolved tenant slug for custom domain */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolvePublicDomainResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PublicWebsitesController_getPublicSite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tenant public web slug */
+                tenantSlug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Published tenant public website payload */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetPublicWebsiteResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PublicWebsitesController_getPublicMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Published website media slot */
+                slot: "logo" | "hero" | "gallery_1" | "gallery_2" | "gallery_3";
+                /** @description Tenant public web slug */
+                tenantSlug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Published website branding image */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantInquiriesController_listInquiries: {
+        parameters: {
+            query?: {
+                branchId?: string;
+                status?: "new" | "contacted" | "follow_up" | "converted" | "closed";
+                source?: "website" | "walk_in" | "phone";
+                assignedStaffUid?: string;
+                dueOnly?: "true" | "false";
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tenant prospect inquiries and summary counts */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListTenantInquiriesResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantInquiriesController_createPortalInquiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Walk-in or telephone inquiry details */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePortalInquiryBody"];
+            };
+        };
+        responses: {
+            /** @description Created inquiry record */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetTenantInquiryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantInquiriesController_getInquiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Inquiry identifier */
+                inquiryId: string;
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tenant inquiry details */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetTenantInquiryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantInquiriesController_updateInquiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Inquiry identifier */
+                inquiryId: string;
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Inquiry update payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePortalInquiryBody"];
+            };
+        };
+        responses: {
+            /** @description Updated inquiry record */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetTenantInquiryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Conflict or idempotency payload mismatch */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantInquiriesController_addCommunication: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Inquiry identifier */
+                inquiryId: string;
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Communication history log entry */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddInquiryCommunicationBody"];
+            };
+        };
+        responses: {
+            /** @description Inquiry with appended communication entry */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetTenantInquiryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantInquiriesController_convertToCustomer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Inquiry identifier */
+                inquiryId: string;
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Target branch and optional overrides for customer conversion */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConvertInquiryBody"];
+            };
+        };
+        responses: {
+            /** @description Converted inquiry and newly created customer reference */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConvertInquiryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Conflict or idempotency payload mismatch */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PublicTenantInquiriesController_submitPublicInquiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Published tenant public web slug */
+                tenantSlug: string;
+            };
+            cookie?: never;
+        };
+        /** @description Prospect contact inquiry payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitPublicTenantInquiryBody"];
+            };
+        };
+        responses: {
+            /** @description Tenant website inquiry accepted */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitPublicTenantInquiryResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
                 };
             };
             /** @description Resource not found */

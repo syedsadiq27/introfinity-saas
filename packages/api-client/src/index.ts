@@ -209,6 +209,52 @@ export async function uploadCustomerPhoto(params: {
   return body as components['schemas']['CustomerResponse'];
 }
 
+export async function uploadTenantWebsiteMedia(params: {
+  baseUrl: string;
+  getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
+  tenantId: string;
+  slot: 'logo' | 'hero' | 'gallery_1' | 'gallery_2' | 'gallery_3';
+  file: File;
+}): Promise<components['schemas']['UploadWebsiteMediaResponse']> {
+  const token = await params.getAccessToken(false);
+  const url = `${params.baseUrl.replace(/\/+$/, '')}/v1/tenants/${encodeURIComponent(params.tenantId)}/website/media/${encodeURIComponent(params.slot)}`;
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'Content-Type': params.file.type || 'application/octet-stream',
+    },
+    body: params.file,
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw normalizeApiError(res.status, body);
+  }
+  return body as components['schemas']['UploadWebsiteMediaResponse'];
+}
+
+export async function fetchTenantWebsiteMediaBlob(params: {
+  baseUrl: string;
+  getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
+  tenantId: string;
+  slot: 'logo' | 'hero' | 'gallery_1' | 'gallery_2' | 'gallery_3';
+}): Promise<Blob | null> {
+  const token = await params.getAccessToken(false);
+  const url = `${params.baseUrl.replace(/\/+$/, '')}/v1/tenants/${encodeURIComponent(params.tenantId)}/website/media/${encodeURIComponent(params.slot)}`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (res.status === 404) {
+    return null;
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw normalizeApiError(res.status, body);
+  }
+  return res.blob();
+}
+
 export type BillingPdfTarget =
   | { kind: 'invoice'; invoiceId: string }
   | { kind: 'payment'; paymentId: string }
@@ -439,6 +485,12 @@ export function tenantQueryKeys(tenantId: string) {
       ['tenant', tenantId, 'audit', filters ?? {}] as const,
     openingBalances: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'billing', 'opening-balances', filters ?? {}] as const,
+    website: () => ['tenant', tenantId, 'website'] as const,
+    websitePreview: () => ['tenant', tenantId, 'website', 'preview'] as const,
+    inquiries: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'inquiries', filters ?? {}] as const,
+    inquiry: (inquiryId: string) =>
+      ['tenant', tenantId, 'inquiries', inquiryId] as const,
     selfProfile: () => ['tenant', tenantId, 'self', 'profile'] as const,
     selfMemberships: () => ['tenant', tenantId, 'self', 'memberships'] as const,
     selfInvoices: () => ['tenant', tenantId, 'self', 'invoices'] as const,
@@ -479,4 +531,8 @@ export const platformQueryKeys = {
     ['platform', 'tenants', tenantId, 'data', 'exports', 'datasets'] as const,
   tenantDataActivity: (tenantId: string, filters?: Record<string, unknown>) =>
     ['platform', 'tenants', tenantId, 'data', 'activity', filters ?? {}] as const,
+  inquiries: (filters?: Record<string, unknown>) =>
+    ['platform', 'inquiries', filters ?? {}] as const,
+  inquiry: (inquiryId: string) =>
+    ['platform', 'inquiries', inquiryId] as const,
 };

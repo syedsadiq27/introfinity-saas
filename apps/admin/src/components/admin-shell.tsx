@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Building2,
+  Inbox,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -138,6 +139,7 @@ export function AdminShell({
     Number.isFinite(freshExpiresMs) && freshExpiresMs > nowMs;
 
   const canReadTenants = hasPermission('platform:tenants:read');
+  const canReadInquiries = hasPermission('platform:inquiries:read');
   const canManageAdmins = hasPermission('platform:admins:manage');
   const canReadAudit = hasPermission('platform:audit:read');
 
@@ -155,6 +157,17 @@ export function AdminShell({
             label: 'Tenants',
             icon: <Building2 className="h-4 w-4 shrink-0" />,
             active: pathname === '/tenants' || pathname.startsWith('/tenants/'),
+          },
+        ]
+      : []),
+    ...(canReadInquiries
+      ? [
+          {
+            href: '/inquiries',
+            label: 'Onboarding Inquiries',
+            icon: <Inbox className="h-4 w-4 shrink-0" />,
+            active:
+              pathname === '/inquiries' || pathname.startsWith('/inquiries/'),
           },
         ]
       : []),

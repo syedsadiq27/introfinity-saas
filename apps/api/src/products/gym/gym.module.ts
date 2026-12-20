@@ -9,10 +9,11 @@ import { GymMembershipsController } from './gym-memberships.controller';
 import { GymPlansController } from './gym-plans.controller';
 import { GymRemindersController } from './gym-reminders.controller';
 import { GymSettingsController } from './gym-settings.controller';
+import { GymWebsiteContentService } from './gym-website-content.service';
 import { PlatformGymImportsController } from './platform-gym-imports.controller';
 
 @Module({
-  providers: [GymExportDatasetsService],
+  providers: [GymExportDatasetsService, GymWebsiteContentService],
   controllers: [
     GymSettingsController,
     GymCustomerSelfMembershipsController,

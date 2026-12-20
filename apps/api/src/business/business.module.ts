@@ -12,9 +12,13 @@ import { CustomerSelfController } from './customers/customer-self.controller';
 import { CustomersController } from './customers/customers.controller';
 import { PlatformDataExportsController } from './exports/platform-data-exports.controller';
 import { PlatformDataImportsController } from './imports/platform-data-imports.controller';
+import { PublicTenantInquiriesController } from './inquiries/public-tenant-inquiries.controller';
+import { TenantInquiriesController } from './inquiries/tenant-inquiries.controller';
 import { NotificationsController } from './notifications/notifications.controller';
 import { SharedDocumentsController } from './notifications/shared-documents.controller';
 import { BusinessSettingsController } from './settings/business-settings.controller';
+import { PublicWebsitesController } from './websites/public-websites.controller';
+import { TenantWebsiteController } from './websites/tenant-website.controller';
 
 @Module({
   controllers: [
@@ -33,6 +37,10 @@ import { BusinessSettingsController } from './settings/business-settings.control
     BillingReportsController,
     NotificationsController,
     SharedDocumentsController,
+    TenantWebsiteController,
+    PublicWebsitesController,
+    TenantInquiriesController,
+    PublicTenantInquiriesController,
   ],
 })
 export class BusinessModule {

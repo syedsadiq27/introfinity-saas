@@ -51,6 +51,38 @@ export const BUSINESS_PERMISSION_ENTRIES: readonly PermissionCatalogEntry[] = [
     description:
       'Preview and initiate manual WhatsApp messages, generate short-lived document share links, and dispatch or retry automated notifications within authorized branch scope',
   },
+  {
+    key: 'tenant:website:read',
+    scope: 'tenant',
+    productKey: null,
+    delegable: true,
+    description:
+      'View public website configuration, visibility controls, and live preview',
+  },
+  {
+    key: 'tenant:website:write',
+    scope: 'tenant',
+    productKey: null,
+    delegable: true,
+    description:
+      'Edit public website branding, content, media, and publish or unpublish the tenant website',
+  },
+  {
+    key: 'tenant:inquiries:read',
+    scope: 'tenant',
+    productKey: null,
+    delegable: true,
+    description:
+      'View website, walk-in, and telephone prospect inquiries within authorized branch scope',
+  },
+  {
+    key: 'tenant:inquiries:write',
+    scope: 'tenant',
+    productKey: null,
+    delegable: true,
+    description:
+      'Record walk-in or telephone inquiries, update follow-ups, log communications, and convert inquiries within authorized branch scope',
+  },
   ...BILLING_PERMISSION_ENTRIES,
 ];
 

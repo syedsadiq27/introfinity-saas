@@ -65,6 +65,35 @@ import {
   validateCoreImportRequestSchema,
   validateImportResponseSchema,
 } from './business/imports/import.schemas';
+import {
+  addInquiryCommunicationBodySchema,
+  convertInquiryBodySchema,
+  convertInquiryResponseSchema,
+  createPortalInquiryBodySchema,
+  getTenantInquiryResponseSchema,
+  listTenantInquiriesResponseSchema,
+  submitPublicTenantInquiryBodySchema,
+  submitPublicTenantInquiryResponseSchema,
+  tenantInquiryRecordSchema,
+  updatePortalInquiryBodySchema,
+} from './business/inquiries/inquiry.schemas';
+import {
+  getPublicWebsiteResponseSchema,
+  getTenantWebsiteResponseSchema,
+  publicWebsitePayloadSchema,
+  resolvePublicDomainResponseSchema,
+  tenantWebsiteConfigSchema,
+  updateTenantWebsiteBodySchema,
+  uploadWebsiteMediaResponseSchema,
+} from './business/websites/website.schemas';
+import {
+  getPlatformInquiryResponseSchema,
+  listPlatformInquiriesResponseSchema,
+  platformInquiryRecordSchema,
+  submitPublicPlatformInquiryBodySchema,
+  submitPublicPlatformInquiryResponseSchema,
+  updatePlatformInquiryBodySchema,
+} from './foundation/inquiries/platform-inquiry.schemas';
 import { validateGymImportRequestSchema } from './products/gym/gym-imports.schemas';
 import {
   createDocumentShareBodySchema,
@@ -837,6 +866,121 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
   {
     name: 'ListOpeningBalancesResponse',
     schema: listOpeningBalancesResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'SubmitPublicPlatformInquiryBody',
+    schema: submitPublicPlatformInquiryBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'SubmitPublicPlatformInquiryResponse',
+    schema: submitPublicPlatformInquiryResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'PlatformInquiryRecord',
+    schema: platformInquiryRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListPlatformInquiriesResponse',
+    schema: listPlatformInquiriesResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'GetPlatformInquiryResponse',
+    schema: getPlatformInquiryResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'UpdatePlatformInquiryBody',
+    schema: updatePlatformInquiryBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'TenantWebsiteConfig',
+    schema: tenantWebsiteConfigSchema,
+    io: 'output',
+  },
+  {
+    name: 'UpdateTenantWebsiteBody',
+    schema: updateTenantWebsiteBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'GetTenantWebsiteResponse',
+    schema: getTenantWebsiteResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'PublicWebsitePayload',
+    schema: publicWebsitePayloadSchema,
+    io: 'output',
+  },
+  {
+    name: 'GetPublicWebsiteResponse',
+    schema: getPublicWebsiteResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ResolvePublicDomainResponse',
+    schema: resolvePublicDomainResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'UploadWebsiteMediaResponse',
+    schema: uploadWebsiteMediaResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'TenantInquiryRecord',
+    schema: tenantInquiryRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'SubmitPublicTenantInquiryBody',
+    schema: submitPublicTenantInquiryBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'SubmitPublicTenantInquiryResponse',
+    schema: submitPublicTenantInquiryResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'CreatePortalInquiryBody',
+    schema: createPortalInquiryBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'UpdatePortalInquiryBody',
+    schema: updatePortalInquiryBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'AddInquiryCommunicationBody',
+    schema: addInquiryCommunicationBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'ConvertInquiryBody',
+    schema: convertInquiryBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'ListTenantInquiriesResponse',
+    schema: listTenantInquiriesResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'GetTenantInquiryResponse',
+    schema: getTenantInquiryResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ConvertInquiryResponse',
+    schema: convertInquiryResponseSchema,
     io: 'output',
   },
   {
@@ -1664,6 +1808,132 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     method: 'get',
     path: '/v1/platform/tenants/{tenantId}/data/exports/{exportId}/download',
     binaryExportResponse: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/public/platform/inquiries',
+    public: true,
+    expectsBody: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/platform/inquiries',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/platform/inquiries/{inquiryId}',
+    successStatus: '200',
+  },
+  {
+    method: 'patch',
+    path: '/v1/platform/inquiries/{inquiryId}',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/public/sites/resolve',
+    public: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/public/sites/{tenantSlug}',
+    public: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/public/sites/{tenantSlug}/media/{slot}',
+    public: true,
+    binaryResponse: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/public/sites/{tenantSlug}/inquiries',
+    public: true,
+    expectsBody: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/website',
+    successStatus: '200',
+  },
+  {
+    method: 'put',
+    path: '/v1/tenants/{tenantId}/website',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/website/preview',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/website/publish',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/website/unpublish',
+    successStatus: '200',
+  },
+  {
+    method: 'put',
+    path: '/v1/tenants/{tenantId}/website/media/{slot}',
+    expectsBinaryBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/website/media/{slot}',
+    binaryResponse: true,
+    successStatus: '200',
+  },
+  {
+    method: 'delete',
+    path: '/v1/tenants/{tenantId}/website/media/{slot}',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/inquiries',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/inquiries',
+    expectsBody: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/inquiries/{inquiryId}',
+    successStatus: '200',
+  },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}/inquiries/{inquiryId}',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/inquiries/{inquiryId}/communications',
+    expectsBody: true,
+    successStatus: '201',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/inquiries/{inquiryId}/convert',
+    expectsBody: true,
     successStatus: '200',
   },
 ];

@@ -12,9 +12,11 @@ import {
   CreditCard,
   Dumbbell,
   FileText,
+  Globe,
   LayoutDashboard,
   LogOut,
   MapPin,
+  MessageSquarePlus,
   Scale,
   Settings,
   ShieldCheck,
@@ -70,6 +72,16 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
             label: 'Customers',
             icon: <Users className="h-4 w-4" />,
             active: pathname.startsWith(`${base}/customers`),
+          },
+        ]
+      : []),
+    ...(can('tenant:inquiries:read')
+      ? [
+          {
+            href: `${base}/inquiries`,
+            label: 'Inquiries',
+            icon: <MessageSquarePlus className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/inquiries`),
           },
         ]
       : []),
@@ -175,6 +187,16 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
             label: 'Team & Roles',
             icon: <ShieldCheck className="h-4 w-4" />,
             active: pathname.startsWith(`${base}/team`),
+          },
+        ]
+      : []),
+    ...(can('tenant:website:read')
+      ? [
+          {
+            href: `${base}/website`,
+            label: 'Website',
+            icon: <Globe className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/website`),
           },
         ]
       : []),

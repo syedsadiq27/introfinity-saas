@@ -2,6 +2,9 @@ export const portalConfig = {
   apiBaseUrl:
     process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, '') ||
     'http://localhost:3001',
+  websiteBaseUrl:
+    process.env.NEXT_PUBLIC_WEBSITE_URL?.replace(/\/+$/, '') ||
+    'http://localhost:3000',
   firebase: {
     apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || 'demo-local-api-key',
     authDomain:

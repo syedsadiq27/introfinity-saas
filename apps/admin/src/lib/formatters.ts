@@ -104,6 +104,7 @@ export const PLATFORM_AUDIT_ACTION_LABELS: Record<string, string> = {
   'platform_admin.revoked': 'Operator Access Revoked',
   'platform.data.import_executed': 'Bulk Data Import Executed',
   'platform.data.export_generated': 'Bulk Data Export Generated',
+  'platform.inquiry.updated': 'Onboarding Inquiry Updated',
 };
 
 const ZERO_DECIMAL_CURRENCIES = new Set(['JPY', 'KRW', 'VND', 'CLP', 'ISK']);

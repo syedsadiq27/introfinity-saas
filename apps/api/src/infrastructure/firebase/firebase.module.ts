@@ -3,6 +3,7 @@ import type { AppEnv } from '../../config/env';
 import { NOTIFICATION_PORT } from '../../foundation/notifications/notification.port';
 import { LocalNotificationAdapter } from '../notifications/notification.adapter';
 import { PlatformExportRegistry } from '../../business/exports/platform-export-registry.service';
+import { PublicWebsiteRegistry } from '../../business/websites/public-website-registry.service';
 import { AccessControlRepository } from './access-control.repository';
 import { BillingCorrectionRepository } from './billing-correction.repository';
 import { BillingInvoiceRepository } from './billing-invoice.repository';
@@ -18,6 +19,7 @@ import { GymAnalyticsRepository } from './gym-analytics.repository';
 import { GymBillingRepository } from './gym-billing.repository';
 import { GymCustomerProfileRepository } from './gym-customer-profile.repository';
 import { GymExportRepository } from './gym-export.repository';
+import { GymPublicContentRepository } from './gym-public-content.repository';
 import { GymMembershipRepository } from './gym-membership.repository';
 import { GymPlanRepository } from './gym-plan.repository';
 import { GymRemindersRepository } from './gym-reminders.repository';
@@ -26,8 +28,11 @@ import { IdentityRepository } from './identity.repository';
 import { ImportRepository } from './import.repository';
 import { InvitationRepository } from './invitation.repository';
 import { NotificationRepository } from './notification.repository';
+import { PlatformInquiryRepository } from './platform-inquiry.repository';
 import { PrivateStorageService } from './private-storage.service';
+import { TenantInquiryRepository } from './tenant-inquiry.repository';
 import { TenantRepository } from './tenant.repository';
+import { WebsiteRepository } from './website.repository';
 import { BillingPdfService } from '../pdf/billing-pdf.service';
 
 @Global()
@@ -43,8 +48,13 @@ export class FirebaseModule {
         IdentityRepository,
         ImportRepository,
         PlatformExportRegistry,
+        PublicWebsiteRegistry,
         ExportRepository,
         GymExportRepository,
+        GymPublicContentRepository,
+        PlatformInquiryRepository,
+        WebsiteRepository,
+        TenantInquiryRepository,
         TenantRepository,
         AccessControlRepository,
         InvitationRepository,
@@ -78,8 +88,13 @@ export class FirebaseModule {
         IdentityRepository,
         ImportRepository,
         PlatformExportRegistry,
+        PublicWebsiteRegistry,
         ExportRepository,
         GymExportRepository,
+        GymPublicContentRepository,
+        PlatformInquiryRepository,
+        WebsiteRepository,
+        TenantInquiryRepository,
         TenantRepository,
         AccessControlRepository,
         InvitationRepository,

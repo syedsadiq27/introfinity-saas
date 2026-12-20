@@ -28,6 +28,7 @@ export { EmptyState } from './components/empty-state';
 export { ErrorAlert } from './components/error-alert';
 export { Input } from './components/input';
 export { Label } from './components/label';
+export { PageHeader, type PageHeaderProps } from './components/page-header';
 export { Select } from './components/select';
 export { Skeleton } from './components/skeleton';
 export { StatCard } from './components/stat-card';

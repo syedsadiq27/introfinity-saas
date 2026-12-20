@@ -145,6 +145,8 @@ export async function seedSyntheticEmulator(): Promise<{
         'platform:audit:read',
         'platform:data:import',
         'platform:data:export',
+        'platform:inquiries:read',
+        'platform:inquiries:write',
       ],
       status: 'active',
       grantedByUid: 'bootstrap',

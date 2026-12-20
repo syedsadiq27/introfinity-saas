@@ -1,0 +1,1 @@
+export { TenantInquiryForm } from './TenantInquiryForm';
