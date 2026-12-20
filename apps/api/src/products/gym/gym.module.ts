@@ -4,13 +4,15 @@ import { GymAnalyticsController } from './gym-analytics.controller';
 import { GymBillingController } from './gym-billing.controller';
 import { GymCustomerSelfMembershipsController } from './gym-customer-self-memberships.controller';
 import { GymCustomersController } from './gym-customers.controller';
-import { GymImportsController } from './gym-imports.controller';
+import { GymExportDatasetsService } from './gym-export-datasets.service';
 import { GymMembershipsController } from './gym-memberships.controller';
 import { GymPlansController } from './gym-plans.controller';
 import { GymRemindersController } from './gym-reminders.controller';
 import { GymSettingsController } from './gym-settings.controller';
+import { PlatformGymImportsController } from './platform-gym-imports.controller';
 
 @Module({
+  providers: [GymExportDatasetsService],
   controllers: [
     GymSettingsController,
     GymCustomerSelfMembershipsController,
@@ -20,7 +22,7 @@ import { GymSettingsController } from './gym-settings.controller';
     GymBillingController,
     GymAnalyticsController,
     GymRemindersController,
-    GymImportsController,
+    PlatformGymImportsController,
   ],
 })
 export class GymModule {

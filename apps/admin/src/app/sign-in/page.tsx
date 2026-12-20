@@ -114,8 +114,9 @@ export default function AdminSignInPage() {
         </Card>
 
         <p className="text-center text-xs text-slate-500">
-          Platform administration has no access to tenant customer records,
-          financial ledgers, or private business data.
+          No impersonation or unrestricted tenant browsing. Controlled data
+          movement requires explicit permissions, fresh authentication, and
+          append-only audit logging.
         </p>
       </div>
     </div>

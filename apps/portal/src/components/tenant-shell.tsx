@@ -18,7 +18,6 @@ import {
   Scale,
   Settings,
   ShieldCheck,
-  Upload,
   Users,
 } from 'lucide-react';
 import { ApiClientError } from '@saas/api-client';
@@ -186,24 +185,6 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
             label: 'Settings',
             icon: <Settings className="h-4 w-4" />,
             active: pathname.startsWith(`${base}/settings`),
-          },
-        ]
-      : []),
-    ...(canAny([
-      'tenant:branches:write',
-      'tenant:customers:write',
-      'tenant:payments:record',
-      'tenant:invoices:write',
-      'gym:plans:write',
-      'gym:memberships:write',
-      'tenant:audit:read',
-    ])
-      ? [
-          {
-            href: `${base}/imports`,
-            label: 'Data Import',
-            icon: <Upload className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/imports`),
           },
         ]
       : []),

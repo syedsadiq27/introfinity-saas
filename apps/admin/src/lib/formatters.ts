@@ -102,7 +102,35 @@ export const PLATFORM_AUDIT_ACTION_LABELS: Record<string, string> = {
   'platform_admin.granted': 'Operator Access Granted',
   'platform_admin.updated': 'Operator Permissions Updated',
   'platform_admin.revoked': 'Operator Access Revoked',
+  'platform.data.import_executed': 'Bulk Data Import Executed',
+  'platform.data.export_generated': 'Bulk Data Export Generated',
 };
+
+const ZERO_DECIMAL_CURRENCIES = new Set(['JPY', 'KRW', 'VND', 'CLP', 'ISK']);
+const THREE_DECIMAL_CURRENCIES = new Set(['BHD', 'KWD', 'OMR', 'JOD', 'TND']);
+
+export function formatMinorCurrency(
+  amountMinor: number,
+  currency: string
+): string {
+  const code = (currency || 'USD').toUpperCase();
+  const digits = ZERO_DECIMAL_CURRENCIES.has(code)
+    ? 0
+    : THREE_DECIMAL_CURRENCIES.has(code)
+      ? 3
+      : 2;
+  const value = amountMinor / 10 ** digits;
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: code,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(value);
+  } catch {
+    return `${code} ${value.toFixed(digits)}`;
+  }
+}
 
 export function formatAuditAction(action: string): string {
   if (PLATFORM_AUDIT_ACTION_LABELS[action]) {

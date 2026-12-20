@@ -6,21 +6,29 @@ import { useParams } from 'next/navigation';
 import { ArrowLeft, Layers } from 'lucide-react';
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@saas/ui';
 
-export default function TenantSectionPlaceholderPage() {
+export default function TenantSectionUnavailablePage() {
   const params = useParams<{ tenantId: string; slug: string[] }>();
   const tenantId = String(params.tenantId ?? '');
-  const section = (params.slug ?? []).join(' / ');
+  const segments = params.slug ?? [];
+  const section = segments.join(' / ');
+  const isDataMovementRoute =
+    segments[0] === 'imports' || segments[0] === 'exports';
 
   return (
     <Card className="max-w-2xl">
       <CardHeader>
         <div className="flex items-center gap-2 text-[var(--brand-primary)]">
           <Layers className="h-4 w-4" />
-          <CardTitle className="capitalize">{section || 'Workspace section'}</CardTitle>
+          <CardTitle className="capitalize">
+            {isDataMovementRoute
+              ? 'Restricted Capability'
+              : section || 'Page Not Found'}
+          </CardTitle>
         </div>
         <CardDescription>
-          Scheduled for Phase 7B after visual design approval of the Phase 7A
-          tenant shell, dashboard, and customer directory.
+          {isDataMovementRoute
+            ? 'Bulk data imports and exports are performed exclusively by authorized platform administrators. Contact support for administrator-assisted onboarding or data portability requests.'
+            : 'This workspace route is not available in the tenant portal.'}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-wrap items-center gap-3">

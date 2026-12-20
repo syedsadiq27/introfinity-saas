@@ -141,6 +141,9 @@ test('enforces backend module boundaries across apps/api/src', () => {
     'products/gym/gym-memberships.controller.ts',
     'products/gym/gym-billing.controller.ts',
     'products/gym/gym-reminders.controller.ts',
+    'business/imports/platform-data-imports.controller.ts',
+    'business/exports/platform-data-exports.controller.ts',
+    'products/gym/platform-gym-imports.controller.ts',
   ]) {
     const controllerContent = readFileSync(
       join(API_SRC, mutationController),

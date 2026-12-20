@@ -103,6 +103,20 @@ export function ApiBinaryPdfResponse(status: number, description: string) {
   });
 }
 
+export function ApiBinaryExportResponse(status: number, description: string) {
+  return ApiResponse({
+    status,
+    description,
+    content: {
+      'text/csv': { schema: { type: 'string', format: 'binary' } },
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
+        schema: { type: 'string', format: 'binary' },
+      },
+      'application/zip': { schema: { type: 'string', format: 'binary' } },
+    },
+  });
+}
+
 export function ApiIdParam(name: string, description: string) {
   return ApiParam({
     name,

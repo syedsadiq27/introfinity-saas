@@ -18,7 +18,6 @@ export type ImportDateFormat = (typeof IMPORT_DATE_FORMATS)[number];
 export const IMPORT_JOB_STATUSES = [
   'validated',
   'processing',
-  'pending_owner_approval',
   'completed',
 ] as const;
 
@@ -75,6 +74,14 @@ export type ImportColumnMapping = {
   excludedColumns: string[];
 };
 
+export type ImportFinancialControlTotal = {
+  currency: string;
+  rowCount: number;
+  totalAmountMinor: number;
+  receivableMinor: number;
+  customerCreditMinor: number;
+};
+
 export type ImportRowPreview = {
   sourceLineNumber: number;
   originalValues: Record<string, string>;
@@ -109,18 +116,55 @@ export type ImportJobRecord = {
   tenantId: string;
   importType: string;
   fileName: string;
+  fileFingerprint: string;
   headers: string[];
   status: ImportJobStatus;
   options: ImportOptions;
   summary: ImportSummary;
-  requiresOwnerApproval: boolean;
-  approvedByUid: string | null;
-  approvedAt: string | null;
-  approvalReason: string | null;
+  financialControlTotals: ImportFinancialControlTotal[];
+  reason: string | null;
   createdByUid: string;
+  executedByUid: string | null;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+};
+
+export type DataMovementActivityRecord = {
+  eventId: string;
+  tenantId: string;
+  action: 'import' | 'export';
+  actorUid: string;
+  actorEmail: string | null;
+  datasets: string[];
+  format: string | null;
+  scope: {
+    branchId: string | null;
+    dateFrom: string | null;
+    dateTo: string | null;
+  };
+  reason: string;
+  fileName: string;
+  fileFingerprint: string;
+  recordCounts: {
+    total: number;
+    imported: number;
+    alreadyImported: number;
+    failed: number;
+    exported: number;
+  };
+  financialControlTotals: ImportFinancialControlTotal[];
+  outcome: 'completed' | 'completed_with_errors' | 'failed';
+  referenceId: string;
+  createdAt: string;
+};
+
+export type PlatformTenantBranchOption = {
+  branchId: string;
+  name: string;
+  code: string;
+  currency: string;
+  status: 'active' | 'archived';
 };
 
 export type NormalizedBranchRow = {

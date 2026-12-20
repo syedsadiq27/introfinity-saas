@@ -264,6 +264,40 @@ export async function fetchBillingPdfBlob(params: {
   return { blob, filename };
 }
 
+export async function fetchPlatformExportBlob(params: {
+  baseUrl: string;
+  getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
+  tenantId: string;
+  exportId: string;
+  fallbackFileName: string;
+}): Promise<{ blob: Blob; filename: string; sha256: string | null }> {
+  const token = await params.getAccessToken(false);
+  if (!token) {
+    throw normalizeApiError(401, {
+      error: {
+        code: 'UNAUTHENTICATED',
+        message: 'Sign in to download exports',
+      },
+    });
+  }
+  const base = params.baseUrl.replace(/\/+$/, '');
+  const url = `${base}/v1/platform/tenants/${encodeURIComponent(params.tenantId)}/data/exports/${encodeURIComponent(params.exportId)}/download`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw normalizeApiError(res.status, body);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] ?? params.fallbackFileName;
+  const sha256 = res.headers.get('x-export-sha256');
+  const blob = await res.blob();
+  return { blob, filename, sha256 };
+}
+
 export function tenantQueryKeys(tenantId: string) {
   return {
     all: ['tenant', tenantId] as const,
@@ -403,10 +437,8 @@ export function tenantQueryKeys(tenantId: string) {
     gymSettings: () => ['tenant', tenantId, 'gym-settings'] as const,
     audit: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'audit', filters ?? {}] as const,
-    imports: (filters?: Record<string, unknown>) =>
-      ['tenant', tenantId, 'imports', filters ?? {}] as const,
-    importJob: (jobId: string) =>
-      ['tenant', tenantId, 'imports', jobId] as const,
+    openingBalances: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'billing', 'opening-balances', filters ?? {}] as const,
     selfProfile: () => ['tenant', tenantId, 'self', 'profile'] as const,
     selfMemberships: () => ['tenant', tenantId, 'self', 'memberships'] as const,
     selfInvoices: () => ['tenant', tenantId, 'self', 'invoices'] as const,
@@ -437,4 +469,14 @@ export const platformQueryKeys = {
     ['platform', 'admins', filters ?? {}] as const,
   audit: (filters?: Record<string, unknown>) =>
     ['platform', 'audit', filters ?? {}] as const,
+  tenantDataBranches: (tenantId: string) =>
+    ['platform', 'tenants', tenantId, 'data', 'branches'] as const,
+  tenantDataImports: (tenantId: string, filters?: Record<string, unknown>) =>
+    ['platform', 'tenants', tenantId, 'data', 'imports', filters ?? {}] as const,
+  tenantDataImportJob: (tenantId: string, jobId: string) =>
+    ['platform', 'tenants', tenantId, 'data', 'imports', jobId] as const,
+  tenantDataExportDatasets: (tenantId: string) =>
+    ['platform', 'tenants', tenantId, 'data', 'exports', 'datasets'] as const,
+  tenantDataActivity: (tenantId: string, filters?: Record<string, unknown>) =>
+    ['platform', 'tenants', tenantId, 'data', 'activity', filters ?? {}] as const,
 };

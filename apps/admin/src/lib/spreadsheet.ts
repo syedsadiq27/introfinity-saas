@@ -448,10 +448,11 @@ export async function parseSpreadsheetFile(params: {
 }
 
 export function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
+  const safe = /^[\t\r\n]*[=+\-@]|^[\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return value;
+  return safe;
 }
 
 export function buildCsvDocument(headers: string[], rows: string[][]): string {
@@ -461,18 +462,21 @@ export function buildCsvDocument(headers: string[], rows: string[][]): string {
   ].join('\n');
 }
 
-export function downloadTextFile(
-  fileName: string,
-  content: string,
-  mimeType: string
-): void {
-  const blob = new Blob([content], { type: mimeType });
+export function downloadBlobFile(fileName: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = fileName;
   anchor.click();
   URL.revokeObjectURL(url);
+}
+
+export function downloadTextFile(
+  fileName: string,
+  content: string,
+  mimeType: string
+): void {
+  downloadBlobFile(fileName, new Blob([content], { type: mimeType }));
 }
 
 export async function downloadXlsxTemplate(

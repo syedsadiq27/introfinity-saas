@@ -2,6 +2,7 @@ import { type DynamicModule, Global, Module } from '@nestjs/common';
 import type { AppEnv } from '../../config/env';
 import { NOTIFICATION_PORT } from '../../foundation/notifications/notification.port';
 import { LocalNotificationAdapter } from '../notifications/notification.adapter';
+import { PlatformExportRegistry } from '../../business/exports/platform-export-registry.service';
 import { AccessControlRepository } from './access-control.repository';
 import { BillingCorrectionRepository } from './billing-correction.repository';
 import { BillingInvoiceRepository } from './billing-invoice.repository';
@@ -11,10 +12,12 @@ import { BillingReportingRepository } from './billing-reporting.repository';
 import { BranchRepository } from './branch.repository';
 import { BusinessSettingsRepository } from './business-settings.repository';
 import { CustomerRepository } from './customer.repository';
+import { ExportRepository } from './export.repository';
 import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
 import { GymAnalyticsRepository } from './gym-analytics.repository';
 import { GymBillingRepository } from './gym-billing.repository';
 import { GymCustomerProfileRepository } from './gym-customer-profile.repository';
+import { GymExportRepository } from './gym-export.repository';
 import { GymMembershipRepository } from './gym-membership.repository';
 import { GymPlanRepository } from './gym-plan.repository';
 import { GymRemindersRepository } from './gym-reminders.repository';
@@ -39,6 +42,9 @@ export class FirebaseModule {
         PrivateStorageService,
         IdentityRepository,
         ImportRepository,
+        PlatformExportRegistry,
+        ExportRepository,
+        GymExportRepository,
         TenantRepository,
         AccessControlRepository,
         InvitationRepository,
@@ -71,6 +77,9 @@ export class FirebaseModule {
         PrivateStorageService,
         IdentityRepository,
         ImportRepository,
+        PlatformExportRegistry,
+        ExportRepository,
+        GymExportRepository,
         TenantRepository,
         AccessControlRepository,
         InvitationRepository,

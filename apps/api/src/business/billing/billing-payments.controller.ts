@@ -42,6 +42,7 @@ import { BillingPaymentRepository } from '../../infrastructure/firebase/billing-
 import {
   applyCustomerCreditBodySchema,
   listHistoricalReceiptsQuerySchema,
+  listOpeningBalancesQuerySchema,
   listPaymentsQuerySchema,
   recordPaymentBodySchema,
 } from './billing.schemas';
@@ -297,6 +298,38 @@ export class BillingPaymentsController {
       tenantId: ctx.tenant.tenantId,
       invoiceId,
       actorScope: ctx.membership.scope,
+    });
+    return {
+      data,
+      subscriptionWarning: ctx.subscriptionWarning,
+    };
+  }
+
+  @Get('opening-balances')
+  @RequireTenantPermission('tenant:payments:read')
+  @ApiIdParam('tenantId', 'Opaque tenant identifier')
+  @ApiZodQuery(listOpeningBalancesQuerySchema)
+  @ApiOperation({
+    summary:
+      'List opening receivable and credit balances within caller branch scope',
+  })
+  @ApiZodResponse(
+    200,
+    'ListOpeningBalancesResponse',
+    'Opening receivable and credit balance records'
+  )
+  @ApiStandardErrors([400, 401, 403])
+  async listOpeningBalances(
+    @CurrentTenantContext() ctx: TenantRequestContext,
+    @Query() rawQuery: Record<string, unknown>
+  ) {
+    const query = parseOrThrow(listOpeningBalancesQuerySchema, rawQuery);
+    const data = await this.billingPayments.listOpeningBalances({
+      tenantId: ctx.tenant.tenantId,
+      actorScope: ctx.membership.scope,
+      branchId: query.branchId,
+      customerId: query.customerId,
+      balanceType: query.balanceType,
     });
     return {
       data,

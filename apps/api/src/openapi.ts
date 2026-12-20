@@ -33,8 +33,10 @@ import {
   listHistoricalReceiptsResponseSchema,
   listInvoicesResponseSchema,
   listLedgerResponseSchema,
+  listOpeningBalancesResponseSchema,
   listPaymentsResponseSchema,
   listRefundsResponseSchema,
+  openingBalanceRecordSchema,
   paymentAllocationRecordSchema,
   paymentRecordSchema,
   paymentResponseSchema,
@@ -47,11 +49,19 @@ import {
 } from './business/billing/billing.schemas';
 import { financialReportResponseSchema } from './business/billing/billing-reporting.schemas';
 import {
-  approveOpeningBalanceImportRequestSchema,
+  createPlatformExportRequestSchema,
+  createPlatformExportResponseSchema,
+  listExportDatasetsResponseSchema,
+  previewPlatformExportRequestSchema,
+  previewPlatformExportResponseSchema,
+} from './business/exports/export.schemas';
+import {
   executeImportRequestSchema,
   executeImportResponseSchema,
   getImportJobResponseSchema,
+  listDataMovementActivityResponseSchema,
   listImportJobsResponseSchema,
+  listPlatformTenantBranchesResponseSchema,
   validateCoreImportRequestSchema,
   validateImportResponseSchema,
 } from './business/imports/import.schemas';
@@ -775,11 +785,6 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     io: 'output',
   },
   {
-    name: 'ApproveOpeningBalanceImportRequest',
-    schema: approveOpeningBalanceImportRequestSchema,
-    io: 'input',
-  },
-  {
     name: 'ListImportJobsResponse',
     schema: listImportJobsResponseSchema,
     io: 'output',
@@ -787,6 +792,51 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
   {
     name: 'GetImportJobResponse',
     schema: getImportJobResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListDataMovementActivityResponse',
+    schema: listDataMovementActivityResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListPlatformTenantBranchesResponse',
+    schema: listPlatformTenantBranchesResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListExportDatasetsResponse',
+    schema: listExportDatasetsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'PreviewPlatformExportRequest',
+    schema: previewPlatformExportRequestSchema,
+    io: 'input',
+  },
+  {
+    name: 'PreviewPlatformExportResponse',
+    schema: previewPlatformExportResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'CreatePlatformExportRequest',
+    schema: createPlatformExportRequestSchema,
+    io: 'input',
+  },
+  {
+    name: 'CreatePlatformExportResponse',
+    schema: createPlatformExportResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'OpeningBalanceRecord',
+    schema: openingBalanceRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListOpeningBalancesResponse',
+    schema: listOpeningBalancesResponseSchema,
     io: 'output',
   },
   {
@@ -911,6 +961,7 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
   expectsBinaryBody?: boolean;
   binaryResponse?: boolean;
   binaryPdfResponse?: boolean;
+  binaryExportResponse?: boolean;
   expectsIdempotencyKey?: boolean;
   successStatus: string;
 }> = [
@@ -1542,43 +1593,77 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     successStatus: '200',
   },
   {
-    method: 'post',
-    path: '/v1/tenants/{tenantId}/imports/validate',
-    expectsBody: true,
-    successStatus: '201',
-  },
-  {
-    method: 'post',
-    path: '/v1/tenants/{tenantId}/imports/{jobId}/execute',
-    expectsBody: true,
-    successStatus: '200',
-  },
-  {
-    method: 'post',
-    path: '/v1/tenants/{tenantId}/imports/{jobId}/approve',
-    expectsBody: true,
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/opening-balances',
     successStatus: '200',
   },
   {
     method: 'get',
-    path: '/v1/tenants/{tenantId}/imports',
+    path: '/v1/platform/tenants/{tenantId}/data/branches',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/platform/tenants/{tenantId}/data/imports/validate',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/platform/tenants/{tenantId}/data/imports/{jobId}/execute',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
     successStatus: '200',
   },
   {
     method: 'get',
-    path: '/v1/tenants/{tenantId}/imports/{jobId}',
+    path: '/v1/platform/tenants/{tenantId}/data/imports',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/platform/tenants/{tenantId}/data/imports/{jobId}',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/platform/tenants/{tenantId}/data/activity',
     successStatus: '200',
   },
   {
     method: 'post',
-    path: '/v1/tenants/{tenantId}/gym/imports/validate',
+    path: '/v1/platform/tenants/{tenantId}/data/gym/imports/validate',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/platform/tenants/{tenantId}/data/gym/imports/{jobId}/execute',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/platform/tenants/{tenantId}/data/exports/datasets',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/platform/tenants/{tenantId}/data/exports/preview',
+    expectsBody: true,
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/platform/tenants/{tenantId}/data/exports',
     expectsBody: true,
     successStatus: '201',
   },
   {
-    method: 'post',
-    path: '/v1/tenants/{tenantId}/gym/imports/{jobId}/execute',
-    expectsBody: true,
+    method: 'get',
+    path: '/v1/platform/tenants/{tenantId}/data/exports/{exportId}/download',
+    binaryExportResponse: true,
     successStatus: '200',
   },
 ];
@@ -1796,6 +1881,20 @@ export function validateOpenApiDocument(document: OpenAPIObject): void {
         if (!respObj.content?.['application/pdf']?.schema) {
           issues.push(
             `${key} response ${expected.successStatus} is missing application/pdf schema`
+          );
+        }
+      } else if (expected.binaryExportResponse) {
+        const hasExportResp =
+          Boolean(respObj.content?.['text/csv']?.schema) &&
+          Boolean(
+            respObj.content?.[
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            ]?.schema
+          ) &&
+          Boolean(respObj.content?.['application/zip']?.schema);
+        if (!hasExportResp) {
+          issues.push(
+            `${key} response ${expected.successStatus} is missing binary export schemas`
           );
         }
       } else if (!respObj.content?.['application/json']?.schema) {

@@ -17,6 +17,8 @@ import { todayInTimeZone } from '../../business/branches/branch-policy';
 import { DEFAULT_PHOTO_CROP } from '../../business/customers/customer-policy';
 import {
   CORE_IMPORT_FIELD_SPECS,
+  computeImportFileFingerprint,
+  computeImportFinancialControlTotals,
   computeImportRowFingerprint,
   extractMappedFields,
   normalizeLookupKey,
@@ -30,8 +32,10 @@ import {
 } from '../../business/imports/import-policy';
 import type {
   CoreImportType,
+  DataMovementActivityRecord,
   ImportColumnMapping,
   ImportFieldError,
+  ImportFinancialControlTotal,
   ImportJobRecord,
   ImportOptions,
   ImportRowPreview,
@@ -42,10 +46,12 @@ import type {
   NormalizedCustomerRow,
   NormalizedHistoricalPaymentRow,
   NormalizedOpeningBalanceRow,
+  PlatformTenantBranchOption,
 } from '../../business/imports/import.types';
-import { scopeCovers } from '../../foundation/access-control/access-policy';
-import type { TenantScope } from '../../foundation/tenants/tenant.types';
-import { computeCanonicalRequestHash } from '../../foundation/tenants/tenant-policy';
+import {
+  computeCanonicalRequestHash,
+  computeIdempotencyScopeHash,
+} from '../../foundation/tenants/tenant-policy';
 import {
   GYM_IMPORT_FIELD_SPECS,
   validateGymCombinedRegisterRow,
@@ -62,21 +68,12 @@ import {
   IDEMPOTENCY_TTL_MS,
   isActiveIdempotencyRecord,
   paginateFilteredFirestoreQuery,
-  revalidateTenantActorInTransaction,
+  revalidatePlatformActorInTransaction,
   toIsoString,
 } from './firestore-helpers';
 
 function hashNaturalKey(parts: string[]): string {
   return createHash('sha256').update(parts.join('::')).digest('hex');
-}
-
-function resolveAuthorizedBranchSet(
-  actorScope: TenantScope
-): Set<string> | null {
-  if (actorScope.type === 'tenant') {
-    return null;
-  }
-  return new Set(actorScope.branchIds);
 }
 
 function mapImportJob(
@@ -86,11 +83,15 @@ function mapImportJob(
 ): ImportJobRecord {
   const summaryRaw = (data.summary ?? {}) as Record<string, unknown>;
   const optionsRaw = (data.options ?? {}) as Record<string, unknown>;
+  const totalsRaw = Array.isArray(data.financialControlTotals)
+    ? (data.financialControlTotals as ImportFinancialControlTotal[])
+    : [];
   return {
     jobId,
     tenantId,
     importType: String(data.importType ?? ''),
     fileName: String(data.fileName ?? ''),
+    fileFingerprint: String(data.fileFingerprint ?? ''),
     headers: Array.isArray(data.headers) ? (data.headers as string[]) : [],
     status: String(data.status ?? 'validated') as ImportJobRecord['status'],
     options: {
@@ -114,16 +115,60 @@ function mapImportJob(
       failedCount: Number(summaryRaw.failedCount ?? 0),
       warningCount: Number(summaryRaw.warningCount ?? 0),
     },
-    requiresOwnerApproval: Boolean(data.requiresOwnerApproval),
-    approvedByUid:
-      typeof data.approvedByUid === 'string' ? data.approvedByUid : null,
-    approvedAt: data.approvedAt ? toIsoString(data.approvedAt) : null,
-    approvalReason:
-      typeof data.approvalReason === 'string' ? data.approvalReason : null,
+    financialControlTotals: totalsRaw,
+    reason: typeof data.reason === 'string' ? data.reason : null,
     createdByUid: String(data.createdByUid ?? 'unknown'),
+    executedByUid:
+      typeof data.executedByUid === 'string' ? data.executedByUid : null,
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
     completedAt: data.completedAt ? toIsoString(data.completedAt) : null,
+  };
+}
+
+function mapDataMovementActivity(
+  tenantId: string,
+  eventId: string,
+  data: Record<string, unknown>
+): DataMovementActivityRecord {
+  const scopeRaw = (data.scope ?? {}) as Record<string, unknown>;
+  const countsRaw = (data.recordCounts ?? {}) as Record<string, unknown>;
+  return {
+    eventId,
+    tenantId,
+    action: data.action === 'export' ? 'export' : 'import',
+    actorUid: String(data.actorUid ?? 'unknown'),
+    actorEmail: typeof data.actorEmail === 'string' ? data.actorEmail : null,
+    datasets: Array.isArray(data.datasets) ? (data.datasets as string[]) : [],
+    format: typeof data.format === 'string' ? data.format : null,
+    scope: {
+      branchId:
+        typeof scopeRaw.branchId === 'string' ? scopeRaw.branchId : null,
+      dateFrom:
+        typeof scopeRaw.dateFrom === 'string' ? scopeRaw.dateFrom : null,
+      dateTo: typeof scopeRaw.dateTo === 'string' ? scopeRaw.dateTo : null,
+    },
+    reason: String(data.reason ?? ''),
+    fileName: String(data.fileName ?? ''),
+    fileFingerprint: String(data.fileFingerprint ?? ''),
+    recordCounts: {
+      total: Number(countsRaw.total ?? 0),
+      imported: Number(countsRaw.imported ?? 0),
+      alreadyImported: Number(countsRaw.alreadyImported ?? 0),
+      failed: Number(countsRaw.failed ?? 0),
+      exported: Number(countsRaw.exported ?? 0),
+    },
+    financialControlTotals: Array.isArray(data.financialControlTotals)
+      ? (data.financialControlTotals as ImportFinancialControlTotal[])
+      : [],
+    outcome:
+      data.outcome === 'failed'
+        ? 'failed'
+        : data.outcome === 'completed_with_errors'
+          ? 'completed_with_errors'
+          : 'completed',
+    referenceId: String(data.referenceId ?? ''),
+    createdAt: toIsoString(data.createdAt),
   };
 }
 
@@ -132,6 +177,51 @@ export class ImportRepository {
   constructor(
     @Inject(FirebaseService) private readonly firebase: FirebaseService
   ) {}
+
+  async assertTenantExists(tenantId: string): Promise<{
+    tenantId: string;
+    enabledProducts: string[];
+  }> {
+    const db = this.firebase.firestore;
+    const [tenantSnap, subSnap] = await Promise.all([
+      db.doc(`tenants/${tenantId}`).get(),
+      db.doc(`tenants/${tenantId}/subscriptions/current`).get(),
+    ]);
+    if (!tenantSnap.exists) {
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Tenant not found.',
+      });
+    }
+    const enabledProducts = Array.isArray(subSnap.get('enabledProducts'))
+      ? (subSnap.get('enabledProducts') as string[])
+      : [];
+    return { tenantId, enabledProducts };
+  }
+
+  async listTenantBranchesForDataOps(
+    tenantId: string
+  ): Promise<PlatformTenantBranchOption[]> {
+    await this.assertTenantExists(tenantId);
+    const snap = await this.firebase.firestore
+      .collection(`tenants/${tenantId}/branches`)
+      .get();
+    return snap.docs
+      .map((doc) => {
+        const d = doc.data() as Record<string, unknown>;
+        return {
+          branchId: doc.id,
+          name: String(d.name ?? ''),
+          code: String(d.code ?? ''),
+          currency: String(d.currency ?? 'USD').toUpperCase(),
+          status:
+            d.status === 'archived'
+              ? ('archived' as const)
+              : ('active' as const),
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
 
   private async loadTenantLookups(tenantId: string): Promise<{
     branches: BranchLookupItem[];
@@ -259,12 +349,12 @@ export class ImportRepository {
     tenantId: string;
     importType: string;
     fileName: string;
+    fileFingerprint: string;
     headers: string[];
     options: ImportOptions;
     actorUid: string;
     previewRows: ImportRowPreview[];
     columnErrors: ImportFieldError[];
-    requiresOwnerApproval: boolean;
   }): Promise<ImportJobRecord> {
     const db = this.firebase.firestore;
     const jobId = randomUUID();
@@ -293,11 +383,17 @@ export class ImportRepository {
       warningCount,
     };
 
+    const financialControlTotals = computeImportFinancialControlTotals(
+      params.importType,
+      params.previewRows
+    );
+
     const jobData = {
       jobId,
       tenantId: params.tenantId,
       importType: params.importType,
       fileName: params.fileName,
+      fileFingerprint: params.fileFingerprint,
       headers: params.headers,
       status: 'validated',
       options: {
@@ -306,14 +402,13 @@ export class ImportRepository {
         defaultBranchName: params.options.defaultBranchName ?? null,
       },
       summary,
+      financialControlTotals,
+      reason: null,
       columnErrors: params.columnErrors,
       previewRows: params.previewRows,
       resultRows: [],
-      requiresOwnerApproval: params.requiresOwnerApproval,
-      approvedByUid: null,
-      approvedAt: null,
-      approvalReason: null,
       createdByUid: params.actorUid,
+      executedByUid: null,
       createdAt: now,
       updatedAt: now,
       completedAt: null,
@@ -329,7 +424,6 @@ export class ImportRepository {
   async validateCoreImport(params: {
     tenantId: string;
     actorUid: string;
-    actorScope: TenantScope;
     importType: CoreImportType;
     fileName: string;
     columnMapping: ImportColumnMapping;
@@ -340,17 +434,12 @@ export class ImportRepository {
     columnErrors: ImportFieldError[];
     rows: ImportRowPreview[];
   }> {
-    if (
-      params.importType === 'branches' &&
-      params.actorScope.type !== 'tenant'
-    ) {
-      throw new ForbiddenException({
-        code: 'FORBIDDEN',
-        message:
-          'Tenant-wide branch write permission is required to import branches.',
-      });
-    }
+    await this.assertTenantExists(params.tenantId);
 
+    const fileFingerprint = computeImportFileFingerprint(
+      params.columnMapping.headers,
+      params.rows
+    );
     const spec = CORE_IMPORT_FIELD_SPECS[params.importType];
     const columnErrors = validateColumnMapping({
       columnMapping: params.columnMapping,
@@ -371,18 +460,18 @@ export class ImportRepository {
         tenantId: params.tenantId,
         importType: params.importType,
         fileName: params.fileName,
+        fileFingerprint,
         headers: params.columnMapping.headers,
         options: params.options,
         actorUid: params.actorUid,
         previewRows: failedPreview,
         columnErrors,
-        requiresOwnerApproval: params.importType === 'opening_balances',
       });
       return { job, columnErrors, rows: failedPreview };
     }
 
     const lookups = await this.loadTenantLookups(params.tenantId);
-    const authorizedBranches = resolveAuthorizedBranchSet(params.actorScope);
+    const authorizedBranches: Set<string> | null = null;
 
     const existingBranchCodes = new Set(
       lookups.branches.map((b) => normalizeLookupKey(b.code))
@@ -581,12 +670,12 @@ export class ImportRepository {
       tenantId: params.tenantId,
       importType: params.importType,
       fileName: params.fileName,
+      fileFingerprint,
       headers: params.columnMapping.headers,
       options: params.options,
       actorUid: params.actorUid,
       previewRows,
       columnErrors: [],
-      requiresOwnerApproval: params.importType === 'opening_balances',
     });
 
     return { job, columnErrors: [], rows: previewRows };
@@ -595,7 +684,6 @@ export class ImportRepository {
   async validateGymImport(params: {
     tenantId: string;
     actorUid: string;
-    actorScope: TenantScope;
     importType: GymImportType;
     fileName: string;
     columnMapping: ImportColumnMapping;
@@ -606,6 +694,18 @@ export class ImportRepository {
     columnErrors: ImportFieldError[];
     rows: ImportRowPreview[];
   }> {
+    const tenantInfo = await this.assertTenantExists(params.tenantId);
+    if (!tenantInfo.enabledProducts.includes('gym')) {
+      throw new ForbiddenException({
+        code: 'PRODUCT_NOT_ENABLED',
+        message: 'Gym product is not enabled for this tenant.',
+      });
+    }
+
+    const fileFingerprint = computeImportFileFingerprint(
+      params.columnMapping.headers,
+      params.rows
+    );
     const spec = GYM_IMPORT_FIELD_SPECS[params.importType];
     const columnErrors = validateColumnMapping({
       columnMapping: params.columnMapping,
@@ -626,18 +726,18 @@ export class ImportRepository {
         tenantId: params.tenantId,
         importType: params.importType,
         fileName: params.fileName,
+        fileFingerprint,
         headers: params.columnMapping.headers,
         options: params.options,
         actorUid: params.actorUid,
         previewRows: failedPreview,
         columnErrors,
-        requiresOwnerApproval: false,
       });
       return { job, columnErrors, rows: failedPreview };
     }
 
     const lookups = await this.loadTenantLookups(params.tenantId);
-    const authorizedBranches = resolveAuthorizedBranchSet(params.actorScope);
+    const authorizedBranches: Set<string> | null = null;
 
     const existingPlanKeys = new Set(
       lookups.plans.map(
@@ -810,12 +910,12 @@ export class ImportRepository {
       tenantId: params.tenantId,
       importType: params.importType,
       fileName: params.fileName,
+      fileFingerprint,
       headers: params.columnMapping.headers,
       options: params.options,
       actorUid: params.actorUid,
       previewRows,
       columnErrors: [],
-      requiresOwnerApproval: false,
     });
 
     return { job, columnErrors: [], rows: previewRows };
@@ -825,13 +925,14 @@ export class ImportRepository {
     tenantId: string;
     jobId: string;
     actorUid: string;
-    actorScope: TenantScope;
-    requiredPermission: string;
+    actorEmail: string | null;
     expectedTypes: readonly string[];
     idempotencyKey: string;
     requestId: string;
     proceedWithValidRows: boolean;
+    reason: string;
   }): Promise<{ job: ImportJobRecord; rows: ImportRowResult[] }> {
+    const tenantInfo = await this.assertTenantExists(params.tenantId);
     const db = this.firebase.firestore;
     const jobRef = db.doc(
       `tenants/${params.tenantId}/importJobs/${params.jobId}`
@@ -852,12 +953,53 @@ export class ImportRepository {
         message: `Import job type "${importType}" cannot be executed on this endpoint.`,
       });
     }
+    if (
+      importType.startsWith('gym_') &&
+      !tenantInfo.enabledProducts.includes('gym')
+    ) {
+      throw new ForbiddenException({
+        code: 'PRODUCT_NOT_ENABLED',
+        message: 'Gym product is not enabled for this tenant.',
+      });
+    }
+
+    const scopeHash = computeIdempotencyScopeHash({
+      actorUid: params.actorUid,
+      routeKey:
+        'POST /v1/platform/tenants/:tenantId/data/imports/:jobId/execute',
+      scopeId: `${params.tenantId}:${params.jobId}`,
+      idempotencyKey: params.idempotencyKey,
+    });
+    const requestHash = computeCanonicalRequestHash({
+      jobId: params.jobId,
+      proceedWithValidRows: params.proceedWithValidRows,
+      reason: params.reason,
+    });
+    const idemRef = db.doc(`idempotencyKeys/${scopeHash}`);
+    const idemSnap = await idemRef.get();
+    const nowCheck = Timestamp.now();
+    if (isActiveIdempotencyRecord(idemSnap, nowCheck.toMillis())) {
+      const storedHash = String(idemSnap.get('requestHash') ?? '');
+      if (storedHash !== requestHash) {
+        throw new ConflictException({
+          code: 'IDEMPOTENCY_CONFLICT',
+          message:
+            'Idempotency-Key was already used with a different import execution payload.',
+        });
+      }
+      if (String(jobData.status ?? '') === 'completed') {
+        const existingResults = Array.isArray(jobData.resultRows)
+          ? (jobData.resultRows as ImportRowResult[])
+          : [];
+        return {
+          job: mapImportJob(params.tenantId, params.jobId, jobData),
+          rows: existingResults,
+        };
+      }
+    }
 
     const currentStatus = String(jobData.status ?? '');
-    if (
-      currentStatus === 'completed' ||
-      currentStatus === 'pending_owner_approval'
-    ) {
+    if (currentStatus === 'completed') {
       const existingResults = Array.isArray(jobData.resultRows)
         ? (jobData.resultRows as ImportRowResult[])
         : [];
@@ -893,74 +1035,10 @@ export class ImportRepository {
       });
     }
 
-    if (importType === 'opening_balances') {
-      const now = Timestamp.now();
-      const stagedResults: ImportRowResult[] = previewRows.map((row) => ({
-        sourceLineNumber: row.sourceLineNumber,
-        originalValues: row.originalValues,
-        outcome:
-          row.status === 'already_imported' ? 'already_imported' : 'failed',
-        rowFingerprint: row.rowFingerprint,
-        createdIds: {},
-        errors: row.status === 'ready' ? [] : row.errors,
-        warnings:
-          row.status === 'ready'
-            ? [
-                'Staged for mandatory Tenant Owner approval before posting to ledger.',
-              ]
-            : row.warnings,
-      }));
-      const summary: ImportSummary = {
-        totalRecords: previewRows.length,
-        readyCount: previewRows.filter((r) => r.status === 'ready').length,
-        importedCount: 0,
-        alreadyImportedCount: previewRows.filter(
-          (r) => r.status === 'already_imported'
-        ).length,
-        failedCount: previewRows.filter((r) => r.status === 'failed').length,
-        warningCount: previewRows.reduce(
-          (sum, r) => sum + r.warnings.length,
-          0
-        ),
-      };
-      await jobRef.update({
-        status: 'pending_owner_approval',
-        summary,
-        resultRows: stagedResults,
-        updatedAt: now,
-      });
-
-      const auditId = randomUUID();
-      await db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`).create({
-        auditId,
-        tenantId: params.tenantId,
-        actorUid: params.actorUid,
-        action: 'import.opening_balances_staged',
-        targetType: 'import_job',
-        targetId: params.jobId,
-        requestId: params.requestId,
-        metadata: {
-          importType,
-          totalRecords: summary.totalRecords,
-          readyForApproval: summary.readyCount,
-          failedCount: summary.failedCount,
-        },
-        createdAt: now,
-      });
-
-      const updatedSnap = await jobRef.get();
-      return {
-        job: mapImportJob(
-          params.tenantId,
-          params.jobId,
-          updatedSnap.data() as Record<string, unknown>
-        ),
-        rows: stagedResults,
-      };
-    }
-
     await jobRef.update({
       status: 'processing',
+      reason: params.reason,
+      executedByUid: params.actorUid,
       updatedAt: Timestamp.now(),
     });
 
@@ -998,8 +1076,7 @@ export class ImportRepository {
         importType,
         row,
         actorUid: params.actorUid,
-        actorScope: params.actorScope,
-        requiredPermission: params.requiredPermission,
+        reason: params.reason,
         requestId: params.requestId,
       });
       results.push(rowResult);
@@ -1017,32 +1094,87 @@ export class ImportRepository {
       warningCount: results.reduce((sum, r) => sum + r.warnings.length, 0),
     };
 
+    const financialControlTotals = Array.isArray(jobData.financialControlTotals)
+      ? (jobData.financialControlTotals as ImportFinancialControlTotal[])
+      : [];
+    const fileFingerprint = String(jobData.fileFingerprint ?? '');
+    const fileName = String(jobData.fileName ?? '');
+
     await jobRef.update({
       status: 'completed',
       summary,
       resultRows: results,
+      reason: params.reason,
+      executedByUid: params.actorUid,
       updatedAt: now,
       completedAt: now,
     });
 
-    const auditId = randomUUID();
-    await db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`).create({
-      auditId,
-      tenantId: params.tenantId,
-      actorUid: params.actorUid,
-      action: 'import.completed',
-      targetType: 'import_job',
-      targetId: params.jobId,
-      requestId: params.requestId,
-      metadata: {
-        importType,
-        totalRecords: summary.totalRecords,
-        importedCount: summary.importedCount,
-        alreadyImportedCount: summary.alreadyImportedCount,
-        failedCount: summary.failedCount,
-      },
+    await idemRef.set({
+      requestHash,
+      expiresAt: Timestamp.fromMillis(now.toMillis() + IDEMPOTENCY_TTL_MS),
       createdAt: now,
     });
+
+    const outcome: 'completed' | 'completed_with_errors' =
+      summary.failedCount > 0 ? 'completed_with_errors' : 'completed';
+
+    const platformAuditId = randomUUID();
+    const activityEventId = randomUUID();
+    await Promise.all([
+      db.doc(`platformAuditLogs/${platformAuditId}`).create({
+        auditId: platformAuditId,
+        tenantId: params.tenantId,
+        actorUid: params.actorUid,
+        action: 'platform.data.import_executed',
+        targetType: 'import_job',
+        targetId: params.jobId,
+        requestId: params.requestId,
+        metadata: {
+          importType,
+          fileName,
+          fileFingerprint,
+          reason: params.reason,
+          totalRecords: summary.totalRecords,
+          importedCount: summary.importedCount,
+          alreadyImportedCount: summary.alreadyImportedCount,
+          failedCount: summary.failedCount,
+          financialControlTotals,
+          outcome,
+        },
+        createdAt: now,
+      }),
+      db
+        .doc(`tenants/${params.tenantId}/dataMovementLogs/${activityEventId}`)
+        .create({
+          eventId: activityEventId,
+          tenantId: params.tenantId,
+          action: 'import',
+          actorUid: params.actorUid,
+          actorEmail: params.actorEmail,
+          datasets: [importType],
+          format: fileName.toLowerCase().endsWith('.xlsx') ? 'xlsx' : 'csv',
+          scope: {
+            branchId: null,
+            dateFrom: null,
+            dateTo: null,
+          },
+          reason: params.reason,
+          fileName,
+          fileFingerprint,
+          recordCounts: {
+            total: summary.totalRecords,
+            imported: summary.importedCount,
+            alreadyImported: summary.alreadyImportedCount,
+            failed: summary.failedCount,
+            exported: 0,
+          },
+          financialControlTotals,
+          outcome,
+          referenceId: params.jobId,
+          createdAt: now,
+        }),
+    ]);
 
     const updatedSnap = await jobRef.get();
     return {
@@ -1061,8 +1193,7 @@ export class ImportRepository {
     importType: string;
     row: ImportRowPreview;
     actorUid: string;
-    actorScope: TenantScope;
-    requiredPermission: string;
+    reason: string;
     requestId: string;
   }): Promise<ImportRowResult> {
     const db = this.firebase.firestore;
@@ -1074,12 +1205,11 @@ export class ImportRepository {
     try {
       return await db.runTransaction(async (tx) => {
         const now = Timestamp.now();
-        await revalidateTenantActorInTransaction(
+        await revalidatePlatformActorInTransaction(
           db,
           tx,
-          params.tenantId,
           params.actorUid,
-          params.requiredPermission
+          'platform:data:import'
         );
 
         const existingLock = await tx.get(lockRef);
@@ -1171,29 +1301,6 @@ export class ImportRepository {
         if (params.importType === 'customers') {
           const norm = params.row
             .normalized as unknown as NormalizedCustomerRow;
-          if (
-            !scopeCovers(params.actorScope, {
-              type: 'branches',
-              branchIds: [norm.branchId],
-            })
-          ) {
-            return {
-              sourceLineNumber: params.row.sourceLineNumber,
-              originalValues: params.row.originalValues,
-              outcome: 'failed',
-              rowFingerprint: fingerprint,
-              createdIds: {},
-              errors: [
-                {
-                  field: 'branchName',
-                  code: 'BRANCH_OUT_OF_SCOPE',
-                  message:
-                    'Target branch is outside your authorized branch scope.',
-                },
-              ],
-              warnings: [],
-            };
-          }
 
           const dupSnap = await tx.get(
             db
@@ -1274,29 +1381,6 @@ export class ImportRepository {
         if (params.importType === 'historical_payments') {
           const norm = params.row
             .normalized as unknown as NormalizedHistoricalPaymentRow;
-          if (
-            !scopeCovers(params.actorScope, {
-              type: 'branches',
-              branchIds: [norm.branchId],
-            })
-          ) {
-            return {
-              sourceLineNumber: params.row.sourceLineNumber,
-              originalValues: params.row.originalValues,
-              outcome: 'failed',
-              rowFingerprint: fingerprint,
-              createdIds: {},
-              errors: [
-                {
-                  field: 'branchName',
-                  code: 'BRANCH_OUT_OF_SCOPE',
-                  message:
-                    'Target branch is outside your authorized branch scope.',
-                },
-              ],
-              warnings: [],
-            };
-          }
 
           const refLockId = hashNaturalKey([
             'histpay',
@@ -1393,30 +1477,6 @@ export class ImportRepository {
 
         if (params.importType === 'gym_plans') {
           const norm = params.row.normalized as unknown as NormalizedGymPlanRow;
-          if (
-            norm.branchId &&
-            !scopeCovers(params.actorScope, {
-              type: 'branches',
-              branchIds: [norm.branchId],
-            })
-          ) {
-            return {
-              sourceLineNumber: params.row.sourceLineNumber,
-              originalValues: params.row.originalValues,
-              outcome: 'failed',
-              rowFingerprint: fingerprint,
-              createdIds: {},
-              errors: [
-                {
-                  field: 'branchName',
-                  code: 'BRANCH_OUT_OF_SCOPE',
-                  message:
-                    'Target branch is outside your authorized branch scope.',
-                },
-              ],
-              warnings: [],
-            };
-          }
 
           const existingPlans = await tx.get(
             db
@@ -1492,29 +1552,6 @@ export class ImportRepository {
         if (params.importType === 'gym_memberships') {
           const norm = params.row
             .normalized as unknown as NormalizedGymMembershipRow;
-          if (
-            !scopeCovers(params.actorScope, {
-              type: 'branches',
-              branchIds: [norm.branchId],
-            })
-          ) {
-            return {
-              sourceLineNumber: params.row.sourceLineNumber,
-              originalValues: params.row.originalValues,
-              outcome: 'failed',
-              rowFingerprint: fingerprint,
-              createdIds: {},
-              errors: [
-                {
-                  field: 'branchName',
-                  code: 'BRANCH_OUT_OF_SCOPE',
-                  message:
-                    'Target branch is outside your authorized branch scope.',
-                },
-              ],
-              warnings: [],
-            };
-          }
 
           const [planSnap, custSnap, existingMemsSnap] = await Promise.all([
             tx.get(
@@ -1690,29 +1727,6 @@ export class ImportRepository {
         if (params.importType === 'gym_customer_membership_register') {
           const norm = params.row
             .normalized as unknown as NormalizedGymCombinedRegisterRow;
-          if (
-            !scopeCovers(params.actorScope, {
-              type: 'branches',
-              branchIds: [norm.customer.branchId],
-            })
-          ) {
-            return {
-              sourceLineNumber: params.row.sourceLineNumber,
-              originalValues: params.row.originalValues,
-              outcome: 'failed',
-              rowFingerprint: fingerprint,
-              createdIds: {},
-              errors: [
-                {
-                  field: 'branchName',
-                  code: 'BRANCH_OUT_OF_SCOPE',
-                  message:
-                    'Target branch is outside your authorized branch scope.',
-                },
-              ],
-              warnings: [],
-            };
-          }
 
           const [planSnap, dupCustSnap] = await Promise.all([
             tx.get(
@@ -1918,6 +1932,237 @@ export class ImportRepository {
           };
         }
 
+        if (params.importType === 'opening_balances') {
+          const norm = params.row
+            .normalized as unknown as NormalizedOpeningBalanceRow;
+          const obLockKey = hashNaturalKey([
+            norm.branchId,
+            norm.customerId,
+            norm.currency,
+            norm.balanceType,
+            normalizeLookupKey(norm.reference),
+          ]);
+          const obLockRef = db.doc(
+            `tenants/${params.tenantId}/openingBalanceLocks/${obLockKey}`
+          );
+          const accountKey = buildCustomerBillingAccountKey(
+            norm.customerId,
+            norm.branchId,
+            norm.currency
+          );
+          const accountRef = db.doc(
+            `tenants/${params.tenantId}/customerBillingAccounts/${accountKey}`
+          );
+
+          const [existingObLock, customerSnap, branchSnap, accountSnap] =
+            await Promise.all([
+              tx.get(obLockRef),
+              tx.get(
+                db.doc(
+                  `tenants/${params.tenantId}/customers/${norm.customerId}`
+                )
+              ),
+              tx.get(
+                db.doc(`tenants/${params.tenantId}/branches/${norm.branchId}`)
+              ),
+              tx.get(accountRef),
+            ]);
+
+          if (existingObLock.exists) {
+            return {
+              sourceLineNumber: params.row.sourceLineNumber,
+              originalValues: params.row.originalValues,
+              outcome: 'failed',
+              rowFingerprint: fingerprint,
+              createdIds: {},
+              errors: [
+                {
+                  field: 'reference',
+                  code: 'DUPLICATE_BUSINESS_RECORD',
+                  message: `Opening balance reference "${norm.reference}" already exists for this customer.`,
+                },
+              ],
+              warnings: [],
+            };
+          }
+
+          if (!customerSnap.exists || !branchSnap.exists) {
+            return {
+              sourceLineNumber: params.row.sourceLineNumber,
+              originalValues: params.row.originalValues,
+              outcome: 'failed',
+              rowFingerprint: fingerprint,
+              createdIds: {},
+              errors: [
+                {
+                  field: 'customerPhone',
+                  code: 'CUSTOMER_NOT_FOUND',
+                  message: 'Target customer or branch no longer exists.',
+                },
+              ],
+              warnings: [],
+            };
+          }
+
+          const prevAccount = accountSnap.exists
+            ? (accountSnap.data() as Record<string, unknown>)
+            : {};
+          const prevSequence =
+            typeof prevAccount.ledgerSequence === 'number'
+              ? prevAccount.ledgerSequence
+              : typeof prevAccount.lastLedgerSequence === 'number'
+                ? prevAccount.lastLedgerSequence
+                : 0;
+          const nextSequence = prevSequence + 1;
+          const nextVersion =
+            (typeof prevAccount.version === 'number'
+              ? prevAccount.version
+              : 0) + 1;
+
+          const openingBalanceId = randomUUID();
+          const entryId = randomUUID();
+          const lines = buildOpeningBalanceLedgerLines({
+            balanceType: norm.balanceType,
+            amountMinor: norm.amountMinor,
+          });
+
+          tx.create(
+            db.doc(
+              `tenants/${params.tenantId}/openingBalances/${openingBalanceId}`
+            ),
+            {
+              openingBalanceId,
+              tenantId: params.tenantId,
+              branchId: norm.branchId,
+              customerId: norm.customerId,
+              accountKey,
+              currency: norm.currency,
+              balanceType: norm.balanceType,
+              amountMinor: norm.amountMinor,
+              remainingDueMinor:
+                norm.balanceType === 'receivable' ? norm.amountMinor : 0,
+              settledMinor: 0,
+              remainingCreditMinor:
+                norm.balanceType === 'customer_credit' ? norm.amountMinor : 0,
+              consumedMinor: 0,
+              refundedMinor: 0,
+              version: 1,
+              asOfDate: norm.asOfDate,
+              reference: norm.reference,
+              notes: norm.notes,
+              importJobId: params.jobId,
+              approvedByUid: params.actorUid,
+              approvalReason: params.reason,
+              approvedAt: now,
+              createdAt: now,
+              updatedAt: now,
+            }
+          );
+
+          tx.create(
+            db.doc(`tenants/${params.tenantId}/ledgerEntries/${entryId}`),
+            {
+              entryId,
+              tenantId: params.tenantId,
+              branchId: norm.branchId,
+              customerId: norm.customerId,
+              accountKey,
+              currency: norm.currency,
+              sequence: nextSequence,
+              sourceType: 'opening_balance_recorded',
+              sourceId: openingBalanceId,
+              effectiveDate: norm.asOfDate,
+              postedAt: now,
+              actorUid: params.actorUid,
+              requestId: params.requestId,
+              description: `Platform-imported opening ${norm.balanceType} (${norm.reference})`,
+              lines,
+            }
+          );
+
+          const prevReceivable =
+            typeof prevAccount.receivableMinor === 'number'
+              ? prevAccount.receivableMinor
+              : 0;
+          const prevCredit =
+            typeof prevAccount.creditBalanceMinor === 'number'
+              ? prevAccount.creditBalanceMinor
+              : 0;
+
+          tx.set(accountRef, {
+            accountKey,
+            tenantId: params.tenantId,
+            customerId: norm.customerId,
+            branchId: norm.branchId,
+            currency: norm.currency,
+            receivableMinor:
+              norm.balanceType === 'receivable'
+                ? safeAddMinor(prevReceivable, norm.amountMinor)
+                : prevReceivable,
+            creditBalanceMinor:
+              norm.balanceType === 'customer_credit'
+                ? safeAddMinor(prevCredit, norm.amountMinor)
+                : prevCredit,
+            deferredRevenueMinor:
+              typeof prevAccount.deferredRevenueMinor === 'number'
+                ? prevAccount.deferredRevenueMinor
+                : 0,
+            earnedRevenueMinor:
+              typeof prevAccount.earnedRevenueMinor === 'number'
+                ? prevAccount.earnedRevenueMinor
+                : 0,
+            taxLiabilityMinor:
+              typeof prevAccount.taxLiabilityMinor === 'number'
+                ? prevAccount.taxLiabilityMinor
+                : 0,
+            cashCollectedMinor:
+              typeof prevAccount.cashCollectedMinor === 'number'
+                ? prevAccount.cashCollectedMinor
+                : 0,
+            cashRefundedMinor:
+              typeof prevAccount.cashRefundedMinor === 'number'
+                ? prevAccount.cashRefundedMinor
+                : 0,
+            totalInvoicedMinor:
+              typeof prevAccount.totalInvoicedMinor === 'number'
+                ? prevAccount.totalInvoicedMinor
+                : 0,
+            totalCreditedMinor:
+              typeof prevAccount.totalCreditedMinor === 'number'
+                ? prevAccount.totalCreditedMinor
+                : 0,
+            ledgerSequence: nextSequence,
+            version: nextVersion,
+            updatedAt: now,
+          });
+
+          tx.create(obLockRef, {
+            lockId: obLockKey,
+            openingBalanceId,
+            reference: norm.reference,
+            createdAt: now,
+          });
+
+          const createdIds = { openingBalanceId, ledgerEntryId: entryId };
+          tx.create(lockRef, {
+            fingerprint,
+            importType: 'opening_balances',
+            jobId: params.jobId,
+            createdIds,
+            createdAt: now,
+          });
+
+          return {
+            sourceLineNumber: params.row.sourceLineNumber,
+            originalValues: params.row.originalValues,
+            outcome: 'imported',
+            rowFingerprint: fingerprint,
+            createdIds,
+            errors: [],
+            warnings: params.row.warnings,
+          };
+        }
+
         throw new BadRequestException({
           code: 'INVALID_REQUEST',
           message: `Unsupported import type "${params.importType}".`,
@@ -1945,416 +2190,6 @@ export class ImportRepository {
     }
   }
 
-  async approveOpeningBalanceImport(params: {
-    tenantId: string;
-    jobId: string;
-    actorUid: string;
-    isOwner: boolean;
-    approvalReason: string;
-    idempotencyKey: string;
-    requestId: string;
-  }): Promise<{ job: ImportJobRecord; rows: ImportRowResult[] }> {
-    if (!params.isOwner) {
-      throw new ForbiddenException({
-        code: 'FORBIDDEN',
-        message:
-          'Only an active Tenant Owner can approve and post opening balances.',
-      });
-    }
-
-    const db = this.firebase.firestore;
-    const jobRef = db.doc(
-      `tenants/${params.tenantId}/importJobs/${params.jobId}`
-    );
-    const idempotencyHash = createHash('sha256')
-      .update(
-        `approve-import:${params.tenantId}:${params.jobId}:${params.idempotencyKey}`
-      )
-      .digest('hex');
-    const idemRef = db.doc(
-      `tenants/${params.tenantId}/idempotency/${idempotencyHash}`
-    );
-    const requestHash = computeCanonicalRequestHash({
-      jobId: params.jobId,
-      approvalReason: params.approvalReason,
-    });
-
-    const existingIdem = await idemRef.get();
-    if (
-      existingIdem.exists &&
-      isActiveIdempotencyRecord(existingIdem, Date.now())
-    ) {
-      if (existingIdem.get('requestHash') !== requestHash) {
-        throw new ConflictException({
-          code: 'IDEMPOTENCY_CONFLICT',
-          message:
-            'Idempotency key was already used with a different approval payload.',
-        });
-      }
-      const snap = await jobRef.get();
-      const d = snap.data() as Record<string, unknown>;
-      return {
-        job: mapImportJob(params.tenantId, params.jobId, d),
-        rows: Array.isArray(d.resultRows)
-          ? (d.resultRows as ImportRowResult[])
-          : [],
-      };
-    }
-
-    const jobSnap = await jobRef.get();
-    if (!jobSnap.exists) {
-      throw new NotFoundException({
-        code: 'NOT_FOUND',
-        message: 'Import job not found.',
-      });
-    }
-
-    const jobData = jobSnap.data() as Record<string, unknown>;
-    if (jobData.importType !== 'opening_balances') {
-      throw new BadRequestException({
-        code: 'INVALID_REQUEST',
-        message: 'Owner approval is only required for opening balance imports.',
-      });
-    }
-
-    if (jobData.status === 'completed') {
-      return {
-        job: mapImportJob(params.tenantId, params.jobId, jobData),
-        rows: Array.isArray(jobData.resultRows)
-          ? (jobData.resultRows as ImportRowResult[])
-          : [],
-      };
-    }
-
-    if (jobData.status !== 'pending_owner_approval') {
-      throw new ConflictException({
-        code: 'CONFLICT',
-        message:
-          'Opening balance import must be executed and staged before owner approval.',
-      });
-    }
-
-    const previewRows = Array.isArray(jobData.previewRows)
-      ? (jobData.previewRows as ImportRowPreview[])
-      : [];
-
-    const results: ImportRowResult[] = [];
-    for (const row of previewRows) {
-      if (row.status === 'already_imported') {
-        results.push({
-          sourceLineNumber: row.sourceLineNumber,
-          originalValues: row.originalValues,
-          outcome: 'already_imported',
-          rowFingerprint: row.rowFingerprint,
-          createdIds: {},
-          errors: [],
-          warnings: row.warnings,
-        });
-        continue;
-      }
-
-      if (row.status === 'failed' || !row.normalized || !row.rowFingerprint) {
-        results.push({
-          sourceLineNumber: row.sourceLineNumber,
-          originalValues: row.originalValues,
-          outcome: 'failed',
-          rowFingerprint: row.rowFingerprint,
-          createdIds: {},
-          errors: row.errors,
-          warnings: row.warnings,
-        });
-        continue;
-      }
-
-      const norm = row.normalized as unknown as NormalizedOpeningBalanceRow;
-      const fingerprint = row.rowFingerprint;
-      const rowLockRef = db.doc(
-        `tenants/${params.tenantId}/importRowLocks/${fingerprint}`
-      );
-      const obLockKey = hashNaturalKey([
-        norm.branchId,
-        norm.customerId,
-        norm.currency,
-        norm.balanceType,
-        normalizeLookupKey(norm.reference),
-      ]);
-      const obLockRef = db.doc(
-        `tenants/${params.tenantId}/openingBalanceLocks/${obLockKey}`
-      );
-
-      const outcome = await db.runTransaction<ImportRowResult>(async (tx) => {
-        const now = Timestamp.now();
-        const actor = await revalidateTenantActorInTransaction(
-          db,
-          tx,
-          params.tenantId,
-          params.actorUid,
-          'tenant:invoices:write'
-        );
-        if (actor.membership.roleId !== 'owner') {
-          throw new ForbiddenException({
-            code: 'FORBIDDEN',
-            message: 'Active Tenant Owner status is required for approval.',
-          });
-        }
-
-        const existingRowLock = await tx.get(rowLockRef);
-        if (existingRowLock.exists) {
-          return {
-            sourceLineNumber: row.sourceLineNumber,
-            originalValues: row.originalValues,
-            outcome: 'already_imported',
-            rowFingerprint: fingerprint,
-            createdIds: (existingRowLock.get('createdIds') ?? {}) as Record<
-              string,
-              string
-            >,
-            errors: [],
-            warnings: ['Opening balance was already posted previously.'],
-          };
-        }
-
-        const existingObLock = await tx.get(obLockRef);
-        if (existingObLock.exists) {
-          return {
-            sourceLineNumber: row.sourceLineNumber,
-            originalValues: row.originalValues,
-            outcome: 'failed',
-            rowFingerprint: fingerprint,
-            createdIds: {},
-            errors: [
-              {
-                field: 'reference',
-                code: 'DUPLICATE_BUSINESS_RECORD',
-                message: `Opening balance reference "${norm.reference}" already exists for this customer.`,
-              },
-            ],
-            warnings: [],
-          };
-        }
-
-        const accountKey = buildCustomerBillingAccountKey(
-          norm.customerId,
-          norm.branchId,
-          norm.currency
-        );
-        const accountRef = db.doc(
-          `tenants/${params.tenantId}/customerBillingAccounts/${accountKey}`
-        );
-        const accountSnap = await tx.get(accountRef);
-        const prevAccount = accountSnap.exists
-          ? (accountSnap.data() as Record<string, unknown>)
-          : {};
-
-        const prevSequence =
-          typeof prevAccount.lastLedgerSequence === 'number'
-            ? prevAccount.lastLedgerSequence
-            : 0;
-        const nextSequence = prevSequence + 1;
-
-        const openingBalanceId = randomUUID();
-        const entryId = randomUUID();
-        const lines = buildOpeningBalanceLedgerLines({
-          balanceType: norm.balanceType,
-          amountMinor: norm.amountMinor,
-        });
-
-        tx.create(
-          db.doc(
-            `tenants/${params.tenantId}/openingBalances/${openingBalanceId}`
-          ),
-          {
-            openingBalanceId,
-            tenantId: params.tenantId,
-            branchId: norm.branchId,
-            customerId: norm.customerId,
-            accountKey,
-            currency: norm.currency,
-            balanceType: norm.balanceType,
-            amountMinor: norm.amountMinor,
-            remainingCreditMinor:
-              norm.balanceType === 'customer_credit' ? norm.amountMinor : 0,
-            consumedMinor: 0,
-            refundedMinor: 0,
-            asOfDate: norm.asOfDate,
-            reference: norm.reference,
-            notes: norm.notes,
-            importJobId: params.jobId,
-            approvedByUid: params.actorUid,
-            approvalReason: params.approvalReason,
-            approvedAt: now,
-            createdAt: now,
-          }
-        );
-
-        tx.create(
-          db.doc(`tenants/${params.tenantId}/ledgerEntries/${entryId}`),
-          {
-            entryId,
-            tenantId: params.tenantId,
-            branchId: norm.branchId,
-            customerId: norm.customerId,
-            accountKey,
-            currency: norm.currency,
-            sequence: nextSequence,
-            sourceType: 'opening_balance_recorded',
-            sourceId: openingBalanceId,
-            effectiveDate: norm.asOfDate,
-            postedAt: now,
-            actorUid: params.actorUid,
-            requestId: params.requestId,
-            description: `Approved opening ${norm.balanceType} (${norm.reference})`,
-            lines,
-          }
-        );
-
-        const prevReceivable =
-          typeof prevAccount.receivableMinor === 'number'
-            ? prevAccount.receivableMinor
-            : 0;
-        const prevCredit =
-          typeof prevAccount.creditBalanceMinor === 'number'
-            ? prevAccount.creditBalanceMinor
-            : 0;
-
-        tx.set(accountRef, {
-          accountKey,
-          tenantId: params.tenantId,
-          customerId: norm.customerId,
-          branchId: norm.branchId,
-          currency: norm.currency,
-          receivableMinor:
-            norm.balanceType === 'receivable'
-              ? safeAddMinor(prevReceivable, norm.amountMinor)
-              : prevReceivable,
-          creditBalanceMinor:
-            norm.balanceType === 'customer_credit'
-              ? safeAddMinor(prevCredit, norm.amountMinor)
-              : prevCredit,
-          deferredRevenueMinor:
-            typeof prevAccount.deferredRevenueMinor === 'number'
-              ? prevAccount.deferredRevenueMinor
-              : 0,
-          earnedRevenueMinor:
-            typeof prevAccount.earnedRevenueMinor === 'number'
-              ? prevAccount.earnedRevenueMinor
-              : 0,
-          taxLiabilityMinor:
-            typeof prevAccount.taxLiabilityMinor === 'number'
-              ? prevAccount.taxLiabilityMinor
-              : 0,
-          cashCollectedMinor:
-            typeof prevAccount.cashCollectedMinor === 'number'
-              ? prevAccount.cashCollectedMinor
-              : 0,
-          cashRefundedMinor:
-            typeof prevAccount.cashRefundedMinor === 'number'
-              ? prevAccount.cashRefundedMinor
-              : 0,
-          totalInvoicedMinor:
-            typeof prevAccount.totalInvoicedMinor === 'number'
-              ? prevAccount.totalInvoicedMinor
-              : 0,
-          totalCreditedMinor:
-            typeof prevAccount.totalCreditedMinor === 'number'
-              ? prevAccount.totalCreditedMinor
-              : 0,
-          openInvoiceCount:
-            typeof prevAccount.openInvoiceCount === 'number'
-              ? prevAccount.openInvoiceCount
-              : 0,
-          lastLedgerSequence: nextSequence,
-          updatedAt: now,
-        });
-
-        tx.create(obLockRef, {
-          lockId: obLockKey,
-          openingBalanceId,
-          reference: norm.reference,
-          createdAt: now,
-        });
-
-        const createdIds = { openingBalanceId, ledgerEntryId: entryId };
-        tx.create(rowLockRef, {
-          fingerprint,
-          importType: 'opening_balances',
-          jobId: params.jobId,
-          createdIds,
-          createdAt: now,
-        });
-
-        return {
-          sourceLineNumber: row.sourceLineNumber,
-          originalValues: row.originalValues,
-          outcome: 'imported',
-          rowFingerprint: fingerprint,
-          createdIds,
-          errors: [],
-          warnings: row.warnings,
-        };
-      });
-
-      results.push(outcome);
-    }
-
-    const now = Timestamp.now();
-    const summary: ImportSummary = {
-      totalRecords: results.length,
-      readyCount: 0,
-      importedCount: results.filter((r) => r.outcome === 'imported').length,
-      alreadyImportedCount: results.filter(
-        (r) => r.outcome === 'already_imported'
-      ).length,
-      failedCount: results.filter((r) => r.outcome === 'failed').length,
-      warningCount: results.reduce((sum, r) => sum + r.warnings.length, 0),
-    };
-
-    await jobRef.update({
-      status: 'completed',
-      summary,
-      resultRows: results,
-      approvedByUid: params.actorUid,
-      approvedAt: now,
-      approvalReason: params.approvalReason,
-      updatedAt: now,
-      completedAt: now,
-    });
-
-    await idemRef.set({
-      requestHash,
-      expiresAt: Timestamp.fromMillis(now.toMillis() + IDEMPOTENCY_TTL_MS),
-      createdAt: now,
-    });
-
-    const auditId = randomUUID();
-    await db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`).create({
-      auditId,
-      tenantId: params.tenantId,
-      actorUid: params.actorUid,
-      action: 'import.opening_balances_approved',
-      targetType: 'import_job',
-      targetId: params.jobId,
-      requestId: params.requestId,
-      metadata: {
-        approvalReason: params.approvalReason,
-        importedCount: summary.importedCount,
-        alreadyImportedCount: summary.alreadyImportedCount,
-        failedCount: summary.failedCount,
-      },
-      createdAt: now,
-    });
-
-    const updatedSnap = await jobRef.get();
-    return {
-      job: mapImportJob(
-        params.tenantId,
-        params.jobId,
-        updatedSnap.data() as Record<string, unknown>
-      ),
-      rows: results,
-    };
-  }
-
   async listImportJobs(params: {
     tenantId: string;
     importType?: string;
@@ -2375,6 +2210,32 @@ export class ImportRepository {
       matchesFilter: (item) =>
         !params.importType || item.importType === params.importType,
       getItemId: (item) => item.jobId,
+    });
+  }
+
+  async listDataMovementActivity(params: {
+    tenantId: string;
+    action?: 'import' | 'export';
+    limit: number;
+    cursor?: string;
+  }): Promise<{
+    items: DataMovementActivityRecord[];
+    nextCursor: string | null;
+  }> {
+    await this.assertTenantExists(params.tenantId);
+    const db = this.firebase.firestore;
+    const collectionPath = `tenants/${params.tenantId}/dataMovementLogs`;
+
+    return paginateFilteredFirestoreQuery({
+      firestore: db,
+      collectionPath,
+      baseQuery: db.collection(collectionPath).orderBy('createdAt', 'desc'),
+      limit: params.limit,
+      cursor: params.cursor,
+      mapDoc: (id, data) => mapDataMovementActivity(params.tenantId, id, data),
+      isAuthorized: () => true,
+      matchesFilter: (item) => !params.action || item.action === params.action,
+      getItemId: (item) => item.eventId,
     });
   }
 

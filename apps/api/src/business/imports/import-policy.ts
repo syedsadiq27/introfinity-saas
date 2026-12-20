@@ -18,7 +18,9 @@ import {
   type ImportColumnMapping,
   type ImportDateFormat,
   type ImportFieldError,
+  type ImportFinancialControlTotal,
   type ImportOptions,
+  type ImportRowPreview,
   type ImportSubmittedRow,
   type NormalizedBranchRow,
   type NormalizedCustomerRow,
@@ -449,10 +451,11 @@ export function normalizeImportPhone(
   raw: string,
   defaultCountryCode?: string | null
 ): { value: string | null; error: string | null } {
-  const trimmed = raw.trim();
-  if (!trimmed) {
+  const rawTrimmed = raw.trim();
+  if (!rawTrimmed) {
     return { value: null, error: null };
   }
+  const trimmed = /^'\+\d/.test(rawTrimmed) ? rawTrimmed.slice(1) : rawTrimmed;
 
   if (trimmed.startsWith('+')) {
     const parsed = normalizeE164Phone(trimmed);
@@ -547,6 +550,83 @@ export function computeImportRowFingerprint(
   return createHash('sha256')
     .update(`${importType}:${JSON.stringify(canonical)}`)
     .digest('hex');
+}
+
+export function computeImportFileFingerprint(
+  headers: readonly string[],
+  rows: readonly ImportSubmittedRow[]
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        headers,
+        rows: rows.map((row) => ({
+          line: row.sourceLineNumber,
+          values: canonicalizeObject(row.values),
+        })),
+      })
+    )
+    .digest('hex');
+}
+
+export function computeImportFinancialControlTotals(
+  importType: string,
+  previewRows: readonly ImportRowPreview[]
+): ImportFinancialControlTotal[] {
+  const byCurrency = new Map<string, ImportFinancialControlTotal>();
+
+  const add = (
+    currency: string,
+    totalMinor: number,
+    receivableMinor: number,
+    creditMinor: number
+  ) => {
+    const key = currency.toUpperCase();
+    const existing = byCurrency.get(key) ?? {
+      currency: key,
+      rowCount: 0,
+      totalAmountMinor: 0,
+      receivableMinor: 0,
+      customerCreditMinor: 0,
+    };
+    existing.rowCount += 1;
+    existing.totalAmountMinor += totalMinor;
+    existing.receivableMinor += receivableMinor;
+    existing.customerCreditMinor += creditMinor;
+    byCurrency.set(key, existing);
+  };
+
+  for (const row of previewRows) {
+    if (row.status !== 'ready' || !row.normalized) {
+      continue;
+    }
+    const norm = row.normalized;
+    const currency =
+      typeof norm.currency === 'string' && norm.currency.trim()
+        ? norm.currency.trim().toUpperCase()
+        : '';
+    if (!currency) {
+      continue;
+    }
+    if (importType === 'opening_balances') {
+      const amount = Number(norm.amountMinor ?? 0);
+      const balanceType = String(norm.balanceType ?? '');
+      if (balanceType === 'receivable') {
+        add(currency, amount, amount, 0);
+      } else if (balanceType === 'customer_credit') {
+        add(currency, amount, 0, amount);
+      }
+    } else if (importType === 'historical_payments') {
+      const amount = Number(norm.amountPaidMinor ?? norm.amountMinor ?? 0);
+      add(currency, amount, 0, 0);
+    } else if (typeof norm.priceMinor === 'number') {
+      add(currency, norm.priceMinor, 0, 0);
+    }
+  }
+
+  return Array.from(byCurrency.values()).sort((a, b) =>
+    a.currency.localeCompare(b.currency)
+  );
 }
 
 function canonicalizeObject(value: unknown): unknown {

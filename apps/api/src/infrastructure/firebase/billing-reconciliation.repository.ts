@@ -391,10 +391,35 @@ export class BillingReconciliationRepository {
       if (!matchesFilter(branchId, customerId)) {
         continue;
       }
+      const amountMinor = Number(ob.amountMinor ?? 0);
+      if (ob.balanceType === 'receivable') {
+        const remDue =
+          typeof ob.remainingDueMinor === 'number'
+            ? ob.remainingDueMinor
+            : amountMinor;
+        const settled = Number(ob.settledMinor ?? 0);
+        if (
+          remDue < 0 ||
+          settled < 0 ||
+          safeAddMinor(remDue, settled) !== amountMinor
+        ) {
+          issues.push({
+            severity: 'error',
+            category: 'account_projection_mismatch',
+            resourceId: doc.id,
+            message: `Opening balance receivable ${doc.id} violates due conservation invariant`,
+            details: {
+              amountMinor,
+              remainingDueMinor: remDue,
+              settledMinor: settled,
+            },
+          });
+        }
+        continue;
+      }
       if (ob.balanceType !== 'customer_credit') {
         continue;
       }
-      const amountMinor = Number(ob.amountMinor ?? 0);
       const rem = Number(ob.remainingCreditMinor ?? 0);
       const consumed = Number(ob.consumedMinor ?? 0);
       const refunded = Number(ob.refundedMinor ?? 0);

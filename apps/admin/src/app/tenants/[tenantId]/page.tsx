@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   CreditCard,
+  Database,
   KeyRound,
   Mail,
   PauseCircle,
@@ -79,6 +80,9 @@ function TenantDetailContent() {
   const canSubWrite = hasPermission('platform:subscriptions:write');
   const canCreate = hasPermission('platform:tenants:create');
   const canRecover = hasPermission('platform:tenants:recover_owner');
+  const canDataManagement =
+    hasPermission('platform:data:import') ||
+    hasPermission('platform:data:export');
   const registeredProducts = platformMe?.registeredProducts ?? [];
 
   const initialTabParam = searchParams.get('tab');
@@ -473,9 +477,20 @@ function TenantDetailContent() {
             </p>
           </div>
 
-          {canLifecycle ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {tenant.status === 'active' ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {canDataManagement ? (
+              <Link
+                href={`/tenants/${tenant.tenantId}/data`}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 shadow-xs transition hover:border-slate-300 hover:bg-slate-50"
+              >
+                <Database className="h-3.5 w-3.5 text-slate-600" />
+                Data Management
+              </Link>
+            ) : null}
+
+            {canLifecycle ? (
+              <>
+                {tenant.status === 'active' ? (
                 <Button
                   variant="secondary"
                   size="sm"
@@ -536,12 +551,13 @@ function TenantDetailContent() {
                   Archive
                 </Button>
               ) : null}
-            </div>
-          ) : null}
+              </>
+            ) : null}
+          </div>
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1 border-b border-[var(--border-hairline)]">
+      <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border-hairline)]">
         {(
           [
             ['overview', 'Overview & Lifecycle'],
@@ -562,6 +578,15 @@ function TenantDetailContent() {
             {label}
           </button>
         ))}
+        {canDataManagement ? (
+          <Link
+            href={`/tenants/${tenant.tenantId}/data`}
+            className="inline-flex items-center gap-1.5 border-b-2 border-transparent px-4 py-2.5 text-sm font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+          >
+            <Database className="h-3.5 w-3.5" />
+            Data Management
+          </Link>
+        ) : null}
       </div>
 
       {activeTab === 'overview' ? (
@@ -629,18 +654,19 @@ function TenantDetailContent() {
               </CardTitle>
               <CardDescription>
                 Platform administration manages lifecycle, billing entitlement,
-                and verified owner recovery only.
+                verified owner recovery, and controlled data movement.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-xs leading-relaxed text-[var(--ink-secondary)]">
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                 <p className="font-semibold text-slate-900">
-                  No Impersonation or Business Data Access
+                  No Impersonation or Unrestricted Browsing
                 </p>
                 <p className="mt-1">
-                  Platform operators cannot impersonate tenant users or view
-                  tenant customer profiles, payment ledgers, invoices, or
-                  private operational notes.
+                  Platform operators cannot impersonate tenant users or browse
+                  operational workspaces. Bulk data imports and portability
+                  exports require explicit permissions, fresh authentication,
+                  tenant scoping, and an audited offline request reference.
                 </p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">

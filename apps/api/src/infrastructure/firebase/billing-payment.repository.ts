@@ -566,6 +566,10 @@ export class BillingPaymentRepository {
       gatewayConfirmed?: boolean;
       notes?: string | null;
       allocations?: Array<{ invoiceId: string; amountMinor: number }>;
+      openingBalanceAllocations?: Array<{
+        openingBalanceId: string;
+        amountMinor: number;
+      }>;
     };
   }): Promise<{
     payment: PaymentRecord;
@@ -573,7 +577,10 @@ export class BillingPaymentRepository {
     replayed: boolean;
   }> {
     const requestedAllocations = params.input.allocations ?? [];
+    const requestedOpeningAllocations =
+      params.input.openingBalanceAllocations ?? [];
     const seenInvoiceIds = new Set<string>();
+    const seenOpeningIds = new Set<string>();
     let totalAllocatedMinor = 0;
     for (const allocation of requestedAllocations) {
       if (seenInvoiceIds.has(allocation.invoiceId)) {
@@ -583,6 +590,19 @@ export class BillingPaymentRepository {
         });
       }
       seenInvoiceIds.add(allocation.invoiceId);
+      totalAllocatedMinor = safeAddMinor(
+        totalAllocatedMinor,
+        allocation.amountMinor
+      );
+    }
+    for (const allocation of requestedOpeningAllocations) {
+      if (seenOpeningIds.has(allocation.openingBalanceId)) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: `Duplicate openingBalanceId in openingBalanceAllocations: ${allocation.openingBalanceId}`,
+        });
+      }
+      seenOpeningIds.add(allocation.openingBalanceId);
       totalAllocatedMinor = safeAddMinor(
         totalAllocatedMinor,
         allocation.amountMinor
@@ -775,14 +795,25 @@ export class BillingPaymentRepository {
         invoiceId: a.invoiceId,
       }));
 
-      const [accountSnap, extRefSnap, ...invoicePairSnaps] = await Promise.all([
+      const openingRefs = requestedOpeningAllocations.map((a) => ({
+        openingRef: db.doc(
+          `tenants/${params.tenantId}/openingBalances/${a.openingBalanceId}`
+        ),
+        openingBalanceId: a.openingBalanceId,
+        amountMinor: a.amountMinor,
+      }));
+
+      const [accountSnap, extRefSnap, ...combinedSnaps] = await Promise.all([
         tx.get(accountRef),
         extRefDoc ? tx.get(extRefDoc) : Promise.resolve(null),
         ...invoiceRefs.flatMap((pair) => [
           tx.get(pair.invoiceRef),
           tx.get(pair.projRef),
         ]),
+        ...openingRefs.map((item) => tx.get(item.openingRef)),
       ]);
+      const invoicePairSnaps = combinedSnaps.slice(0, invoiceRefs.length * 2);
+      const openingSnaps = combinedSnaps.slice(invoiceRefs.length * 2);
 
       if (extRefSnap?.exists) {
         const refStatus = String(extRefSnap.get('status') ?? 'active');
@@ -859,6 +890,62 @@ export class BillingPaymentRepository {
           nextBalanceDueMinor,
           nextStatus,
           nextVersion,
+        });
+      }
+
+      const openingUpdates: Array<{
+        openingRef: FirebaseFirestore.DocumentReference;
+        openingBalanceId: string;
+        amountMinor: number;
+        nextRemainingDueMinor: number;
+        nextSettledMinor: number;
+        nextVersion: number;
+      }> = [];
+
+      for (let i = 0; i < openingRefs.length; i += 1) {
+        const meta = openingRefs[i]!;
+        const obSnap = openingSnaps[i];
+        if (!obSnap?.exists) {
+          throw new NotFoundException({
+            code: 'NOT_FOUND',
+            message: `Opening balance not found: ${meta.openingBalanceId}`,
+          });
+        }
+        if (
+          obSnap.get('customerId') !== params.input.customerId ||
+          obSnap.get('branchId') !== branchId ||
+          obSnap.get('currency') !== currency
+        ) {
+          throw new ConflictException({
+            code: 'CONFLICT',
+            message: `Opening balance ${meta.openingBalanceId} does not match customer, branch, or currency`,
+          });
+        }
+        if (obSnap.get('balanceType') !== 'receivable') {
+          throw new ConflictException({
+            code: 'CONFLICT',
+            message: `Opening balance ${meta.openingBalanceId} is not a receivable balance`,
+          });
+        }
+        const totalObMinor = Number(obSnap.get('amountMinor') ?? 0);
+        const remDue =
+          typeof obSnap.get('remainingDueMinor') === 'number'
+            ? Number(obSnap.get('remainingDueMinor'))
+            : totalObMinor;
+        if (meta.amountMinor > remDue) {
+          throw new ConflictException({
+            code: 'OVER_ALLOCATION',
+            message: `Allocation (${meta.amountMinor}) exceeds opening balance ${meta.openingBalanceId} remaining due (${remDue})`,
+          });
+        }
+        const prevSettled = Number(obSnap.get('settledMinor') ?? 0);
+        openingUpdates.push({
+          openingRef: meta.openingRef,
+          openingBalanceId: meta.openingBalanceId,
+          amountMinor: meta.amountMinor,
+          nextRemainingDueMinor: safeSubMinor(remDue, meta.amountMinor),
+          nextSettledMinor: safeAddMinor(prevSettled, meta.amountMinor),
+          nextVersion: Number(obSnap.get('version') ?? 1) + 1,
         });
       }
 
@@ -991,6 +1078,40 @@ export class BillingPaymentRepository {
         );
       }
 
+      for (const obUpdate of openingUpdates) {
+        const allocationId = randomUUID();
+        const allocDoc = {
+          allocationId,
+          tenantId: params.tenantId,
+          branchId,
+          customerId: params.input.customerId,
+          accountKey,
+          currency,
+          kind: 'payment' as const,
+          invoiceId: `opening_balance:${obUpdate.openingBalanceId}`,
+          paymentId,
+          amountMinor: obUpdate.amountMinor,
+          effectiveDate: datePolicy.effectiveDate,
+          postedAt: now,
+          actorUid: params.actorUid,
+        };
+        tx.create(
+          db.doc(
+            `tenants/${params.tenantId}/paymentAllocations/${allocationId}`
+          ),
+          allocDoc
+        );
+        tx.update(obUpdate.openingRef, {
+          remainingDueMinor: obUpdate.nextRemainingDueMinor,
+          settledMinor: obUpdate.nextSettledMinor,
+          version: obUpdate.nextVersion,
+          updatedAt: now,
+        });
+        allocationRecords.push(
+          mapAllocationRecord(params.tenantId, allocationId, allocDoc)
+        );
+      }
+
       tx.set(accountRef, {
         accountKey,
         tenantId: params.tenantId,
@@ -1037,10 +1158,16 @@ export class BillingPaymentRepository {
       const journalLines = buildPaymentPostedJournalLines({
         paymentId,
         amountMinor: params.input.amountMinor,
-        allocations: invoiceUpdates.map((u) => ({
-          invoiceId: u.invoiceId,
-          amountMinor: u.amountMinor,
-        })),
+        allocations: [
+          ...invoiceUpdates.map((u) => ({
+            invoiceId: u.invoiceId,
+            amountMinor: u.amountMinor,
+          })),
+          ...openingUpdates.map((u) => ({
+            invoiceId: `opening_balance:${u.openingBalanceId}`,
+            amountMinor: u.amountMinor,
+          })),
+        ],
         unallocatedCreditMinor,
       });
       tx.create(db.doc(`tenants/${params.tenantId}/ledgerEntries/${entryId}`), {
@@ -1270,12 +1397,20 @@ export class BillingPaymentRepository {
       const creditNoteCreditQuery = db
         .collection(`tenants/${params.tenantId}/creditNoteProjections`)
         .where('accountKey', '==', accountKey);
-      const [accountSnap, paymentCreditSnap, creditNoteCreditSnap] =
-        await Promise.all([
-          tx.get(accountRef),
-          tx.get(paymentCreditQuery),
-          tx.get(creditNoteCreditQuery),
-        ]);
+      const openingBalanceCreditQuery = db
+        .collection(`tenants/${params.tenantId}/openingBalances`)
+        .where('accountKey', '==', accountKey);
+      const [
+        accountSnap,
+        paymentCreditSnap,
+        creditNoteCreditSnap,
+        openingBalanceCreditSnap,
+      ] = await Promise.all([
+        tx.get(accountRef),
+        tx.get(paymentCreditQuery),
+        tx.get(creditNoteCreditQuery),
+        tx.get(openingBalanceCreditQuery),
+      ]);
       const prevAccount = accountSnap.exists
         ? (accountSnap.data() as Record<string, unknown>)
         : {};
@@ -1314,7 +1449,7 @@ export class BillingPaymentRepository {
       };
 
       type CreditSourceSlot = {
-        sourceType: 'payment' | 'credit_note';
+        sourceType: 'payment' | 'credit_note' | 'opening_balance';
         sourceId: string;
         ref: FirebaseFirestore.DocumentReference;
         createdAtMs: number;
@@ -1360,6 +1495,24 @@ export class BillingPaymentRepository {
           });
         }
       }
+      for (const doc of openingBalanceCreditSnap.docs) {
+        const data = doc.data() as Record<string, unknown>;
+        if (data.balanceType !== 'customer_credit') {
+          continue;
+        }
+        const rem = Number(data.remainingCreditMinor ?? 0);
+        if (rem > 0) {
+          openCreditSources.push({
+            sourceType: 'opening_balance',
+            sourceId: doc.id,
+            ref: doc.ref,
+            createdAtMs: toTimestampMs(data.createdAt),
+            remainingMinor: rem,
+            consumedMinor: Number(data.consumedMinor ?? 0),
+            version: Number(data.version ?? 1),
+          });
+        }
+      }
       openCreditSources.sort((a, b) => {
         if (a.createdAtMs !== b.createdAtMs) {
           return a.createdAtMs - b.createdAtMs;
@@ -1383,7 +1536,7 @@ export class BillingPaymentRepository {
 
       let remainingToConsume = params.input.amountMinor;
       const consumedSources: Array<{
-        sourceType: 'payment' | 'credit_note';
+        sourceType: 'payment' | 'credit_note' | 'opening_balance';
         sourceId: string;
         amountMinor: number;
       }> = [];
@@ -1570,5 +1723,119 @@ export class BillingPaymentRepository {
         replayed: false,
       };
     });
+  }
+
+  async listOpeningBalances(params: {
+    tenantId: string;
+    actorScope: TenantScope;
+    branchId?: string;
+    customerId?: string;
+    balanceType?: 'receivable' | 'customer_credit';
+  }): Promise<
+    Array<{
+      openingBalanceId: string;
+      tenantId: string;
+      branchId: string;
+      customerId: string;
+      accountKey: string;
+      currency: string;
+      balanceType: 'receivable' | 'customer_credit';
+      amountMinor: number;
+      remainingDueMinor: number;
+      settledMinor: number;
+      remainingCreditMinor: number;
+      consumedMinor: number;
+      refundedMinor: number;
+      asOfDate: string;
+      reference: string;
+      notes: string | null;
+      importJobId: string | null;
+      createdAt: string;
+    }>
+  > {
+    if (
+      params.branchId &&
+      !scopeCovers(params.actorScope, {
+        type: 'branches',
+        branchIds: [params.branchId],
+      })
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Requested branch is outside caller scope',
+      });
+    }
+    const db = this.firebase.firestore;
+    const snap = await db
+      .collection(`tenants/${params.tenantId}/openingBalances`)
+      .get();
+
+    const rows = snap.docs
+      .map((doc) => {
+        const d = doc.data() as Record<string, unknown>;
+        const amountMinor = Number(d.amountMinor ?? 0);
+        const balanceType: 'receivable' | 'customer_credit' =
+          d.balanceType === 'customer_credit'
+            ? 'customer_credit'
+            : 'receivable';
+        return {
+          openingBalanceId: doc.id,
+          tenantId: params.tenantId,
+          branchId: String(d.branchId ?? ''),
+          customerId: String(d.customerId ?? ''),
+          accountKey: String(d.accountKey ?? ''),
+          currency: String(d.currency ?? 'USD'),
+          balanceType,
+          amountMinor,
+          remainingDueMinor:
+            balanceType === 'receivable'
+              ? typeof d.remainingDueMinor === 'number'
+                ? d.remainingDueMinor
+                : amountMinor
+              : 0,
+          settledMinor:
+            balanceType === 'receivable' ? Number(d.settledMinor ?? 0) : 0,
+          remainingCreditMinor:
+            balanceType === 'customer_credit'
+              ? Number(d.remainingCreditMinor ?? 0)
+              : 0,
+          consumedMinor:
+            balanceType === 'customer_credit'
+              ? Number(d.consumedMinor ?? 0)
+              : 0,
+          refundedMinor:
+            balanceType === 'customer_credit'
+              ? Number(d.refundedMinor ?? 0)
+              : 0,
+          asOfDate: String(d.asOfDate ?? ''),
+          reference: String(d.reference ?? ''),
+          notes: typeof d.notes === 'string' ? d.notes : null,
+          importJobId: typeof d.importJobId === 'string' ? d.importJobId : null,
+          createdAt: toIsoString(d.createdAt),
+        };
+      })
+      .filter((row) => {
+        if (
+          !scopeCovers(params.actorScope, {
+            type: 'branches',
+            branchIds: [row.branchId],
+          })
+        ) {
+          return false;
+        }
+        if (params.branchId && row.branchId !== params.branchId) {
+          return false;
+        }
+        if (params.customerId && row.customerId !== params.customerId) {
+          return false;
+        }
+        if (params.balanceType && row.balanceType !== params.balanceType) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    return rows;
   }
 }

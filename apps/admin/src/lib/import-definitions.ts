@@ -607,10 +607,10 @@ export const TENANT_IMPORT_DEFINITIONS: TenantImportTypeDefinition[] = [
     title: 'Verified Opening Balances',
     category: 'Financial Records',
     description:
-      'Stage verified customer receivables or prepaid credits for explicit Tenant Owner approval before posting balanced subledger entries.',
+      'Post verified customer opening receivables or prepaid credits directly with balanced double-entry subledger entries.',
     financialNotice:
-      'Opening balances never fabricate payments or sales invoices. Validated rows are staged as Awaiting Owner Approval and only post balanced double-entry ledger records after an active Tenant Owner explicitly approves them with an audit reason.',
-    requiredPermissions: ['tenant:invoices:write'],
+      'Opening balances never fabricate operational payments or sales invoices. Platform-authorized rows post balanced double-entry ledger records immediately (DR Receivable / CR Opening Equity, or DR Opening Equity / CR Customer Credit). Imported opening receivables can be settled via normal payments, and imported credits can be applied to future invoices.',
+    requiredPermissions: [],
     supportsDefaultBranch: true,
     supportsDefaultCountryCode: true,
     fields: [

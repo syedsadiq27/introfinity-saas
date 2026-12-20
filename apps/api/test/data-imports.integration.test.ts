@@ -1,7 +1,9 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { strFromU8, unzipSync } from 'fflate';
 import { deleteApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import request from 'supertest';
 import { billingReconciliationResponseSchema } from '../src/business/billing/billing.schemas';
@@ -29,7 +31,54 @@ async function signIn(
   return body.idToken;
 }
 
-test('Production tenant data import covers all 7 record types, strict validation, atomicity, retry without duplication, branch scope, and financial integrity', async (t) => {
+function parseSimpleCsv(text: string): {
+  headers: string[];
+  rows: Array<{ sourceLineNumber: number; values: Record<string, string> }>;
+} {
+  const lines = text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((l) => l.trim().length > 0);
+  const parseLine = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"' && line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        out.push(cur);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur);
+    return out;
+  };
+  const headers = parseLine(lines[0] ?? '');
+  const rows = lines.slice(1).map((line, idx) => {
+    const cells = parseLine(line);
+    const values: Record<string, string> = {};
+    headers.forEach((h, cIdx) => {
+      values[h] = cells[cIdx] ?? '';
+    });
+    return { sourceLineNumber: idx + 2, values };
+  });
+  return { headers, rows };
+}
+
+test('Platform-exclusive Data Import & Export enforces authorization, tenant isolation, round-trip compatibility, operational opening-balance settlement, reconciliation, and audit history', async (t) => {
   process.env.FIRESTORE_EMULATOR_HOST =
     process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
   process.env.FIREBASE_AUTH_EMULATOR_HOST = AUTH_HOST;
@@ -38,11 +87,42 @@ test('Production tenant data import covers all 7 record types, strict validation
 
   await seedSyntheticEmulator();
 
-  const helperAppName = 'data-imports-test-helper';
+  const helperAppName = 'platform-data-ops-test-helper';
   const helperApp =
     getApps().find((candidate) => candidate.name === helperAppName) ??
     initializeApp({ projectId: PROJECT_ID }, helperAppName);
   const adminDb = getFirestore(helperApp);
+  const adminAuth = getAuth(helperApp);
+
+  const importOnlyEmail = 'import-only-op@synthetic.example';
+  const exportOnlyEmail = 'export-only-op@synthetic.example';
+
+  const ensureOperator = async (
+    uid: string,
+    email: string,
+    permissions: string[]
+  ): Promise<string> => {
+    try {
+      await adminAuth.deleteUser(uid);
+    } catch {
+      void 0;
+    }
+    await adminAuth.createUser({
+      uid,
+      email,
+      password: SYNTHETIC_PASSWORD,
+      emailVerified: true,
+    });
+    await adminDb.doc(`platformAdmins/${uid}`).set({
+      uid,
+      email,
+      status: 'active',
+      permissions,
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now(),
+    });
+    return signIn(email);
+  };
 
   const env = parseEnv({
     APP_ENV: 'test',
@@ -61,6 +141,16 @@ test('Production tenant data import covers all 7 record types, strict validation
     const adminToken = await signIn('admin@synthetic.example');
     const ownerToken = await signIn('owner-a@synthetic.example');
     const staffToken = await signIn('dual@synthetic.example');
+    const importOnlyToken = await ensureOperator(
+      'syn-platform-import-only',
+      importOnlyEmail,
+      ['platform:data:import']
+    );
+    const exportOnlyToken = await ensureOperator(
+      'syn-platform-export-only',
+      exportOnlyEmail,
+      ['platform:data:export']
+    );
 
     await request(app.getHttpServer())
       .put('/v1/platform/tenants/ten-alpha/subscription')
@@ -73,11 +163,79 @@ test('Production tenant data import covers all 7 record types, strict validation
       .expect(200);
 
     await t.test(
-      '1. Branches import: validates independently, flags unmapped columns unless excluded, and accounts for all rows',
+      '1. Server-side authorization: tenant owners/staff are denied everywhere, old tenant import routes are removed (404), and dedicated platform permissions are enforced',
       async () => {
-        const unmappedRes = await request(app.getHttpServer())
+        await request(app.getHttpServer())
           .post('/v1/tenants/ten-alpha/imports/validate')
           .set('Authorization', `Bearer ${ownerToken}`)
+          .send({})
+          .expect(404);
+
+        await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/imports')
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .expect(404);
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/gym/imports/validate')
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({})
+          .expect(404);
+
+        await request(app.getHttpServer())
+          .get('/v1/platform/tenants/ten-alpha/data/branches')
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .expect(403);
+
+        await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/imports/validate')
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({})
+          .expect(403);
+
+        await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/exports')
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({})
+          .expect(403);
+
+        await request(app.getHttpServer())
+          .get('/v1/platform/tenants/ten-alpha/data/activity')
+          .set('Authorization', `Bearer ${staffToken}`)
+          .expect(403);
+
+        await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/imports/validate')
+          .set('Authorization', `Bearer ${exportOnlyToken}`)
+          .send({})
+          .expect(403);
+
+        await request(app.getHttpServer())
+          .get('/v1/platform/tenants/ten-alpha/data/exports/datasets')
+          .set('Authorization', `Bearer ${importOnlyToken}`)
+          .expect(403);
+
+        const branchesRes = await request(app.getHttpServer())
+          .get('/v1/platform/tenants/ten-alpha/data/branches')
+          .set('Authorization', `Bearer ${importOnlyToken}`)
+          .expect(200);
+        assert.ok(Array.isArray(branchesRes.body.data));
+
+        await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/customers')
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .expect(200);
+      }
+    );
+
+    let importedBranchId = '';
+
+    await t.test(
+      '2. Branches import: unmapped columns rejected unless excluded, reason required, and valid rows commit cleanly',
+      async () => {
+        const unmappedRes = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({
             importType: 'branches',
             fileName: 'branches.csv',
@@ -88,7 +246,7 @@ test('Production tenant data import covers all 7 record types, strict validation
                 'timezone',
                 'currency',
                 'locale',
-                'extra_col',
+                'mysteryCol',
               ],
               mapping: {
                 name: 'name',
@@ -99,40 +257,28 @@ test('Production tenant data import covers all 7 record types, strict validation
               },
               excludedColumns: [],
             },
-            options: { dateFormat: 'YYYY-MM-DD' },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
             rows: [
               {
                 sourceLineNumber: 2,
                 values: {
-                  name: 'Dubai Marina',
-                  code: 'dxb-m',
+                  name: 'Marina Club',
+                  code: 'marina-club',
                   timezone: 'Asia/Dubai',
                   currency: 'AED',
                   locale: 'en-AE',
-                  extra_col: 'x',
+                  mysteryCol: 'ignored',
                 },
               },
             ],
           })
-          .expect(201);
+          .expect(200);
 
-        assert.ok(
-          unmappedRes.body.columnErrors.some(
-            (err: { code: string }) => err.code === 'UNMAPPED_COLUMN'
-          )
-        );
-        await request(app.getHttpServer())
-          .post(
-            `/v1/tenants/ten-alpha/imports/${unmappedRes.body.job.jobId}/execute`
-          )
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .set('Idempotency-Key', 'imp-branches-blocked')
-          .send({ proceedWithValidRows: true })
-          .expect(400);
+        assert.equal(unmappedRes.body.columnErrors.length, 1);
 
         const validateRes = await request(app.getHttpServer())
-          .post('/v1/tenants/ten-alpha/imports/validate')
-          .set('Authorization', `Bearer ${ownerToken}`)
+          .post('/v1/platform/tenants/ten-alpha/data/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({
             importType: 'branches',
             fileName: 'branches.csv',
@@ -140,267 +286,251 @@ test('Production tenant data import covers all 7 record types, strict validation
               headers: [
                 'name',
                 'code',
-                'location',
                 'timezone',
                 'currency',
                 'locale',
-                'extra_col',
+                'mysteryCol',
               ],
               mapping: {
                 name: 'name',
                 code: 'code',
-                location: 'location',
                 timezone: 'timezone',
                 currency: 'currency',
                 locale: 'locale',
               },
-              excludedColumns: ['extra_col'],
+              excludedColumns: ['mysteryCol'],
             },
-            options: { dateFormat: 'YYYY-MM-DD' },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
             rows: [
               {
                 sourceLineNumber: 2,
                 values: {
-                  name: 'Dubai Marina',
-                  code: 'dxb-m',
-                  location: 'Marina Walk',
+                  name: 'Marina Club',
+                  code: 'marina-club',
                   timezone: 'Asia/Dubai',
                   currency: 'AED',
                   locale: 'en-AE',
-                  extra_col: 'ignored',
+                  mysteryCol: 'x',
                 },
               },
               {
                 sourceLineNumber: 3,
                 values: {
-                  name: 'Abu Dhabi Corniche',
-                  code: 'auh-c',
-                  location: 'Corniche Rd',
-                  timezone: 'Asia/Dubai',
+                  name: 'Bad Timezone Club',
+                  code: 'bad-tz',
+                  timezone: 'Mars/Olympus',
                   currency: 'AED',
                   locale: 'en-AE',
-                  extra_col: 'ignored',
-                },
-              },
-              {
-                sourceLineNumber: 6,
-                values: {
-                  name: '',
-                  code: 'BAD CODE!!',
-                  location: '',
-                  timezone: 'Invalid/Zone',
-                  currency: 'NOPE',
-                  locale: '',
-                  extra_col: 'ignored',
+                  mysteryCol: 'y',
                 },
               },
             ],
           })
-          .expect(201);
+          .expect(200);
 
-        assert.equal(validateRes.body.columnErrors.length, 0);
-        assert.equal(validateRes.body.job.summary.totalRecords, 3);
-        assert.equal(validateRes.body.job.summary.readyCount, 2);
+        assert.equal(validateRes.body.job.summary.readyCount, 1);
         assert.equal(validateRes.body.job.summary.failedCount, 1);
-        const failedPreview = validateRes.body.rows.find(
-          (r: { sourceLineNumber: number }) => r.sourceLineNumber === 6
-        );
-        assert.ok(failedPreview.errors.length >= 4);
+        assert.match(validateRes.body.job.fileFingerprint, /^[a-f0-9]{64}$/);
+
+        await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-alpha/data/imports/${validateRes.body.job.jobId}/execute`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'plat-branch-bad-reason')
+          .send({ proceedWithValidRows: true, reason: 'bad' })
+          .expect(400);
 
         const execRes = await request(app.getHttpServer())
           .post(
-            `/v1/tenants/ten-alpha/imports/${validateRes.body.job.jobId}/execute`
+            `/v1/platform/tenants/ten-alpha/data/imports/${validateRes.body.job.jobId}/execute`
           )
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .set('Idempotency-Key', 'imp-branches-1')
-          .send({ proceedWithValidRows: true })
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'plat-branch-exec-1')
+          .send({
+            proceedWithValidRows: true,
+            reason: 'ONB-2026-101 initial branch migration',
+          })
           .expect(200);
 
-        assert.equal(execRes.body.job.summary.totalRecords, 3);
-        assert.equal(execRes.body.job.summary.importedCount, 2);
-        assert.equal(execRes.body.job.summary.alreadyImportedCount, 0);
+        assert.equal(execRes.body.job.status, 'completed');
+        assert.equal(execRes.body.job.summary.importedCount, 1);
         assert.equal(execRes.body.job.summary.failedCount, 1);
-        assert.equal(
-          execRes.body.job.summary.importedCount +
-            execRes.body.job.summary.alreadyImportedCount +
-            execRes.body.job.summary.failedCount,
-          execRes.body.job.summary.totalRecords
-        );
+        assert.equal(execRes.body.rows[1].sourceLineNumber, 3);
+        assert.equal(execRes.body.rows[1].errors[0].field, 'timezone');
+        importedBranchId = execRes.body.rows[0].createdIds.branchId;
+        assert.ok(importedBranchId);
+
+        const replayRes = await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-alpha/data/imports/${validateRes.body.job.jobId}/execute`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'plat-branch-exec-1')
+          .send({
+            proceedWithValidRows: true,
+            reason: 'ONB-2026-101 initial branch migration',
+          })
+          .expect(200);
+        assert.equal(replayRes.body.job.summary.importedCount, 1);
       }
     );
 
+    let customerOneId = '';
+    let customerTwoId = '';
+
     await t.test(
-      '2. Customers import: error-file re-upload ignores __import_* columns, distinguishes idempotent retry from genuine duplicate without overwriting',
+      '3. Customers import: partial failure, duplicate prevention, correction-only retry, and interrupted processing recovery',
       async () => {
         const validate1 = await request(app.getHttpServer())
-          .post('/v1/tenants/ten-alpha/imports/validate')
-          .set('Authorization', `Bearer ${ownerToken}`)
+          .post('/v1/platform/tenants/ten-alpha/data/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({
             importType: 'customers',
             fileName: 'customers.csv',
             columnMapping: {
-              headers: ['fullName', 'email', 'phone', 'branchName'],
+              headers: ['branchName', 'fullName', 'phone', 'email', 'notes'],
               mapping: {
-                fullName: 'fullName',
-                email: 'email',
-                phone: 'phone',
                 branchName: 'branchName',
+                fullName: 'fullName',
+                phone: 'phone',
+                email: 'email',
+                notes: 'notes',
               },
               excludedColumns: [],
             },
-            options: {
-              dateFormat: 'DD/MM/YYYY',
-              defaultCountryCode: '+971',
-            },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
             rows: [
               {
                 sourceLineNumber: 2,
                 values: {
-                  fullName: 'Aarav Mehta',
-                  email: 'aarav@example.com',
-                  phone: '0501234567',
-                  branchName: 'Dubai Marina',
-                },
-              },
-              {
-                sourceLineNumber: 5,
-                values: {
-                  fullName: 'Diya Nair',
-                  email: 'not-an-email',
-                  phone: '0509876543',
-                  branchName: 'Dubai Marina',
-                },
-              },
-            ],
-          })
-          .expect(201);
-
-        const exec1 = await request(app.getHttpServer())
-          .post(
-            `/v1/tenants/ten-alpha/imports/${validate1.body.job.jobId}/execute`
-          )
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .set('Idempotency-Key', 'imp-cust-1')
-          .send({ proceedWithValidRows: true })
-          .expect(200);
-
-        assert.equal(exec1.body.job.summary.importedCount, 1);
-        assert.equal(exec1.body.job.summary.failedCount, 1);
-
-        const validateRetry = await request(app.getHttpServer())
-          .post('/v1/tenants/ten-alpha/imports/validate')
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .send({
-            importType: 'customers',
-            fileName: 'customers-failed-rows-fixed.csv',
-            columnMapping: {
-              headers: [
-                'fullName',
-                'email',
-                'phone',
-                'branchName',
-                '__import_line',
-                '__import_error_field',
-                '__import_error_code',
-                '__import_error_reason',
-              ],
-              mapping: {
-                fullName: 'fullName',
-                email: 'email',
-                phone: 'phone',
-                branchName: 'branchName',
-              },
-              excludedColumns: [],
-            },
-            options: {
-              dateFormat: 'DD/MM/YYYY',
-              defaultCountryCode: '+971',
-            },
-            rows: [
-              {
-                sourceLineNumber: 2,
-                values: {
-                  fullName: 'Aarav Mehta',
-                  email: 'aarav@example.com',
-                  phone: '0501234567',
-                  branchName: 'Dubai Marina',
-                  __import_line: '2',
-                  __import_error_field: '',
-                  __import_error_code: '',
-                  __import_error_reason: '',
+                  branchName: 'Marina Club',
+                  fullName: 'Tariq Hassan',
+                  phone: '+971501110001',
+                  email: 'tariq@synthetic.example',
+                  notes: '=CMD|calc formula test',
                 },
               },
               {
                 sourceLineNumber: 3,
                 values: {
-                  fullName: 'Diya Nair',
-                  email: 'diya@example.com',
-                  phone: '0509876543',
-                  branchName: 'Dubai Marina',
-                  __import_line: '5',
-                  __import_error_field: 'email',
-                  __import_error_code: 'INVALID_EMAIL',
-                  __import_error_reason: 'Invalid email',
-                },
-              },
-              {
-                sourceLineNumber: 4,
-                values: {
-                  fullName: 'Aarav Imposter',
-                  email: 'aarav-other@example.com',
-                  phone: '0501234567',
-                  branchName: 'Dubai Marina',
-                  __import_line: '',
-                  __import_error_field: '',
-                  __import_error_code: '',
-                  __import_error_reason: '',
+                  branchName: 'Marina Club',
+                  fullName: 'Invalid Phone Customer',
+                  phone: 'not-a-phone',
+                  email: 'broken@synthetic.example',
+                  notes: '',
                 },
               },
             ],
           })
-          .expect(201);
-
-        assert.equal(validateRetry.body.columnErrors.length, 0);
-
-        const execRetry = await request(app.getHttpServer())
-          .post(
-            `/v1/tenants/ten-alpha/imports/${validateRetry.body.job.jobId}/execute`
-          )
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .set('Idempotency-Key', 'imp-cust-2')
-          .send({ proceedWithValidRows: true })
           .expect(200);
 
-        assert.equal(execRetry.body.job.summary.totalRecords, 3);
-        assert.equal(execRetry.body.job.summary.alreadyImportedCount, 1);
-        assert.equal(execRetry.body.job.summary.importedCount, 1);
-        assert.equal(execRetry.body.job.summary.failedCount, 1);
+        assert.equal(validate1.body.job.summary.readyCount, 1);
+        assert.equal(validate1.body.job.summary.failedCount, 1);
 
-        const duplicateRow = execRetry.body.rows.find(
-          (r: { sourceLineNumber: number }) => r.sourceLineNumber === 4
-        );
-        assert.equal(duplicateRow.outcome, 'failed');
-        assert.ok(
-          duplicateRow.errors.some(
-            (e: { code: string }) => e.code === 'DUPLICATE_BUSINESS_RECORD'
+        const exec1 = await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-alpha/data/imports/${validate1.body.job.jobId}/execute`
           )
-        );
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'plat-cust-exec-1')
+          .send({
+            proceedWithValidRows: true,
+            reason: 'ONB-2026-102 customer directory migration',
+          })
+          .expect(200);
 
-        const customersSnap = await adminDb
-          .collection('tenants/ten-alpha/customers')
-          .where('phone', '==', '+971501234567')
-          .get();
-        assert.equal(customersSnap.size, 1);
-        assert.equal(customersSnap.docs[0]?.data().fullName, 'Aarav Mehta');
+        assert.equal(exec1.body.job.summary.importedCount, 1);
+        assert.equal(exec1.body.job.summary.failedCount, 1);
+        customerOneId = exec1.body.rows[0].createdIds.customerId;
+        assert.ok(customerOneId);
+
+        const validateRetry = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            importType: 'customers',
+            fileName: 'customers-corrected.csv',
+            columnMapping: {
+              headers: [
+                'branchName',
+                'fullName',
+                'phone',
+                'email',
+                'notes',
+                '__import_line',
+              ],
+              mapping: {
+                branchName: 'branchName',
+                fullName: 'fullName',
+                phone: 'phone',
+                email: 'email',
+                notes: 'notes',
+              },
+              excludedColumns: ['__import_line'],
+            },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
+            rows: [
+              {
+                sourceLineNumber: 2,
+                values: {
+                  branchName: 'Marina Club',
+                  fullName: 'Tariq Hassan',
+                  phone: '+971501110001',
+                  email: 'tariq@synthetic.example',
+                  notes: '=CMD|calc formula test',
+                  __import_line: '2',
+                },
+              },
+              {
+                sourceLineNumber: 3,
+                values: {
+                  branchName: 'Marina Club',
+                  fullName: 'Nadia Karim',
+                  phone: '+971501110002',
+                  email: 'nadia@synthetic.example',
+                  notes: 'Corrected retry row',
+                  __import_line: '3',
+                },
+              },
+            ],
+          })
+          .expect(200);
+
+        assert.equal(validateRetry.body.job.summary.alreadyImportedCount, 1);
+        assert.equal(validateRetry.body.job.summary.readyCount, 1);
+
+        const retryJobId = validateRetry.body.job.jobId;
+        await adminDb
+          .doc(`tenants/ten-alpha/importJobs/${retryJobId}`)
+          .update({ status: 'processing' });
+
+        const recoveredRes = await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-alpha/data/imports/${retryJobId}/execute`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'plat-cust-interrupted-recovery')
+          .send({
+            proceedWithValidRows: true,
+            reason: 'ONB-2026-103 interrupted import recovery and retry',
+          })
+          .expect(200);
+
+        assert.equal(recoveredRes.body.job.status, 'completed');
+        assert.equal(recoveredRes.body.job.summary.alreadyImportedCount, 1);
+        assert.equal(recoveredRes.body.job.summary.importedCount, 1);
+        customerTwoId = recoveredRes.body.rows[1].createdIds.customerId;
+        assert.ok(customerTwoId);
       }
     );
 
     await t.test(
-      '3. Gym plans, combined register atomicity (never creates orphan customer on membership failure), and existing memberships',
+      '4. Gym plans, atomic combined register, existing memberships, and historical payments import',
       async () => {
         const planVal = await request(app.getHttpServer())
-          .post('/v1/tenants/ten-alpha/gym/imports/validate')
-          .set('Authorization', `Bearer ${ownerToken}`)
+          .post('/v1/platform/tenants/ten-alpha/data/gym/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({
             importType: 'gym_plans',
             fileName: 'plans.csv',
@@ -408,16 +538,16 @@ test('Production tenant data import covers all 7 record types, strict validation
               headers: [
                 'branchName',
                 'name',
+                'durationMonths',
                 'price',
                 'currency',
-                'durationMonths',
               ],
               mapping: {
                 branchName: 'branchName',
                 name: 'name',
+                durationMonths: 'durationMonths',
                 price: 'price',
                 currency: 'currency',
-                durationMonths: 'durationMonths',
               },
               excludedColumns: [],
             },
@@ -426,437 +556,686 @@ test('Production tenant data import covers all 7 record types, strict validation
               {
                 sourceLineNumber: 2,
                 values: {
-                  branchName: 'Dubai Marina',
-                  name: 'Annual Unlimited',
-                  price: '2400.00',
+                  branchName: 'Marina Club',
+                  name: 'Marina Quarterly',
+                  durationMonths: '3',
+                  price: '600.00',
                   currency: 'AED',
-                  durationMonths: '12',
                 },
               },
             ],
           })
-          .expect(201);
-
-        const planExec = await request(app.getHttpServer())
-          .post(
-            `/v1/tenants/ten-alpha/gym/imports/${planVal.body.job.jobId}/execute`
-          )
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .set('Idempotency-Key', 'imp-plans-1')
-          .send({ proceedWithValidRows: true })
           .expect(200);
-        assert.equal(planExec.body.job.summary.importedCount, 1);
+
+        assert.equal(planVal.body.job.summary.readyCount, 1);
+        await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-alpha/data/gym/imports/${planVal.body.job.jobId}/execute`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'plat-plan-exec-1')
+          .send({
+            proceedWithValidRows: true,
+            reason: 'ONB-2026-104 gym plan catalog migration',
+          })
+          .expect(200);
 
         const regVal = await request(app.getHttpServer())
-          .post('/v1/tenants/ten-alpha/gym/imports/validate')
-          .set('Authorization', `Bearer ${ownerToken}`)
+          .post('/v1/platform/tenants/ten-alpha/data/gym/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({
             importType: 'gym_customer_membership_register',
             fileName: 'register.csv',
             columnMapping: {
               headers: [
-                'fullName',
-                'email',
-                'phone',
                 'branchName',
+                'fullName',
+                'phone',
                 'planName',
                 'startDate',
                 'endDate',
               ],
               mapping: {
-                fullName: 'fullName',
-                email: 'email',
-                phone: 'phone',
                 branchName: 'branchName',
+                fullName: 'fullName',
+                phone: 'phone',
                 planName: 'planName',
                 startDate: 'startDate',
                 endDate: 'endDate',
               },
               excludedColumns: [],
             },
-            options: {
-              dateFormat: 'YYYY-MM-DD',
-              defaultCountryCode: '+971',
-            },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
             rows: [
               {
                 sourceLineNumber: 2,
                 values: {
-                  fullName: 'Karan Verma',
-                  email: 'karan@example.com',
-                  phone: '0504445555',
-                  branchName: 'Dubai Marina',
-                  planName: 'Annual Unlimited',
-                  startDate: '2026-06-01',
-                  endDate: '2027-06-01',
+                  branchName: 'Marina Club',
+                  fullName: 'Zara Atomic Member',
+                  phone: '+971501110003',
+                  planName: 'Marina Quarterly',
+                  startDate: '2026-10-01',
+                  endDate: '2026-12-31',
                 },
               },
               {
                 sourceLineNumber: 3,
                 values: {
-                  fullName: 'Orphan Never Created',
-                  email: 'orphan@example.com',
-                  phone: '0506667777',
-                  branchName: 'Dubai Marina',
-                  planName: 'Nonexistent Plan',
-                  startDate: '2026-06-01',
-                  endDate: '2027-06-01',
+                  branchName: 'Marina Club',
+                  fullName: 'Must Not Be Created',
+                  phone: '+971501110099',
+                  planName: 'Missing Plan',
+                  startDate: '2026-10-01',
+                  endDate: '2026-12-31',
                 },
               },
             ],
           })
-          .expect(201);
+          .expect(200);
 
         assert.equal(regVal.body.job.summary.readyCount, 1);
         assert.equal(regVal.body.job.summary.failedCount, 1);
 
         const regExec = await request(app.getHttpServer())
           .post(
-            `/v1/tenants/ten-alpha/gym/imports/${regVal.body.job.jobId}/execute`
+            `/v1/platform/tenants/ten-alpha/data/gym/imports/${regVal.body.job.jobId}/execute`
           )
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .set('Idempotency-Key', 'imp-register-1')
-          .send({ proceedWithValidRows: true })
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'plat-reg-exec-1')
+          .send({
+            proceedWithValidRows: true,
+            reason: 'ONB-2026-105 combined register migration',
+          })
           .expect(200);
-
         assert.equal(regExec.body.job.summary.importedCount, 1);
-        assert.equal(regExec.body.job.summary.failedCount, 1);
 
         const orphanSnap = await adminDb
           .collection('tenants/ten-alpha/customers')
-          .where('email', '==', 'orphan@example.com')
+          .where('phone', '==', '+971501110099')
           .get();
-        assert.equal(orphanSnap.size, 0);
-
-        const karanSnap = await adminDb
-          .collection('tenants/ten-alpha/customers')
-          .where('email', '==', 'karan@example.com')
-          .get();
-        assert.equal(karanSnap.size, 1);
+        assert.equal(orphanSnap.empty, true);
 
         const memVal = await request(app.getHttpServer())
-          .post('/v1/tenants/ten-alpha/gym/imports/validate')
-          .set('Authorization', `Bearer ${ownerToken}`)
+          .post('/v1/platform/tenants/ten-alpha/data/gym/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({
             importType: 'gym_memberships',
             fileName: 'memberships.csv',
             columnMapping: {
               headers: [
-                'customerEmail',
                 'branchName',
+                'customerPhone',
                 'planName',
                 'startDate',
                 'endDate',
               ],
               mapping: {
-                customerEmail: 'customerEmail',
                 branchName: 'branchName',
+                customerPhone: 'customerPhone',
                 planName: 'planName',
                 startDate: 'startDate',
                 endDate: 'endDate',
               },
               excludedColumns: [],
             },
-            options: { dateFormat: 'YYYY-MM-DD' },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
             rows: [
               {
                 sourceLineNumber: 2,
                 values: {
-                  customerEmail: 'aarav@example.com',
-                  branchName: 'Dubai Marina',
-                  planName: 'Annual Unlimited',
-                  startDate: '2026-07-01',
-                  endDate: '2027-07-01',
+                  branchName: 'Marina Club',
+                  customerPhone: '+971501110001',
+                  planName: 'Marina Quarterly',
+                  startDate: '2026-10-01',
+                  endDate: '2026-12-31',
                 },
               },
             ],
           })
-          .expect(201);
-
-        const memExec = await request(app.getHttpServer())
-          .post(
-            `/v1/tenants/ten-alpha/gym/imports/${memVal.body.job.jobId}/execute`
-          )
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .set('Idempotency-Key', 'imp-memberships-1')
-          .send({ proceedWithValidRows: true })
           .expect(200);
-        assert.equal(memExec.body.job.summary.importedCount, 1);
-      }
-    );
 
-    await t.test(
-      '4. Historical payments write read-only historicalReceipts without affecting operational payments or customer credit',
-      async () => {
+        await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-alpha/data/gym/imports/${memVal.body.job.jobId}/execute`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'plat-mem-exec-1')
+          .send({
+            proceedWithValidRows: true,
+            reason: 'ONB-2026-106 existing memberships migration',
+          })
+          .expect(200);
+
         const hpVal = await request(app.getHttpServer())
-          .post('/v1/tenants/ten-alpha/imports/validate')
-          .set('Authorization', `Bearer ${ownerToken}`)
+          .post('/v1/platform/tenants/ten-alpha/data/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({
             importType: 'historical_payments',
-            fileName: 'historical-payments.csv',
+            fileName: 'historical.csv',
             columnMapping: {
               headers: [
-                'customerEmail',
                 'branchName',
+                'customerPhone',
                 'externalReference',
                 'amount',
                 'currency',
                 'method',
                 'paidDate',
-                'notes',
               ],
               mapping: {
-                customerEmail: 'customerEmail',
                 branchName: 'branchName',
+                customerPhone: 'customerPhone',
                 externalReference: 'externalReference',
                 amount: 'amount',
                 currency: 'currency',
                 method: 'method',
                 paidDate: 'paidDate',
-                notes: 'notes',
               },
               excludedColumns: [],
             },
-            options: { dateFormat: 'YYYY-MM-DD' },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
             rows: [
               {
                 sourceLineNumber: 2,
                 values: {
-                  customerEmail: 'aarav@example.com',
-                  branchName: 'Dubai Marina',
-                  externalReference: 'OLD-RCPT-001',
-                  amount: '1200.50',
+                  branchName: 'Marina Club',
+                  customerPhone: '+971501110001',
+                  externalReference: 'HIST-PLAT-001',
+                  amount: '600.00',
                   currency: 'AED',
-                  method: 'bank_transfer',
-                  paidDate: '2025-11-15',
-                  notes: 'Legacy 2025 receipt',
+                  method: 'card',
+                  paidDate: '2026-10-01',
                 },
               },
             ],
           })
-          .expect(201);
-
-        const hpExec = await request(app.getHttpServer())
-          .post(`/v1/tenants/ten-alpha/imports/${hpVal.body.job.jobId}/execute`)
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .set('Idempotency-Key', 'imp-hp-1')
-          .send({ proceedWithValidRows: true })
           .expect(200);
-        assert.equal(hpExec.body.job.summary.importedCount, 1);
 
-        const historicalSnap = await adminDb
-          .collection('tenants/ten-alpha/historicalReceipts')
-          .get();
-        assert.equal(historicalSnap.size, 1);
-        assert.equal(historicalSnap.docs[0]?.data().amountMinor, 120050);
+        assert.equal(hpVal.body.job.financialControlTotals[0].currency, 'AED');
+        assert.equal(
+          hpVal.body.job.financialControlTotals[0].totalAmountMinor,
+          60000
+        );
 
-        const paymentsSnap = await adminDb
-          .collection('tenants/ten-alpha/payments')
-          .get();
-        assert.equal(paymentsSnap.size, 0);
+        await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-alpha/data/imports/${hpVal.body.job.jobId}/execute`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'plat-hp-exec-1')
+          .send({
+            proceedWithValidRows: true,
+            reason: 'ONB-2026-107 historical receipts archive import',
+          })
+          .expect(200);
       }
     );
 
     await t.test(
-      '5. Verified opening balances require Tenant Owner approval and preserve 100% ledger reconciliation integrity',
+      '5. Opening balances post directly under platform authorization without owner approval, opening dues can be collected, opening credits can be applied, and reconciliation is healthy',
       async () => {
         const obVal = await request(app.getHttpServer())
-          .post('/v1/tenants/ten-alpha/imports/validate')
-          .set('Authorization', `Bearer ${ownerToken}`)
+          .post('/v1/platform/tenants/ten-alpha/data/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({
             importType: 'opening_balances',
             fileName: 'opening-balances.csv',
             columnMapping: {
               headers: [
-                'customerEmail',
                 'branchName',
+                'customerPhone',
                 'balanceType',
                 'amount',
                 'currency',
                 'asOfDate',
                 'reference',
-                'notes',
               ],
               mapping: {
-                customerEmail: 'customerEmail',
                 branchName: 'branchName',
+                customerPhone: 'customerPhone',
                 balanceType: 'balanceType',
                 amount: 'amount',
                 currency: 'currency',
                 asOfDate: 'asOfDate',
                 reference: 'reference',
-                notes: 'notes',
               },
               excludedColumns: [],
             },
-            options: { dateFormat: 'YYYY-MM-DD' },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
             rows: [
               {
                 sourceLineNumber: 2,
                 values: {
-                  customerEmail: 'aarav@example.com',
-                  branchName: 'Dubai Marina',
-                  balanceType: 'customer_credit',
-                  amount: '300.00',
+                  branchName: 'Marina Club',
+                  customerPhone: '+971501110001',
+                  balanceType: 'receivable',
+                  amount: '150.00',
                   currency: 'AED',
                   asOfDate: '2026-12-01',
-                  reference: 'TB-2026-001',
-                  notes: 'Verified credit carryover',
+                  reference: 'OB-DUE-001',
                 },
               },
               {
                 sourceLineNumber: 3,
                 values: {
-                  customerEmail: 'diya@example.com',
-                  branchName: 'Dubai Marina',
-                  balanceType: 'receivable',
-                  amount: '450.00',
+                  branchName: 'Marina Club',
+                  customerPhone: '+971501110002',
+                  balanceType: 'customer_credit',
+                  amount: '80.00',
                   currency: 'AED',
                   asOfDate: '2026-12-01',
-                  reference: 'TB-2026-002',
-                  notes: 'Verified receivable carryover',
+                  reference: 'OB-CRD-001',
                 },
+              },
+            ],
+          })
+          .expect(200);
+
+        assert.equal(obVal.body.job.summary.readyCount, 2);
+        assert.equal(
+          obVal.body.job.financialControlTotals[0].receivableMinor,
+          15000
+        );
+        assert.equal(
+          obVal.body.job.financialControlTotals[0].customerCreditMinor,
+          8000
+        );
+
+        const obExec = await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-alpha/data/imports/${obVal.body.job.jobId}/execute`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'plat-ob-exec-1')
+          .send({
+            proceedWithValidRows: true,
+            reason: 'ONB-2026-108 verified opening balances cutover',
+          })
+          .expect(200);
+
+        assert.equal(obExec.body.job.status, 'completed');
+        assert.equal(obExec.body.job.summary.importedCount, 2);
+
+        const obListRes = await request(app.getHttpServer())
+          .get('/v1/tenants/ten-alpha/billing/opening-balances')
+          .query({ branchId: importedBranchId })
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .expect(200);
+
+        const dueRecord = obListRes.body.data.find(
+          (r: { reference: string }) => r.reference === 'OB-DUE-001'
+        );
+        const creditRecord = obListRes.body.data.find(
+          (r: { reference: string }) => r.reference === 'OB-CRD-001'
+        );
+        assert.ok(dueRecord);
+        assert.equal(dueRecord.remainingDueMinor, 15000);
+        assert.ok(creditRecord);
+        assert.equal(creditRecord.remainingCreditMinor, 8000);
+
+        await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/payments')
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .set('Idempotency-Key', 'collect-opening-due-1')
+          .send({
+            customerId: customerOneId,
+            amountMinor: 15000,
+            method: 'cash',
+            notes: 'Settling imported opening receivable',
+            openingBalanceAllocations: [
+              {
+                openingBalanceId: dueRecord.openingBalanceId,
+                amountMinor: 15000,
               },
             ],
           })
           .expect(201);
 
-        const staged = await request(app.getHttpServer())
-          .post(`/v1/tenants/ten-alpha/imports/${obVal.body.job.jobId}/execute`)
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .set('Idempotency-Key', 'imp-ob-stage')
-          .send({ proceedWithValidRows: true })
-          .expect(200);
-
-        assert.equal(staged.body.job.status, 'pending_owner_approval');
-
-        const ledgerBeforeApproval = await adminDb
-          .collection('tenants/ten-alpha/ledgerEntries')
+        const dueAfterSnap = await adminDb
+          .doc(
+            `tenants/ten-alpha/openingBalances/${dueRecord.openingBalanceId}`
+          )
           .get();
-        assert.equal(ledgerBeforeApproval.size, 0);
+        assert.equal(dueAfterSnap.get('remainingDueMinor'), 0);
+        assert.equal(dueAfterSnap.get('settledMinor'), 15000);
 
-        await request(app.getHttpServer())
-          .post(`/v1/tenants/ten-alpha/imports/${obVal.body.job.jobId}/approve`)
-          .set('Authorization', `Bearer ${staffToken}`)
-          .set('Idempotency-Key', 'imp-ob-approve-denied')
-          .send({
-            confirmApproval: true,
-            approvalReason: 'Staff should never be allowed to approve',
-          })
-          .expect(403);
-
-        const approved = await request(app.getHttpServer())
-          .post(`/v1/tenants/ten-alpha/imports/${obVal.body.job.jobId}/approve`)
+        const invRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/invoices')
           .set('Authorization', `Bearer ${ownerToken}`)
-          .set('Idempotency-Key', 'imp-ob-approve-owner')
+          .set('Idempotency-Key', 'inv-for-ob-credit-1')
           .send({
-            confirmApproval: true,
-            approvalReason: 'Reconciled with closing trial balance 2026-12-01',
+            customerId: customerTwoId,
+            lineItems: [
+              {
+                description: 'Personal Training Pack',
+                quantity: 1,
+                unitPriceMinor: 12000,
+                discountMinor: 0,
+              },
+            ],
+          })
+          .expect(201);
+
+        const invoiceId = invRes.body.invoice.invoiceId;
+        assert.equal(invRes.body.invoice.balanceDueMinor, 12000);
+
+        const creditApplyRes = await request(app.getHttpServer())
+          .post('/v1/tenants/ten-alpha/billing/credits/apply')
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .set('Idempotency-Key', 'apply-ob-credit-1')
+          .send({
+            customerId: customerTwoId,
+            invoiceId,
+            amountMinor: 8000,
+            notes: 'Applying imported opening prepaid credit',
           })
           .expect(200);
 
-        assert.equal(approved.body.job.status, 'completed');
-        assert.equal(approved.body.job.summary.importedCount, 2);
+        assert.equal(creditApplyRes.body.invoiceBalanceDueMinor, 4000);
+        assert.equal(creditApplyRes.body.remainingCreditMinor, 0);
+
+        const creditAfterSnap = await adminDb
+          .doc(
+            `tenants/ten-alpha/openingBalances/${creditRecord.openingBalanceId}`
+          )
+          .get();
+        assert.equal(creditAfterSnap.get('remainingCreditMinor'), 0);
+        assert.equal(creditAfterSnap.get('consumedMinor'), 8000);
 
         const reconRes = await request(app.getHttpServer())
           .get('/v1/tenants/ten-alpha/billing/reconciliation')
           .set('Authorization', `Bearer ${ownerToken}`)
           .expect(200);
 
-        const recon = billingReconciliationResponseSchema.parse(reconRes.body);
-        assert.equal(recon.reconciliation.healthy, true);
-        assert.equal(recon.reconciliation.summary.issueCount, 0);
+        const parsedRecon = billingReconciliationResponseSchema.parse(
+          reconRes.body
+        );
+        assert.equal(parsedRecon.reconciliation.healthy, true);
+        assert.equal(parsedRecon.reconciliation.issues.length, 0);
       }
     );
 
     await t.test(
-      '6. Branch-scope isolation and import history / audit trail',
+      '6. Platform Export: all 8 datasets, CSV/XLSX/ZIP, formula protection, secret exclusion, tenant & actor isolation, round-trip compatibility, and append-only audit trail',
       async () => {
-        const branchesSnap = await adminDb
-          .collection('tenants/ten-alpha/branches')
-          .get();
-        const dubaiBranch = branchesSnap.docs.find(
-          (doc) => doc.data().code === 'dxb-m'
+        const dsRes = await request(app.getHttpServer())
+          .get('/v1/platform/tenants/ten-alpha/data/exports/datasets')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+
+        const datasetKeys = dsRes.body.datasets.map(
+          (d: { key: string }) => d.key
         );
-        assert.ok(dubaiBranch);
+        assert.equal(datasetKeys.length, 8);
+        assert.ok(datasetKeys.includes('branches_and_settings'));
+        assert.ok(datasetKeys.includes('customers'));
+        assert.ok(datasetKeys.includes('gym_plans_and_memberships'));
+        assert.ok(datasetKeys.includes('gym_membership_history'));
+        assert.ok(datasetKeys.includes('invoices_and_allocations'));
+        assert.ok(datasetKeys.includes('payments_and_historical_receipts'));
+        assert.ok(
+          datasetKeys.includes('credit_notes_refunds_opening_balances')
+        );
+        assert.ok(datasetKeys.includes('customer_account_balances'));
 
-        const now = Timestamp.now();
-        await adminDb.doc('tenants/ten-alpha/roles/branch-importer').set({
-          roleId: 'branch-importer',
-          tenantId: 'ten-alpha',
-          name: 'Branch Importer',
-          isSystem: false,
-          permissions: ['tenant:branches:read', 'tenant:customers:write'],
-          catalogVersion: 1,
-          status: 'active',
-          createdByUid: 'syn-tenant-a-owner',
-          createdAt: now,
-          updatedAt: now,
-        });
-        await adminDb.doc('tenants/ten-alpha/memberships/syn-dual-user').set({
-          uid: 'syn-dual-user',
-          tenantId: 'ten-alpha',
-          roleId: 'branch-importer',
-          status: 'active',
-          scope: { type: 'branches', branchIds: [dubaiBranch.id] },
-          invitedByUid: 'syn-tenant-a-owner',
-          createdAt: now,
-          updatedAt: now,
-        });
-
-        const scopedVal = await request(app.getHttpServer())
-          .post('/v1/tenants/ten-alpha/imports/validate')
-          .set('Authorization', `Bearer ${staffToken}`)
+        const previewRes = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/exports/preview')
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({
-            importType: 'customers',
-            fileName: 'scoped.csv',
-            columnMapping: {
-              headers: ['fullName', 'email', 'phone', 'branchName'],
-              mapping: {
-                fullName: 'fullName',
-                email: 'email',
-                phone: 'phone',
-                branchName: 'branchName',
-              },
-              excludedColumns: [],
-            },
-            options: {
-              dateFormat: 'YYYY-MM-DD',
-              defaultCountryCode: '+971',
-            },
-            rows: [
-              {
-                sourceLineNumber: 2,
-                values: {
-                  fullName: 'Out Of Scope Member',
-                  email: 'oos@example.com',
-                  phone: '0502223333',
-                  branchName: 'Abu Dhabi Corniche',
-                },
-              },
-            ],
+            datasets: datasetKeys,
+            branchId: importedBranchId,
+          })
+          .expect(200);
+
+        assert.ok(previewRes.body.totalRecords >= 10);
+        assert.ok(previewRes.body.financialControlTotals.length > 0);
+
+        const zipMetaRes = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/exports')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            datasets: datasetKeys,
+            format: 'zip',
+            branchId: importedBranchId,
+            reason: 'PORT-2026-201 tenant portability export approved offline',
           })
           .expect(201);
 
-        assert.equal(scopedVal.body.job.summary.failedCount, 1);
-        assert.ok(
-          scopedVal.body.rows[0].errors.some(
-            (e: { code: string }) => e.code === 'BRANCH_OUT_OF_SCOPE'
+        const exportId = zipMetaRes.body.exportId;
+        assert.match(zipMetaRes.body.fileFingerprint, /^[a-f0-9]{64}$/);
+
+        await request(app.getHttpServer())
+          .get(
+            `/v1/platform/tenants/ten-beta/data/exports/${exportId}/download`
           )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(404);
+
+        await request(app.getHttpServer())
+          .get(
+            `/v1/platform/tenants/ten-alpha/data/exports/${exportId}/download`
+          )
+          .set('Authorization', `Bearer ${exportOnlyToken}`)
+          .expect(403);
+
+        const zipDlRes = await request(app.getHttpServer())
+          .get(
+            `/v1/platform/tenants/ten-alpha/data/exports/${exportId}/download`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .buffer(true)
+          .parse((res, cb) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+            res.on('end', () => cb(null, Buffer.concat(chunks)));
+          })
+          .expect(200);
+
+        assert.equal(zipDlRes.headers['cache-control'], 'private, no-store');
+        assert.equal(
+          zipDlRes.headers['x-export-sha256'],
+          zipMetaRes.body.fileFingerprint
         );
 
-        const historyRes = await request(app.getHttpServer())
-          .get('/v1/tenants/ten-alpha/imports')
-          .set('Authorization', `Bearer ${ownerToken}`)
-          .expect(200);
-        assert.ok(historyRes.body.data.length >= 6);
+        const zipFiles = unzipSync(new Uint8Array(zipDlRes.body));
+        assert.ok(zipFiles['manifest.json']);
+        assert.ok(zipFiles['customers.csv']);
+        assert.ok(zipFiles['business_settings.csv']);
+        assert.ok(zipFiles['gym_plans.csv']);
+        assert.ok(zipFiles['gym_memberships.csv']);
+        assert.ok(zipFiles['opening_balances.csv']);
+        assert.ok(zipFiles['historical_receipts.csv']);
 
-        const firstJobId = historyRes.body.data[0].jobId as string;
-        const detailRes = await request(app.getHttpServer())
-          .get(`/v1/tenants/ten-alpha/imports/${firstJobId}`)
-          .set('Authorization', `Bearer ${ownerToken}`)
+        const customersCsv = strFromU8(zipFiles['customers.csv']);
+        assert.ok(customersCsv.includes("'=CMD|calc formula test"));
+        assert.ok(customersCsv.includes("'+971501110001"));
+
+        const settingsCsv = strFromU8(zipFiles['business_settings.csv']);
+        assert.doesNotMatch(
+          settingsCsv,
+          /password|secret|token|privateKey|apiKey/i
+        );
+
+        const parsedExportedBranches = parseSimpleCsv(
+          strFromU8(zipFiles['branches.csv']!)
+        );
+        const betaBranchVal = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-beta/data/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            importType: 'branches',
+            fileName: 'branches-roundtrip.csv',
+            columnMapping: {
+              headers: parsedExportedBranches.headers,
+              mapping: {
+                name: 'name',
+                code: 'code',
+                timeZone: 'timezone',
+                currency: 'currency',
+                locale: 'locale',
+              },
+              excludedColumns: parsedExportedBranches.headers.filter(
+                (h) =>
+                  !['name', 'code', 'timeZone', 'currency', 'locale'].includes(
+                    h
+                  )
+              ),
+            },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
+            rows: parsedExportedBranches.rows,
+          })
           .expect(200);
-        assert.equal(detailRes.body.job.jobId, firstJobId);
+        assert.equal(betaBranchVal.body.job.summary.failedCount, 0);
+        await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-beta/data/imports/${betaBranchVal.body.job.jobId}/execute`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'beta-roundtrip-branch-1')
+          .send({
+            proceedWithValidRows: true,
+            reason: 'RT-2026-001 round-trip branch migration validation',
+          })
+          .expect(200);
+
+        const parsedExportedCustomers = parseSimpleCsv(customersCsv);
+        const betaRoundTripVal = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-beta/data/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            importType: 'customers',
+            fileName: 'customers-roundtrip.csv',
+            columnMapping: {
+              headers: parsedExportedCustomers.headers,
+              mapping: {
+                fullName: 'fullName',
+                phone: 'phone',
+                email: 'email',
+                status: 'status',
+                branchName: 'branchName',
+                notes: 'notes',
+              },
+              excludedColumns: parsedExportedCustomers.headers.filter(
+                (h) =>
+                  ![
+                    'fullName',
+                    'phone',
+                    'email',
+                    'status',
+                    'branchName',
+                    'notes',
+                  ].includes(h)
+              ),
+            },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
+            rows: parsedExportedCustomers.rows,
+          })
+          .expect(200);
+
+        assert.equal(betaRoundTripVal.body.columnErrors.length, 0);
+        assert.equal(betaRoundTripVal.body.job.summary.failedCount, 0);
+        assert.equal(
+          betaRoundTripVal.body.job.summary.readyCount,
+          parsedExportedCustomers.rows.length
+        );
+
+        const sameTenantReplayVal = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            importType: 'customers',
+            fileName: 'customers-same-tenant-replay.csv',
+            columnMapping: {
+              headers: parsedExportedCustomers.headers,
+              mapping: {
+                fullName: 'fullName',
+                phone: 'phone',
+                email: 'email',
+                status: 'status',
+                branchName: 'branchName',
+                notes: 'notes',
+              },
+              excludedColumns: parsedExportedCustomers.headers.filter(
+                (h) =>
+                  ![
+                    'fullName',
+                    'phone',
+                    'email',
+                    'status',
+                    'branchName',
+                    'notes',
+                  ].includes(h)
+              ),
+            },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
+            rows: parsedExportedCustomers.rows,
+          })
+          .expect(200);
+        assert.equal(sameTenantReplayVal.body.job.summary.readyCount, 0);
+
+        const xlsxMetaRes = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/exports')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            datasets: ['customers', 'customer_account_balances'],
+            format: 'xlsx',
+            branchId: importedBranchId,
+            reason: 'PORT-2026-202 workbook export test',
+          })
+          .expect(201);
+
+        const xlsxDlRes = await request(app.getHttpServer())
+          .get(
+            `/v1/platform/tenants/ten-alpha/data/exports/${xlsxMetaRes.body.exportId}/download`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .buffer(true)
+          .parse((res, cb) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+            res.on('end', () => cb(null, Buffer.concat(chunks)));
+          })
+          .expect(200);
+        assert.equal(
+          Buffer.from(xlsxDlRes.body).subarray(0, 2).toString('utf8'),
+          'PK'
+        );
+
+        const betaPreview = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-beta/data/exports/preview')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ datasets: ['customers'] })
+          .expect(200);
+        assert.equal(betaPreview.body.tenantId, 'ten-beta');
+
+        const activityRes = await request(app.getHttpServer())
+          .get('/v1/platform/tenants/ten-alpha/data/activity')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+
+        const actions = new Set(
+          activityRes.body.data.map((item: { action: string }) => item.action)
+        );
+        assert.ok(actions.has('import'));
+        assert.ok(actions.has('export'));
+        for (const item of activityRes.body.data) {
+          assert.equal(item.tenantId, 'ten-alpha');
+          assert.ok(item.actorUid);
+          assert.ok(item.reason.length >= 5);
+          assert.match(item.fileFingerprint, /^[a-f0-9]{64}$/);
+        }
+
+        const platformAuditRes = await request(app.getHttpServer())
+          .get('/v1/platform/audit')
+          .query({ tenantId: 'ten-alpha', limit: 50 })
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+
+        const auditActions = new Set(
+          platformAuditRes.body.data.map((a: { action: string }) => a.action)
+        );
+        assert.ok(auditActions.has('platform.data.import_executed'));
+        assert.ok(auditActions.has('platform.data.export_generated'));
       }
     );
   } finally {

@@ -275,8 +275,8 @@ export function AdminShell({
         </Badge>
       </div>
       <p className="text-[11px] leading-relaxed text-slate-500">
-        Zero tenant business data access. All administrative actions are
-        audited.
+        No impersonation or tenant browsing. All control-plane and data-movement
+        actions are audited.
       </p>
     </div>
   );

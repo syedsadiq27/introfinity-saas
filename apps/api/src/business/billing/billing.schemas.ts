@@ -262,6 +262,17 @@ export const recordPaymentBodySchema = z
     gatewayConfirmed: z.boolean().optional(),
     notes: z.string().trim().min(1).max(500).nullable().optional(),
     allocations: z.array(paymentAllocationInputSchema).max(20).optional(),
+    openingBalanceAllocations: z
+      .array(
+        z
+          .object({
+            openingBalanceId: resourceIdSchema,
+            amountMinor: z.number().int().min(1),
+          })
+          .strict()
+      )
+      .max(20)
+      .optional(),
   })
   .strict();
 
@@ -547,6 +558,38 @@ export const listHistoricalReceiptsQuerySchema = z.object({
 export const listHistoricalReceiptsResponseSchema = z.object({
   data: z.array(historicalReceiptRecordSchema),
   page: pageMetadataSchema,
+  subscriptionWarning: z.boolean(),
+});
+
+export const openingBalanceRecordSchema = z.object({
+  openingBalanceId: z.string(),
+  tenantId: z.string(),
+  branchId: z.string(),
+  customerId: z.string(),
+  accountKey: z.string(),
+  currency: z.string(),
+  balanceType: z.enum(['receivable', 'customer_credit']),
+  amountMinor: z.number().int().min(1),
+  remainingDueMinor: z.number().int().min(0),
+  settledMinor: z.number().int().min(0),
+  remainingCreditMinor: z.number().int().min(0),
+  consumedMinor: z.number().int().min(0),
+  refundedMinor: z.number().int().min(0),
+  asOfDate: z.string(),
+  reference: z.string(),
+  notes: z.string().nullable(),
+  importJobId: z.string().nullable(),
+  createdAt: z.string(),
+});
+
+export const listOpeningBalancesQuerySchema = z.object({
+  branchId: resourceIdSchema.optional(),
+  customerId: resourceIdSchema.optional(),
+  balanceType: z.enum(['receivable', 'customer_credit']).optional(),
+});
+
+export const listOpeningBalancesResponseSchema = z.object({
+  data: z.array(openingBalanceRecordSchema),
   subscriptionWarning: z.boolean(),
 });
 

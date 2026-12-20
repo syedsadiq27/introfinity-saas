@@ -44,6 +44,14 @@ export const validateCoreImportRequestSchema = z.object({
   rows: z.array(importSubmittedRowSchema).min(1).max(MAX_IMPORT_ROWS),
 });
 
+export const importFinancialControlTotalSchema = z.object({
+  currency: z.string(),
+  rowCount: z.number().int().min(0),
+  totalAmountMinor: z.number().int().min(0),
+  receivableMinor: z.number().int().min(0),
+  customerCreditMinor: z.number().int().min(0),
+});
+
 export const importSummarySchema = z.object({
   totalRecords: z.number().int().min(0),
   readyCount: z.number().int().min(0),
@@ -78,15 +86,15 @@ export const importJobRecordSchema = z.object({
   tenantId: z.string(),
   importType: z.string(),
   fileName: z.string(),
+  fileFingerprint: z.string(),
   headers: z.array(z.string()),
   status: z.enum(IMPORT_JOB_STATUSES),
   options: importOptionsSchema,
   summary: importSummarySchema,
-  requiresOwnerApproval: z.boolean(),
-  approvedByUid: z.string().nullable(),
-  approvedAt: z.string().nullable(),
-  approvalReason: z.string().nullable(),
+  financialControlTotals: z.array(importFinancialControlTotalSchema),
+  reason: z.string().nullable(),
   createdByUid: z.string(),
+  executedByUid: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
   completedAt: z.string().nullable(),
@@ -100,16 +108,12 @@ export const validateImportResponseSchema = z.object({
 
 export const executeImportRequestSchema = z.object({
   proceedWithValidRows: z.boolean().default(true),
+  reason: z.string().trim().min(5).max(500),
 });
 
 export const executeImportResponseSchema = z.object({
   job: importJobRecordSchema,
   rows: z.array(importRowResultSchema),
-});
-
-export const approveOpeningBalanceImportRequestSchema = z.object({
-  confirmApproval: z.literal(true),
-  approvalReason: z.string().trim().min(5).max(500),
 });
 
 export const listImportJobsQuerySchema = z.object({
@@ -130,4 +134,59 @@ export const getImportJobResponseSchema = z.object({
   job: importJobRecordSchema,
   rows: z.array(importRowResultSchema),
   previewRows: z.array(importRowPreviewSchema),
+});
+
+export const dataMovementActivityRecordSchema = z.object({
+  eventId: z.string(),
+  tenantId: z.string(),
+  action: z.enum(['import', 'export']),
+  actorUid: z.string(),
+  actorEmail: z.string().nullable(),
+  datasets: z.array(z.string()),
+  format: z.string().nullable(),
+  scope: z.object({
+    branchId: z.string().nullable(),
+    dateFrom: z.string().nullable(),
+    dateTo: z.string().nullable(),
+  }),
+  reason: z.string(),
+  fileName: z.string(),
+  fileFingerprint: z.string(),
+  recordCounts: z.object({
+    total: z.number().int().min(0),
+    imported: z.number().int().min(0),
+    alreadyImported: z.number().int().min(0),
+    failed: z.number().int().min(0),
+    exported: z.number().int().min(0),
+  }),
+  financialControlTotals: z.array(importFinancialControlTotalSchema),
+  outcome: z.enum(['completed', 'completed_with_errors', 'failed']),
+  referenceId: z.string(),
+  createdAt: z.string(),
+});
+
+export const listDataMovementActivityQuerySchema = z.object({
+  action: z.enum(['import', 'export']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  cursor: z.string().trim().max(128).optional(),
+});
+
+export const listDataMovementActivityResponseSchema = z.object({
+  data: z.array(dataMovementActivityRecordSchema),
+  page: z.object({
+    limit: z.number().int(),
+    nextCursor: z.string().nullable(),
+  }),
+});
+
+export const platformTenantBranchOptionSchema = z.object({
+  branchId: z.string(),
+  name: z.string(),
+  code: z.string(),
+  currency: z.string(),
+  status: z.enum(['active', 'archived']),
+});
+
+export const listPlatformTenantBranchesResponseSchema = z.object({
+  data: z.array(platformTenantBranchOptionSchema),
 });

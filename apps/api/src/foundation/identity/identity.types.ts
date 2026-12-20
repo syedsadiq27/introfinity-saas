@@ -8,6 +8,8 @@ export const PLATFORM_PERMISSIONS = [
   'platform:subscriptions:write',
   'platform:admins:manage',
   'platform:audit:read',
+  'platform:data:import',
+  'platform:data:export',
 ] as const;
 
 export type PlatformPermission = (typeof PLATFORM_PERMISSIONS)[number];
@@ -60,6 +62,18 @@ export const PLATFORM_PERMISSION_CATALOG: readonly PlatformPermissionCatalogEntr
       label: 'View Platform Audit History',
       description:
         'Search and inspect redacted administrative activity across the platform',
+    },
+    {
+      key: 'platform:data:import',
+      label: 'Tenant Data Import',
+      description:
+        'Validate and execute audited bulk business and financial data imports for a selected tenant',
+    },
+    {
+      key: 'platform:data:export',
+      label: 'Tenant Data Export',
+      description:
+        'Generate audited CSV, Excel, and ZIP data portability exports for a selected tenant',
     },
   ]);
 
