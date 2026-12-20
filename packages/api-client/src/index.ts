@@ -204,6 +204,58 @@ export async function uploadCustomerPhoto(params: {
   return body as components['schemas']['CustomerResponse'];
 }
 
+export type BillingPdfTarget =
+  | { kind: 'invoice'; invoiceId: string }
+  | { kind: 'payment'; paymentId: string }
+  | { kind: 'historical_receipt'; receiptId: string }
+  | { kind: 'self_invoice'; invoiceId: string };
+
+export async function fetchBillingPdfBlob(params: {
+  baseUrl: string;
+  getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
+  tenantId: string;
+  target: BillingPdfTarget;
+  download?: boolean;
+}): Promise<{ blob: Blob; filename: string }> {
+  const token = await params.getAccessToken(false);
+  if (!token) {
+    throw normalizeApiError(401, {
+      error: { code: 'UNAUTHENTICATED', message: 'Sign in to download documents' },
+    });
+  }
+  const base = params.baseUrl.replace(/\/+$/, '');
+  const tId = encodeURIComponent(params.tenantId);
+  let pathSegment: string;
+  let fallbackName: string;
+  if (params.target.kind === 'invoice') {
+    pathSegment = `/v1/tenants/${tId}/billing/invoices/${encodeURIComponent(params.target.invoiceId)}/pdf`;
+    fallbackName = `invoice-${params.target.invoiceId}.pdf`;
+  } else if (params.target.kind === 'payment') {
+    pathSegment = `/v1/tenants/${tId}/billing/payments/${encodeURIComponent(params.target.paymentId)}/pdf`;
+    fallbackName = `receipt-${params.target.paymentId}.pdf`;
+  } else if (params.target.kind === 'historical_receipt') {
+    pathSegment = `/v1/tenants/${tId}/billing/historical-receipts/${encodeURIComponent(params.target.receiptId)}/pdf`;
+    fallbackName = `historical-receipt-${params.target.receiptId}.pdf`;
+  } else {
+    pathSegment = `/v1/tenants/${tId}/customers/me/invoices/${encodeURIComponent(params.target.invoiceId)}/pdf`;
+    fallbackName = `invoice-${params.target.invoiceId}.pdf`;
+  }
+  const qs = params.download ? '?download=true' : '';
+  const res = await fetch(`${base}${pathSegment}${qs}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw normalizeApiError(res.status, body);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] ?? fallbackName;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
 export function tenantQueryKeys(tenantId: string) {
   return {
     all: ['tenant', tenantId] as const,
@@ -260,6 +312,10 @@ export function tenantQueryKeys(tenantId: string) {
       ['tenant', tenantId, 'billing', 'ledger', filters ?? {}] as const,
     reconciliation: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'billing', 'reconciliation', filters ?? {}] as const,
+    financialReport: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'billing', 'reports', 'financial', filters ?? {}] as const,
+    gymMembershipAnalytics: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'gym', 'analytics', 'memberships', filters ?? {}] as const,
     roles: () => ['tenant', tenantId, 'roles'] as const,
     permissions: () => ['tenant', tenantId, 'permissions'] as const,
     staffMemberships: (filters?: Record<string, unknown>) =>

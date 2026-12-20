@@ -45,6 +45,8 @@ import {
   reversePaymentBodySchema,
   voidInvoiceBodySchema,
 } from './business/billing/billing.schemas';
+import { financialReportResponseSchema } from './business/billing/billing-reporting.schemas';
+import { gymMembershipAnalyticsResponseSchema } from './products/gym/gym-analytics.schemas';
 import {
   branchRecordSchema,
   branchResponseSchema,
@@ -725,6 +727,16 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     schema: gymMembershipCorrectionImpactResponseSchema,
     io: 'output',
   },
+  {
+    name: 'FinancialReportResponse',
+    schema: financialReportResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'GymMembershipAnalyticsResponse',
+    schema: gymMembershipAnalyticsResponseSchema,
+    io: 'output',
+  },
 ];
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
@@ -736,6 +748,7 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
   expectsBody?: boolean;
   expectsBinaryBody?: boolean;
   binaryResponse?: boolean;
+  binaryPdfResponse?: boolean;
   expectsIdempotencyKey?: boolean;
   successStatus: string;
 }> = [
@@ -1242,6 +1255,40 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     expectsBody: true,
     successStatus: '200',
   },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/reports/financial',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/invoices/{invoiceId}/pdf',
+    binaryPdfResponse: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/payments/{paymentId}/pdf',
+    binaryPdfResponse: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/billing/historical-receipts/{receiptId}/pdf',
+    binaryPdfResponse: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/customers/me/invoices/{invoiceId}/pdf',
+    binaryPdfResponse: true,
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/gym/analytics/memberships',
+    successStatus: '200',
+  },
 ];
 
 export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
@@ -1451,6 +1498,12 @@ export function validateOpenApiDocument(document: OpenAPIObject): void {
         if (!hasImageResp) {
           issues.push(
             `${key} response ${expected.successStatus} is missing binary image schemas`
+          );
+        }
+      } else if (expected.binaryPdfResponse) {
+        if (!respObj.content?.['application/pdf']?.schema) {
+          issues.push(
+            `${key} response ${expected.successStatus} is missing application/pdf schema`
           );
         }
       } else if (!respObj.content?.['application/json']?.schema) {

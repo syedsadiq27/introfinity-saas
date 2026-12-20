@@ -93,6 +93,16 @@ export function ApiBinaryImageResponse(status: number, description: string) {
   });
 }
 
+export function ApiBinaryPdfResponse(status: number, description: string) {
+  return ApiResponse({
+    status,
+    description,
+    content: {
+      'application/pdf': { schema: { type: 'string', format: 'binary' } },
+    },
+  });
+}
+
 export function ApiIdParam(name: string, description: string) {
   return ApiParam({
     name,

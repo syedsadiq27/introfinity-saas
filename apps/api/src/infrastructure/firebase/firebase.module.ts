@@ -7,10 +7,12 @@ import { BillingCorrectionRepository } from './billing-correction.repository';
 import { BillingInvoiceRepository } from './billing-invoice.repository';
 import { BillingPaymentRepository } from './billing-payment.repository';
 import { BillingReconciliationRepository } from './billing-reconciliation.repository';
+import { BillingReportingRepository } from './billing-reporting.repository';
 import { BranchRepository } from './branch.repository';
 import { BusinessSettingsRepository } from './business-settings.repository';
 import { CustomerRepository } from './customer.repository';
 import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
+import { GymAnalyticsRepository } from './gym-analytics.repository';
 import { GymBillingRepository } from './gym-billing.repository';
 import { GymCustomerProfileRepository } from './gym-customer-profile.repository';
 import { GymMembershipRepository } from './gym-membership.repository';
@@ -20,6 +22,7 @@ import { IdentityRepository } from './identity.repository';
 import { InvitationRepository } from './invitation.repository';
 import { PrivateStorageService } from './private-storage.service';
 import { TenantRepository } from './tenant.repository';
+import { BillingPdfService } from '../pdf/billing-pdf.service';
 
 @Global()
 @Module({})
@@ -42,6 +45,9 @@ export class FirebaseModule {
         BillingPaymentRepository,
         BillingCorrectionRepository,
         BillingReconciliationRepository,
+        BillingReportingRepository,
+        BillingPdfService,
+        GymAnalyticsRepository,
         GymBillingRepository,
         GymRepository,
         GymCustomerProfileRepository,
@@ -68,6 +74,9 @@ export class FirebaseModule {
         BillingPaymentRepository,
         BillingCorrectionRepository,
         BillingReconciliationRepository,
+        BillingReportingRepository,
+        BillingPdfService,
+        GymAnalyticsRepository,
         GymBillingRepository,
         GymRepository,
         GymCustomerProfileRepository,

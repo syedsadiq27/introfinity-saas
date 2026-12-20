@@ -35,6 +35,7 @@ import {
   formatMinorToMajorInput,
   parseMajorToMinor,
 } from '@saas/ui';
+import { PdfDownloadButton } from '@/components/pdf-download-button';
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
@@ -587,7 +588,20 @@ export default function BillingPaymentsPage() {
                             {formatMinorCurrency(r.amountPaidMinor, r.currency)}
                           </td>
                           <td className="px-4 py-3 text-right">
-                            <Badge tone="neutral">Legacy · Read-only</Badge>
+                            <div className="inline-flex items-center justify-end gap-2">
+                              <Badge tone="neutral">Legacy</Badge>
+                              <PdfDownloadButton
+                                tenantId={tenantId}
+                                target={{
+                                  kind: 'historical_receipt',
+                                  receiptId: r.receiptId,
+                                }}
+                                label="PDF"
+                                mode="download"
+                                variant="secondary"
+                                size="sm"
+                              />
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -629,6 +643,19 @@ export default function BillingPaymentsPage() {
                         <span className="text-sm font-semibold tabular-nums text-[var(--ink-primary)]">
                           {formatMinorCurrency(r.amountPaidMinor, r.currency)}
                         </span>
+                      </div>
+                      <div className="flex justify-end pt-1">
+                        <PdfDownloadButton
+                          tenantId={tenantId}
+                          target={{
+                            kind: 'historical_receipt',
+                            receiptId: r.receiptId,
+                          }}
+                          label="Receipt PDF"
+                          mode="download"
+                          variant="secondary"
+                          size="sm"
+                        />
                       </div>
                     </div>
                   ))}
@@ -751,9 +778,21 @@ export default function BillingPaymentsPage() {
                           </Badge>
                         </td>
                         <td className="px-5 py-3.5 text-right">
-                          {p.status === 'posted' ? (
-                            <div className="inline-flex flex-wrap justify-end gap-1">
-                              {can('tenant:refunds:issue') ? (
+                          <div className="inline-flex flex-wrap justify-end gap-1">
+                            <PdfDownloadButton
+                              tenantId={tenantId}
+                              target={{
+                                kind: 'payment',
+                                paymentId: p.paymentId,
+                              }}
+                              label="Receipt PDF"
+                              mode="download"
+                              variant="secondary"
+                              size="sm"
+                            />
+                            {p.status === 'posted' ? (
+                              <>
+                                {can('tenant:refunds:issue') ? (
                                 <Button
                                   variant="secondary"
                                   size="sm"
@@ -804,8 +843,9 @@ export default function BillingPaymentsPage() {
                                   Reverse
                                 </Button>
                               ) : null}
-                            </div>
-                          ) : null}
+                              </>
+                            ) : null}
+                          </div>
                         </td>
                       </tr>
                     );

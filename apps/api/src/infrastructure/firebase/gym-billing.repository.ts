@@ -603,6 +603,10 @@ export class GymBillingRepository {
         productKey: 'gym',
         resourceType: 'membership_cycle',
         resourceId: `${membershipId}_cycle_0`,
+        membershipId,
+        planId: params.input.planId,
+        periodStart: period.startDate,
+        periodEnd: period.endDate,
       };
       const sourceLockId = buildBillingSourceLockId(sourceRef);
       const sourceLockRef = db.doc(
@@ -1103,27 +1107,32 @@ export class GymBillingRepository {
         db.doc(`tenants/${params.tenantId}/gymMemberships/${membershipId}`),
         membershipDoc
       );
+      const enrollEventPayload = {
+        eventId,
+        membershipId,
+        tenantId: params.tenantId,
+        customerId: params.input.customerId,
+        branchId,
+        sequence: 1,
+        kind: 'enrolled' as const,
+        planSnapshot,
+        periodStart: period.startDate,
+        periodEnd: period.endDate,
+        effectiveDate: datePolicy.effectiveDate,
+        previousEndDate: null,
+        reason: auth.complimentaryReason ?? auth.unpaidActivationReason ?? null,
+        actorUid: params.actorUid,
+        createdAt: now,
+      };
       tx.create(
         db.doc(
           `tenants/${params.tenantId}/gymMemberships/${membershipId}/events/${eventId}`
         ),
-        {
-          eventId,
-          membershipId,
-          tenantId: params.tenantId,
-          customerId: params.input.customerId,
-          branchId,
-          sequence: 1,
-          kind: 'enrolled',
-          planSnapshot,
-          periodStart: period.startDate,
-          periodEnd: period.endDate,
-          previousEndDate: null,
-          reason:
-            auth.complimentaryReason ?? auth.unpaidActivationReason ?? null,
-          actorUid: params.actorUid,
-          createdAt: now,
-        }
+        enrollEventPayload
+      );
+      tx.create(
+        db.doc(`tenants/${params.tenantId}/gymMembershipHistory/${eventId}`),
+        enrollEventPayload
       );
 
       const auditId = randomUUID();
@@ -1444,6 +1453,10 @@ export class GymBillingRepository {
         productKey: 'gym',
         resourceType: 'membership_cycle',
         resourceId: `${params.membershipId}_cycle_${nextRenewalCount}`,
+        membershipId: params.membershipId,
+        planId: targetPlanId,
+        periodStart: renewalPeriod.periodStart,
+        periodEnd: renewalPeriod.periodEnd,
       };
       const sourceLockId = buildBillingSourceLockId(sourceRef);
       const sourceLockRef = db.doc(
@@ -1934,30 +1947,36 @@ export class GymBillingRepository {
         updatedAt: now,
       });
 
+      const renewBillingEventPayload = {
+        eventId,
+        membershipId: params.membershipId,
+        tenantId: params.tenantId,
+        customerId,
+        branchId,
+        sequence: nextEventSeq,
+        kind: 'renewed' as const,
+        planSnapshot,
+        periodStart: renewalPeriod.periodStart,
+        periodEnd: renewalPeriod.periodEnd,
+        effectiveDate: datePolicy.effectiveDate,
+        previousEndDate: currentEndDate,
+        reason:
+          params.input.reason?.trim() ??
+          auth.complimentaryReason ??
+          auth.unpaidActivationReason ??
+          null,
+        actorUid: params.actorUid,
+        createdAt: now,
+      };
       tx.create(
         db.doc(
           `tenants/${params.tenantId}/gymMemberships/${params.membershipId}/events/${eventId}`
         ),
-        {
-          eventId,
-          membershipId: params.membershipId,
-          tenantId: params.tenantId,
-          customerId,
-          branchId,
-          sequence: nextEventSeq,
-          kind: 'renewed',
-          planSnapshot,
-          periodStart: renewalPeriod.periodStart,
-          periodEnd: renewalPeriod.periodEnd,
-          previousEndDate: currentEndDate,
-          reason:
-            params.input.reason?.trim() ??
-            auth.complimentaryReason ??
-            auth.unpaidActivationReason ??
-            null,
-          actorUid: params.actorUid,
-          createdAt: now,
-        }
+        renewBillingEventPayload
+      );
+      tx.create(
+        db.doc(`tenants/${params.tenantId}/gymMembershipHistory/${eventId}`),
+        renewBillingEventPayload
       );
 
       const auditId = randomUUID();

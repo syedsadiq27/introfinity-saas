@@ -19,6 +19,7 @@ import {
   formatCalendarDate,
   formatMinorCurrency,
 } from '@saas/ui';
+import { PdfDownloadButton } from '@/components/pdf-download-button';
 import { useAuth } from '@/providers/auth-provider';
 import { TenantWorkspaceProvider } from '@/providers/tenant-workspace-provider';
 
@@ -190,6 +191,17 @@ function CustomerPortalContent({ tenantId }: { tenantId: string }) {
                       >
                         {inv.status}
                       </Badge>
+                      <PdfDownloadButton
+                        tenantId={tenantId}
+                        target={{
+                          kind: 'self_invoice',
+                          invoiceId: inv.invoiceId,
+                        }}
+                        label="PDF"
+                        mode="download"
+                        variant="secondary"
+                        size="sm"
+                      />
                     </div>
                   </li>
                 ))}

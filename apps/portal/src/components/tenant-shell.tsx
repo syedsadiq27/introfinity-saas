@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Activity,
+  BarChart3,
   Building2,
   ClipboardList,
   CreditCard,
@@ -68,6 +69,16 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
             label: 'Customers',
             icon: <Users className="h-4 w-4" />,
             active: pathname.startsWith(`${base}/customers`),
+          },
+        ]
+      : []),
+    ...(canAny(['tenant:payments:read', 'gym:memberships:read'])
+      ? [
+          {
+            href: `${base}/reports`,
+            label: 'Reports',
+            icon: <BarChart3 className="h-4 w-4" />,
+            active: pathname.startsWith(`${base}/reports`),
           },
         ]
       : []),

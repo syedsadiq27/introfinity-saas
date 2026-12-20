@@ -559,6 +559,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/customers/me/invoices/{invoiceId}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download own branded invoice PDF for a verified linked customer */
+        get: operations["BillingCustomerSelfInvoicesController_getOwnInvoicePdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/customers": {
         parameters: {
             query?: never;
@@ -974,6 +991,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/billing/reports/financial": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Server-side financial report with currency-separated collections, invoiced, earned revenue, payment methods, branch comparisons, and previous-period deltas */
+        get: operations["BillingReportsController_getFinancialReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/billing/invoices/{invoiceId}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download branded PDF invoice with itemized pricing, tax breakdown, and payment history */
+        get: operations["BillingReportsController_getInvoicePdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/billing/payments/{paymentId}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download branded PDF payment receipt with allocated invoices and remaining balances */
+        get: operations["BillingReportsController_getPaymentReceiptPdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/billing/historical-receipts/{receiptId}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download read-only PDF copy of an archived legacy historical receipt */
+        get: operations["BillingReportsController_getHistoricalReceiptPdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/gym/settings": {
         parameters: {
             query?: never;
@@ -1262,6 +1347,23 @@ export interface paths {
         put?: never;
         /** Record an explicit, authorized membership impact decision (keep active or cancel) following a financial correction without automatic cancellation */
         post: operations["GymBillingController_recordCorrectionImpact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/gym/analytics/memberships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Server-side gym membership analytics with enrollments, renewals, expiry windows, plan breakdown, and branch comparison */
+        get: operations["GymAnalyticsController_getMembershipAnalytics"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4031,6 +4133,193 @@ export interface components {
             };
             subscriptionWarning: boolean;
         };
+        FinancialReportResponse: {
+            /** Format: date-time */
+            generatedAt: string;
+            /** @enum {string} */
+            period: "daily" | "weekly" | "monthly" | "custom";
+            timeZone: string;
+            from: string;
+            to: string;
+            previousFrom: string;
+            previousTo: string;
+            branchId: string | null;
+            includeHistorical: boolean;
+            /** @enum {string} */
+            bucketGranularity: "day" | "month";
+            currencies: string[];
+            byCurrency: {
+                currency: string;
+                current: {
+                    invoicedMinor: number;
+                    taxableInvoicedMinor: number;
+                    discountsMinor: number;
+                    taxesMinor: number;
+                    creditNotesMinor: number;
+                    creditNotesNetMinor: number;
+                    netBilledRevenueMinor: number;
+                    recognizedEarnedRevenueMinor: number;
+                    operationalCollectionsMinor: number;
+                    historicalCollectionsMinor: number;
+                    grossCollectionsMinor: number;
+                    refundsMinor: number;
+                    netCollectionsMinor: number;
+                    invoiceCount: number;
+                    operationalPaymentCount: number;
+                    historicalReceiptCount: number;
+                    refundCount: number;
+                };
+                previous: {
+                    invoicedMinor: number;
+                    taxableInvoicedMinor: number;
+                    discountsMinor: number;
+                    taxesMinor: number;
+                    creditNotesMinor: number;
+                    creditNotesNetMinor: number;
+                    netBilledRevenueMinor: number;
+                    recognizedEarnedRevenueMinor: number;
+                    operationalCollectionsMinor: number;
+                    historicalCollectionsMinor: number;
+                    grossCollectionsMinor: number;
+                    refundsMinor: number;
+                    netCollectionsMinor: number;
+                    invoiceCount: number;
+                    operationalPaymentCount: number;
+                    historicalReceiptCount: number;
+                    refundCount: number;
+                };
+                deltas: {
+                    netCollectionsDeltaMinor: number;
+                    netCollectionsDeltaPercent: number | null;
+                    grossCollectionsDeltaMinor: number;
+                    grossCollectionsDeltaPercent: number | null;
+                    invoicedDeltaMinor: number;
+                    invoicedDeltaPercent: number | null;
+                    recognizedEarnedRevenueDeltaMinor: number;
+                    recognizedEarnedRevenueDeltaPercent: number | null;
+                };
+                outstandingDuesMinor: number;
+                openInvoiceCount: number;
+                collectionSources: {
+                    /** @enum {string} */
+                    source: "operational" | "historical_legacy";
+                    amountMinor: number;
+                    count: number;
+                }[];
+            }[];
+            paymentMethods: {
+                currency: string;
+                /** @enum {string} */
+                method: "cash" | "upi" | "card" | "bank_transfer" | "other";
+                operationalMinor: number;
+                operationalCount: number;
+                historicalMinor: number;
+                historicalCount: number;
+                totalMinor: number;
+                totalCount: number;
+            }[];
+            byBranch: {
+                branchId: string;
+                branchName: string;
+                branchCode: string | null;
+                currency: string;
+                timezone: string;
+                invoicedMinor: number;
+                discountsMinor: number;
+                taxesMinor: number;
+                recognizedEarnedRevenueMinor: number;
+                operationalCollectionsMinor: number;
+                historicalCollectionsMinor: number;
+                grossCollectionsMinor: number;
+                refundsMinor: number;
+                netCollectionsMinor: number;
+                previousNetCollectionsMinor: number;
+                netCollectionsDeltaPercent: number | null;
+                outstandingDuesMinor: number;
+                openInvoiceCount: number;
+            }[];
+            trend: {
+                bucket: string;
+                label: string;
+                currency: string;
+                operationalCollectionsMinor: number;
+                historicalCollectionsMinor: number;
+                grossCollectionsMinor: number;
+                refundsMinor: number;
+                netCollectionsMinor: number;
+                invoicedMinor: number;
+            }[];
+            notes: {
+                collectionsVsEarnedRevenue: string;
+                historicalReceiptsSource: string;
+            };
+        };
+        GymMembershipAnalyticsResponse: {
+            /** Format: date-time */
+            generatedAt: string;
+            /** @enum {string} */
+            period: "daily" | "weekly" | "monthly" | "custom";
+            timeZone: string;
+            from: string;
+            to: string;
+            previousFrom: string;
+            previousTo: string;
+            branchId: string | null;
+            activity: {
+                newEnrollments: number;
+                renewals: number;
+                cancellations: number;
+                previousNewEnrollments: number;
+                previousRenewals: number;
+                newEnrollmentsDeltaPercent: number | null;
+                renewalsDeltaPercent: number | null;
+            };
+            snapshot: {
+                totalCount: number;
+                activeCount: number;
+                scheduledCount: number;
+                expiredCount: number;
+                archivedCount: number;
+                canceledCount: number;
+                expiringTodayCount: number;
+                expiringIn7DaysCount: number;
+                expiringIn30DaysCount: number;
+            };
+            byPlan: {
+                planId: string;
+                planName: string;
+                currency: string;
+                durationMonths: number;
+                activeCount: number;
+                expiringIn7DaysCount: number;
+                expiringIn30DaysCount: number;
+                expiredCount: number;
+                totalCount: number;
+                newEnrollmentsInPeriod: number;
+                renewalsInPeriod: number;
+            }[];
+            byBranch: {
+                branchId: string;
+                branchName: string;
+                branchCode: string | null;
+                timezone: string;
+                activeCount: number;
+                scheduledCount: number;
+                expiredCount: number;
+                archivedCount: number;
+                canceledCount: number;
+                expiringTodayCount: number;
+                expiringIn7DaysCount: number;
+                expiringIn30DaysCount: number;
+                totalCount: number;
+                newEnrollmentsInPeriod: number;
+                renewalsInPeriod: number;
+            }[];
+            dataQuality: {
+                excludedMissingStartDateCount: number;
+                note: string;
+            };
+        };
     };
     responses: never;
     parameters: never;
@@ -6701,6 +6990,74 @@ export interface operations {
             };
         };
     };
+    BillingCustomerSelfInvoicesController_getOwnInvoicePdf: {
+        parameters: {
+            query?: {
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque invoice identifier */
+                invoiceId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Branded customer invoice PDF document */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
     CustomersController_listCustomers: {
         parameters: {
             query?: {
@@ -8886,6 +9243,270 @@ export interface operations {
             };
         };
     };
+    BillingReportsController_getFinancialReport: {
+        parameters: {
+            query?: {
+                period?: "daily" | "weekly" | "monthly" | "custom";
+                from?: string;
+                to?: string;
+                branchId?: string;
+                includeHistorical?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-side financial report */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinancialReportResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    BillingReportsController_getInvoicePdf: {
+        parameters: {
+            query?: {
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque invoice identifier */
+                invoiceId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Branded invoice PDF document */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    BillingReportsController_getPaymentReceiptPdf: {
+        parameters: {
+            query?: {
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque payment identifier */
+                paymentId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Branded payment receipt PDF document */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    BillingReportsController_getHistoricalReceiptPdf: {
+        parameters: {
+            query?: {
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque historical receipt identifier */
+                receiptId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Archived historical receipt PDF document */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
     GymSettingsController_getSettings: {
         parameters: {
             query?: never;
@@ -10422,6 +11043,65 @@ export interface operations {
             };
             /** @description Conflict or idempotency payload mismatch */
             409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    GymAnalyticsController_getMembershipAnalytics: {
+        parameters: {
+            query?: {
+                period?: "daily" | "weekly" | "monthly" | "custom";
+                from?: string;
+                to?: string;
+                branchId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-side gym membership analytics */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GymMembershipAnalyticsResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
                     [name: string]: unknown;

@@ -6,13 +6,16 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   ArrowRight,
+  BarChart3,
   CalendarClock,
   CheckCircle2,
   FileText,
   MapPin,
   Plus,
   Scale,
+  TrendingUp,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { tenantQueryKeys, unwrapApiResponse } from '@saas/api-client';
 import {
@@ -29,6 +32,7 @@ import {
   formatCalendarDate,
   formatMinorCurrency,
 } from '@saas/ui';
+import { CollectionTrendChart } from '@/components/collection-trend-chart';
 import { CustomerAvatar } from '@/components/customer-avatar';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
@@ -45,6 +49,7 @@ export default function TenantDashboardPage() {
   const canWriteCustomers = can('tenant:customers:write');
   const canReadMemberships = hasGymProduct && can('gym:memberships:read');
   const canReadInvoices = can('tenant:invoices:read');
+  const canReadPayments = can('tenant:payments:read');
   const canReadReconciliation = can('tenant:billing_reconciliation:read');
 
   const customersSummaryQuery = useQuery({
@@ -155,6 +160,50 @@ export default function TenantDashboardPage() {
       ),
   });
 
+  const todayFinancialQuery = useQuery({
+    queryKey: keys.financialReport({
+      period: 'daily',
+      branchId: selectedBranchId ?? undefined,
+      includeHistorical: true,
+    }),
+    enabled: canReadPayments,
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}/billing/reports/financial', {
+          params: {
+            path: { tenantId },
+            query: {
+              period: 'daily',
+              branchId: selectedBranchId ?? undefined,
+              includeHistorical: true,
+            },
+          },
+        })
+      ),
+  });
+
+  const monthlyFinancialQuery = useQuery({
+    queryKey: keys.financialReport({
+      period: 'monthly',
+      branchId: selectedBranchId ?? undefined,
+      includeHistorical: true,
+    }),
+    enabled: canReadPayments,
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}/billing/reports/financial', {
+          params: {
+            path: { tenantId },
+            query: {
+              period: 'monthly',
+              branchId: selectedBranchId ?? undefined,
+              includeHistorical: true,
+            },
+          },
+        })
+      ),
+  });
+
   const branches = authorizedBranches;
   const branchNameById = React.useMemo(
     () => new Map(branches.map((b) => [b.branchId, b.name])),
@@ -166,6 +215,8 @@ export default function TenantDashboardPage() {
   const membershipsSummary = membershipsSummaryQuery.data?.summary;
   const invoicesSummary = invoicesSummaryQuery.data?.summary;
   const reconciliation = reconciliationQuery.data?.reconciliation;
+  const todayFinancial = todayFinancialQuery.data ?? null;
+  const monthlyFinancial = monthlyFinancialQuery.data ?? null;
 
   const base = `/t/${tenantId}`;
 
@@ -183,6 +234,14 @@ export default function TenantDashboardPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {canReadPayments || canReadMemberships ? (
+            <Button asChild variant="secondary" size="sm">
+              <Link href={`${base}/reports`}>
+                <BarChart3 className="h-4 w-4" />
+                Reports
+              </Link>
+            </Button>
+          ) : null}
           {canReadCustomers ? (
             <Button asChild variant="secondary" size="sm">
               <Link href={`${base}/customers`}>View directory</Link>
@@ -198,6 +257,149 @@ export default function TenantDashboardPage() {
           ) : null}
         </div>
       </div>
+
+      {canReadPayments ? (
+        <section
+          aria-label="Financial collections overview"
+          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          <Link
+            href={`${base}/reports`}
+            className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
+          >
+            <StatCard
+              label="Today's Collections"
+              value={
+                todayFinancialQuery.isLoading ? (
+                  <Skeleton className="h-7 w-28" />
+                ) : !todayFinancial || todayFinancial.byCurrency.length === 0 ? (
+                  '0'
+                ) : (
+                  <span className="flex flex-col gap-0.5 text-lg leading-tight">
+                    {todayFinancial.byCurrency.map((entry) => (
+                      <span key={entry.currency}>
+                        {formatMinorCurrency(
+                          entry.current.netCollectionsMinor,
+                          entry.currency
+                        )}
+                      </span>
+                    ))}
+                  </span>
+                )
+              }
+              hint={
+                todayFinancial
+                  ? `${todayFinancial.from} (${todayFinancial.timeZone}) · Click for reports`
+                  : 'Net cash collected today'
+              }
+              icon={<Wallet className="h-4 w-4" />}
+              tone="brand"
+            />
+          </Link>
+
+          <Link
+            href={`${base}/reports`}
+            className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
+          >
+            <StatCard
+              label="Monthly Collections"
+              value={
+                monthlyFinancialQuery.isLoading ? (
+                  <Skeleton className="h-7 w-28" />
+                ) : !monthlyFinancial ||
+                  monthlyFinancial.byCurrency.length === 0 ? (
+                  '0'
+                ) : (
+                  <span className="flex flex-col gap-0.5 text-lg leading-tight">
+                    {monthlyFinancial.byCurrency.map((entry) => (
+                      <span key={entry.currency}>
+                        {formatMinorCurrency(
+                          entry.current.netCollectionsMinor,
+                          entry.currency
+                        )}
+                      </span>
+                    ))}
+                  </span>
+                )
+              }
+              hint={
+                monthlyFinancial
+                  ? `${monthlyFinancial.from} to ${monthlyFinancial.to}`
+                  : 'Month-to-date net collections'
+              }
+              icon={<TrendingUp className="h-4 w-4" />}
+            />
+          </Link>
+
+          {canReadMemberships ? (
+            <Link
+              href={`${base}/gym/memberships?filter=expiring7`}
+              className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
+            >
+              <StatCard
+                label="Upcoming Renewals"
+                value={
+                  membershipsSummaryQuery.isLoading ? (
+                    <Skeleton className="h-7 w-20" />
+                  ) : (
+                    `${membershipsSummary?.expiringIn7DaysCount ?? 0} in 7d`
+                  )
+                }
+                hint={
+                  membershipsSummary
+                    ? `${membershipsSummary.expiringIn30DaysCount} within 30d · Review list`
+                    : 'Memberships nearing expiry'
+                }
+                icon={<CalendarClock className="h-4 w-4" />}
+                tone={
+                  (membershipsSummary?.expiringIn7DaysCount ?? 0) > 0
+                    ? 'warning'
+                    : 'default'
+                }
+              />
+            </Link>
+          ) : null}
+        </section>
+      ) : null}
+
+      {canReadPayments &&
+      monthlyFinancial &&
+      monthlyFinancial.byCurrency.length > 0 ? (
+        <Card>
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
+            <div>
+              <CardTitle className="text-base">
+                Monthly Collection Trend
+              </CardTitle>
+              <CardDescription>
+                {monthlyFinancial.from} to {monthlyFinancial.to} (
+                {monthlyFinancial.timeZone})
+              </CardDescription>
+            </div>
+            <Button asChild variant="secondary" size="sm">
+              <Link href={`${base}/reports`}>
+                Full analytics
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {monthlyFinancial.byCurrency.map((summary) => (
+              <div key={summary.currency} className="space-y-2">
+                {monthlyFinancial.byCurrency.length > 1 ? (
+                  <Badge tone="brand">{summary.currency}</Badge>
+                ) : null}
+                <CollectionTrendChart
+                  points={monthlyFinancial.trend.filter(
+                    (pt) => pt.currency === summary.currency
+                  )}
+                  currency={summary.currency}
+                />
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
 
       {canReadCustomers ||
       canReadMemberships ||

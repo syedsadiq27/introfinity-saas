@@ -38,6 +38,7 @@ import {
   formatMinorToMajorInput,
   parseMajorToMinor,
 } from '@saas/ui';
+import { PdfDownloadButton } from '@/components/pdf-download-button';
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
@@ -345,6 +346,22 @@ export default function InvoiceDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <PdfDownloadButton
+            tenantId={tenantId}
+            target={{ kind: 'invoice', invoiceId: invoice.invoiceId }}
+            label="Download PDF"
+            mode="download"
+            variant="secondary"
+            size="sm"
+          />
+          <PdfDownloadButton
+            tenantId={tenantId}
+            target={{ kind: 'invoice', invoiceId: invoice.invoiceId }}
+            label="Print / View"
+            mode="preview"
+            variant="ghost"
+            size="sm"
+          />
           {isOpen && can('tenant:payments:record') ? (
             <Button
               size="sm"

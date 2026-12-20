@@ -4,6 +4,7 @@ import { BillingCustomerSelfInvoicesController } from './billing/billing-custome
 import { BillingInvoicesController } from './billing/billing-invoices.controller';
 import { BillingPaymentsController } from './billing/billing-payments.controller';
 import { BillingReconciliationController } from './billing/billing-reconciliation.controller';
+import { BillingReportsController } from './billing/billing-reports.controller';
 import { BranchesController } from './branches/branches.controller';
 import { registerBusinessPermissions } from './business.permissions';
 import { CustomerLinksController } from './customers/customer-links.controller';
@@ -23,6 +24,7 @@ import { BusinessSettingsController } from './settings/business-settings.control
     BillingPaymentsController,
     BillingCorrectionsController,
     BillingReconciliationController,
+    BillingReportsController,
   ],
 })
 export class BusinessModule {

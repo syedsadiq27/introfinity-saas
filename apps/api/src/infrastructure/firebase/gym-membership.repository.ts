@@ -18,6 +18,7 @@ import {
   safeAddMinor,
 } from '../../business/billing/billing-policy';
 import type { InvoiceStatus } from '../../business/billing/billing.types';
+import { todayInTimeZone } from '../../business/branches/branch-policy';
 import { scopeCovers } from '../../foundation/access-control/access-policy';
 import type { TenantScope } from '../../foundation/tenants/tenant.types';
 import {
@@ -1095,7 +1096,7 @@ export class GymMembershipRepository {
         updatedAt: now,
       });
       tx.set(membershipRef, membershipDoc);
-      tx.set(eventRef, {
+      const eventPayload = {
         eventId,
         membershipId,
         tenantId: params.tenantId,
@@ -1106,11 +1107,17 @@ export class GymMembershipRepository {
         planSnapshot,
         periodStart: period.startDate,
         periodEnd: period.endDate,
+        effectiveDate: period.startDate,
         previousEndDate: null,
         reason: normalizedReason,
         actorUid: params.actorUid,
         createdAt: now,
-      });
+      };
+      tx.set(eventRef, eventPayload);
+      tx.set(
+        db.doc(`tenants/${params.tenantId}/gymMembershipHistory/${eventId}`),
+        eventPayload
+      );
       tx.set(idemRef, {
         scopeHash,
         requestHash,
@@ -1507,7 +1514,7 @@ export class GymMembershipRepository {
         updatedAt: now,
       });
       tx.update(membershipRef, updates);
-      tx.set(eventRef, {
+      const renewEventPayload = {
         eventId,
         membershipId: params.membershipId,
         tenantId: params.tenantId,
@@ -1518,11 +1525,17 @@ export class GymMembershipRepository {
         planSnapshot,
         periodStart: renewal.periodStart,
         periodEnd: renewal.periodEnd,
+        effectiveDate: todayInTimeZone(branchTimeZone, now.toDate()),
         previousEndDate: currentEndDate,
         reason: normalizedReason,
         actorUid: params.actorUid,
         createdAt: now,
-      });
+      };
+      tx.set(eventRef, renewEventPayload);
+      tx.set(
+        db.doc(`tenants/${params.tenantId}/gymMembershipHistory/${eventId}`),
+        renewEventPayload
+      );
       tx.set(idemRef, {
         scopeHash,
         requestHash,
@@ -1667,26 +1680,38 @@ export class GymMembershipRepository {
         updatedAt: now,
       });
       tx.update(membershipRef, updates);
+      const cancelEventPayload = {
+        eventId,
+        membershipId: params.membershipId,
+        tenantId: params.tenantId,
+        customerId,
+        branchId,
+        sequence: nextSequence,
+        kind: 'canceled' as const,
+        planSnapshot: null,
+        periodStart: null,
+        periodEnd: null,
+        effectiveDate: todayInTimeZone(
+          typeof rawMembership.branchTimeZone === 'string' &&
+            rawMembership.branchTimeZone.trim()
+            ? rawMembership.branchTimeZone
+            : 'UTC',
+          now.toDate()
+        ),
+        previousEndDate: String(rawMembership.endDate ?? ''),
+        reason: normalizedReason,
+        actorUid: params.actorUid,
+        createdAt: now,
+      };
       tx.set(
         db.doc(
           `tenants/${params.tenantId}/gymMemberships/${params.membershipId}/events/${eventId}`
         ),
-        {
-          eventId,
-          membershipId: params.membershipId,
-          tenantId: params.tenantId,
-          customerId,
-          branchId,
-          sequence: nextSequence,
-          kind: 'canceled' as const,
-          planSnapshot: null,
-          periodStart: null,
-          periodEnd: null,
-          previousEndDate: String(rawMembership.endDate ?? ''),
-          reason: normalizedReason,
-          actorUid: params.actorUid,
-          createdAt: now,
-        }
+        cancelEventPayload
+      );
+      tx.set(
+        db.doc(`tenants/${params.tenantId}/gymMembershipHistory/${eventId}`),
+        cancelEventPayload
       );
       tx.set(db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`), {
         eventId: auditId,
