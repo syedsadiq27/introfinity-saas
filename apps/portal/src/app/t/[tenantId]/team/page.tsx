@@ -33,6 +33,7 @@ import {
   formatDateTime,
   formatStatusLabel,
 } from '@saas/ui';
+import { SettingsSectionNav } from '@/components/settings/SettingsSectionNav';
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
@@ -123,7 +124,10 @@ function permissionCategory(key: string): string {
   if (key.startsWith('tenant:customers:')) {
     return 'Member Directory';
   }
-  if (key.startsWith('tenant:inquiries:') || key.startsWith('tenant:website:')) {
+  if (
+    key.startsWith('tenant:inquiries:') ||
+    key.startsWith('tenant:website:')
+  ) {
     return 'Inquiries & Website';
   }
   if (key.startsWith('tenant:notifications:')) {
@@ -134,9 +138,7 @@ function permissionCategory(key: string): string {
 
 function humanPermissionLabel(key: string): string {
   const parts = key.split(':').slice(1);
-  return parts
-    .map((p) => formatStatusLabel(p))
-    .join(' — ');
+  return parts.map((p) => formatStatusLabel(p)).join(' — ');
 }
 
 export default function TeamAndRolesPage() {
@@ -469,6 +471,8 @@ export default function TeamAndRolesPage() {
           ) : null}
         </div>
       </div>
+
+      <SettingsSectionNav activeSection="team" />
 
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 py-3">
@@ -1093,9 +1097,7 @@ export default function TeamAndRolesPage() {
                       const available = new Set(
                         delegablePermissions.map((p) => p.key)
                       );
-                      setRolePerms(
-                        preset.keys.filter((k) => available.has(k))
-                      );
+                      setRolePerms(preset.keys.filter((k) => available.has(k)));
                       if (!roleName.trim()) {
                         setRoleName(preset.label);
                       }

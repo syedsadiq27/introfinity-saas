@@ -22,6 +22,7 @@ import {
   StatCard,
   formatDateTime,
 } from '@saas/ui';
+import { BillingWorkspaceHeader } from '@/components/billing/BillingWorkspaceHeader';
 import { REPORT_STALE_TIME_MS } from '@/lib/query-defaults';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
@@ -52,29 +53,25 @@ export default function BillingReconciliationPage() {
   const report = reconciliationQuery.data?.reconciliation;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-            Financial Reconciliation
-          </h1>
-          <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
-            Verifies invoice projections, payment allocations, credit source
-            provenance, and double-entry ledger balance.
-          </p>
-        </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={reconciliationQuery.isFetching}
-          onClick={() => void reconciliationQuery.refetch()}
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${reconciliationQuery.isFetching ? 'animate-spin' : ''}`}
-          />
-          Re-run check
-        </Button>
-      </div>
+    <div className="min-w-0 space-y-6">
+      <BillingWorkspaceHeader
+        activeSection="reconciliation"
+        title="Financial Reconciliation"
+        description="Verifies invoice projections, payment allocations, credit source provenance, and double-entry ledger balance."
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={reconciliationQuery.isFetching}
+            onClick={() => void reconciliationQuery.refetch()}
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${reconciliationQuery.isFetching ? 'animate-spin' : ''}`}
+            />
+            Re-run check
+          </Button>
+        }
+      />
 
       {reconciliationQuery.isError ? (
         <ErrorAlert

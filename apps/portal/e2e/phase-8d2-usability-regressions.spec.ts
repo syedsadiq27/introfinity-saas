@@ -564,7 +564,7 @@ test.describe('Phase 8D.2 — Usability & Workflow Regression Suite', () => {
 
     await page.goto(`/t/${REG_TENANT_ID}/gym/memberships`);
     await expect(
-      page.getByRole('heading', { name: 'Memberships' })
+      page.getByRole('heading', { name: 'Members', exact: true })
     ).toBeVisible();
 
     await page.getByRole('button', { name: /enroll & bill/i }).click();
@@ -574,17 +574,18 @@ test.describe('Phase 8D.2 — Usability & Workflow Regression Suite', () => {
     ).toBeVisible();
     await page.getByRole('button', { name: /load more members/i }).click();
 
-    const searchBox = page.getByLabel('Search members', { exact: true });
+    const dialog = page.getByRole('dialog');
+    const searchBox = dialog.getByLabel('Search members', { exact: true });
     await searchBox.fill('9820777888');
-    await expect(page.getByText(SHARED_MEMBER_A)).toBeVisible();
-    await expect(page.getByText(SHARED_MEMBER_B)).toBeVisible();
-    await expect(page.getByText(/shared phone/i).first()).toBeVisible();
+    await expect(dialog.getByText(SHARED_MEMBER_A)).toBeVisible();
+    await expect(dialog.getByText(SHARED_MEMBER_B)).toBeVisible();
+    await expect(dialog.getByText(/shared phone/i).first()).toBeVisible();
 
     await searchBox.fill('Zara DeepSearch');
-    await page
+    await dialog
       .getByRole('option', { name: new RegExp(DEEP_MEMBER_NAME) })
       .click();
-    await expect(page.getByText(DEEP_MEMBER_NAME).first()).toBeVisible();
+    await expect(dialog.getByText(DEEP_MEMBER_NAME).first()).toBeVisible();
 
     await page.goto(`/t/${REG_TENANT_ID}/billing/invoices`);
     await page.getByRole('button', { name: /issue invoice/i }).click();
@@ -608,7 +609,7 @@ test.describe('Phase 8D.2 — Usability & Workflow Regression Suite', () => {
 
     await page.goto(`/t/${REG_TENANT_ID}/billing/payments`);
     await expect(
-      page.getByRole('heading', { name: 'Payments, Corrections & Ledger' })
+      page.getByRole('heading', { name: 'Payments', exact: true })
     ).toBeVisible();
 
     await expect(page.locator('table')).toContainText('Regression Member');
@@ -692,7 +693,7 @@ test.describe('Phase 8D.2 — Usability & Workflow Regression Suite', () => {
 
     await page.goto(`/t/${REG_TENANT_ID}/billing/payments`);
     await expect(
-      page.getByRole('heading', { name: 'Payments, Corrections & Ledger' })
+      page.getByRole('heading', { name: 'Payments', exact: true })
     ).toBeVisible();
     await expect(page.locator('table')).toContainText('Regression Member');
   });
@@ -709,32 +710,32 @@ test.describe('Phase 8D.2 — Usability & Workflow Regression Suite', () => {
 
     await page.goto(`/t/${REG_TENANT_ID}/customers`);
     await page
-      .getByRole('button', { name: /add customer/i })
+      .getByRole('button', { name: /add member/i })
       .first()
       .click();
 
     await page.getByLabel('Full name').fill(`Local Phone Member ${suffix}`);
     await page.getByLabel('Phone number').fill(`98765${suffix}`);
-    await page.getByRole('button', { name: 'Create customer' }).click();
+    await page.getByRole('button', { name: 'Create member' }).click();
     await expect(page.locator('table')).toContainText(`+9198765${suffix}`);
 
     await page
-      .getByRole('button', { name: /add customer/i })
+      .getByRole('button', { name: /add member/i })
       .first()
       .click();
     await page.getByLabel('Full name').fill(`Intl Phone Member ${suffix}`);
     await page.getByLabel('Phone number').fill(`+4477009${suffix}`);
-    await page.getByRole('button', { name: 'Create customer' }).click();
+    await page.getByRole('button', { name: 'Create member' }).click();
     await expect(page.locator('table')).toContainText(`+4477009${suffix}`);
 
     await page
-      .getByRole('button', { name: /add customer/i })
+      .getByRole('button', { name: /add member/i })
       .first()
       .click();
     await page.getByLabel('Full name').fill(`Ambiguous Member ${suffix}`);
     await page.getByLabel('Country calling code').selectOption('');
     await page.getByLabel('Phone number').fill(`91234${suffix}`);
-    await page.getByRole('button', { name: 'Create customer' }).click();
+    await page.getByRole('button', { name: 'Create member' }).click();
     await expect(
       page.getByRole('dialog').getByRole('alert').first()
     ).toContainText(/select a country code/i);
@@ -764,7 +765,7 @@ test.describe('Phase 8D.2 — Usability & Workflow Regression Suite', () => {
       .first()
       .click();
     await expect(
-      page.getByRole('button', { name: 'Archive customer' })
+      page.getByRole('button', { name: 'Archive member' })
     ).toBeVisible();
     await page.getByRole('button', { name: /^cancel$/i }).click();
 
@@ -774,6 +775,7 @@ test.describe('Phase 8D.2 — Usability & Workflow Regression Suite', () => {
       `/t/${REG_TENANT_ID}/customers`,
       `/t/${REG_TENANT_ID}/gym/memberships`,
       `/t/${REG_TENANT_ID}/billing/invoices`,
+      `/t/${REG_TENANT_ID}/settings`,
     ]) {
       await page.goto(path);
       await page.waitForLoadState('networkidle');

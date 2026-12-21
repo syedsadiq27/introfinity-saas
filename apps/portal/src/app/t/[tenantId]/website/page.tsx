@@ -37,6 +37,7 @@ import {
   buildTenantPortalEntryUrl,
   buildTenantPublicSiteUrl,
 } from '@saas/ui/domain-config';
+import { SettingsSectionNav } from '@/components/settings/SettingsSectionNav';
 import { WebsiteMediaSlotCard } from '@/components/website/WebsiteMediaSlotCard';
 import { WebsitePreviewDialog } from '@/components/website/WebsitePreviewDialog';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
@@ -156,6 +157,67 @@ export default function TenantWebsiteManagementPage() {
     },
   });
 
+  const canReadBusinessDefaults = can('tenant:settings:read');
+  const overviewQuery = useQuery({
+    queryKey: tenantQueryKeys(tenantId).overview(),
+    enabled: canRead && canReadBusinessDefaults,
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}', {
+          params: { path: { tenantId } },
+        })
+      ),
+  });
+
+  const businessDefaultsQuery = useQuery({
+    queryKey: tenantQueryKeys(tenantId).businessSettings(),
+    enabled: canRead && canReadBusinessDefaults,
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}/business/settings', {
+          params: { path: { tenantId } },
+        })
+      ),
+  });
+
+  const sharedDisplayName =
+    overviewQuery.data?.settings?.displayName?.trim() ||
+    overviewQuery.data?.tenant?.name?.trim() ||
+    '';
+  const sharedTagline =
+    businessDefaultsQuery.data?.settings?.brandTagline?.trim() ?? '';
+  const sharedSupportPhone =
+    businessDefaultsQuery.data?.settings?.supportPhone?.trim() ?? '';
+
+  const [overrideDisplayName, setOverrideDisplayName] = React.useState(false);
+  const [overrideTagline, setOverrideTagline] = React.useState(false);
+  const [overridePhone, setOverridePhone] = React.useState(false);
+
+  React.useEffect(() => {
+    const cfg = websiteQuery.data?.config;
+    if (!cfg) {
+      return;
+    }
+    if (sharedDisplayName) {
+      setOverrideDisplayName(
+        Boolean(cfg.branding.displayName.trim()) &&
+          cfg.branding.displayName.trim() !== sharedDisplayName
+      );
+    }
+    if (sharedTagline) {
+      setOverrideTagline(
+        Boolean((cfg.branding.tagline ?? '').trim()) &&
+          (cfg.branding.tagline ?? '').trim() !== sharedTagline
+      );
+    }
+    if (sharedSupportPhone) {
+      setOverridePhone(
+        Boolean((cfg.contact.phone ?? '').trim()) &&
+          (cfg.contact.phone ?? '').trim() !== sharedSupportPhone
+      );
+    }
+  }, [websiteQuery.data, sharedDisplayName, sharedTagline, sharedSupportPhone]);
+
   React.useEffect(() => {
     const data = websiteQuery.data;
     if (!data) {
@@ -246,11 +308,24 @@ export default function TenantWebsiteManagementPage() {
       };
     }
 
+    const effectiveDisplayName =
+      !overrideDisplayName && sharedDisplayName
+        ? sharedDisplayName
+        : displayName.trim();
+    const effectiveTagline =
+      !overrideTagline && sharedTagline
+        ? sharedTagline
+        : tagline.trim() || null;
+    const effectivePhone =
+      !overridePhone && sharedSupportPhone
+        ? sharedSupportPhone
+        : phone.trim() || null;
+
     return {
       customDomain: customDomain.trim() || null,
       branding: {
-        displayName: displayName.trim(),
-        tagline: tagline.trim() || null,
+        displayName: effectiveDisplayName,
+        tagline: effectiveTagline,
         description: description.trim() || null,
         primaryColor,
         accentColor,
@@ -260,7 +335,7 @@ export default function TenantWebsiteManagementPage() {
         showEmail,
         email: email.trim() || null,
         showPhone,
-        phone: phone.trim() || null,
+        phone: effectivePhone,
         showWhatsapp,
         whatsappNumber: whatsappNumber.trim() || null,
         showAddress,
@@ -476,6 +551,8 @@ export default function TenantWebsiteManagementPage() {
         }
       />
 
+      <SettingsSectionNav activeSection="website" />
+
       {websiteQuery.isLoading ? (
         <div className="space-y-4">
           <Skeleton className="h-16 w-full rounded-2xl" />
@@ -575,30 +652,84 @@ export default function TenantWebsiteManagementPage() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="space-y-1.5">
-                    <label
-                      htmlFor="web-display-name"
-                      className="text-xs font-semibold text-slate-700"
-                    >
-                      Public Business Name *
-                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="web-display-name"
+                        className="text-xs font-semibold text-slate-700"
+                      >
+                        Public Business Name *
+                      </label>
+                      {sharedDisplayName ? (
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[var(--ink-secondary)]">
+                          <input
+                            type="checkbox"
+                            disabled={!canWrite}
+                            checked={!overrideDisplayName}
+                            onChange={(e) => {
+                              const inherit = e.target.checked;
+                              setOverrideDisplayName(!inherit);
+                              if (inherit) {
+                                setDisplayName(sharedDisplayName);
+                              }
+                            }}
+                            className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
+                          />
+                          Use Business Profile default
+                        </label>
+                      ) : null}
+                    </div>
                     <Input
                       id="web-display-name"
-                      disabled={!canWrite}
-                      value={displayName}
+                      disabled={
+                        !canWrite ||
+                        (Boolean(sharedDisplayName) && !overrideDisplayName)
+                      }
+                      value={
+                        Boolean(sharedDisplayName) && !overrideDisplayName
+                          ? sharedDisplayName
+                          : displayName
+                      }
                       onChange={(e) => setDisplayName(e.target.value)}
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label
-                      htmlFor="web-tagline"
-                      className="text-xs font-semibold text-slate-700"
-                    >
-                      Tagline
-                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="web-tagline"
+                        className="text-xs font-semibold text-slate-700"
+                      >
+                        Tagline
+                      </label>
+                      {sharedTagline ? (
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[var(--ink-secondary)]">
+                          <input
+                            type="checkbox"
+                            disabled={!canWrite}
+                            checked={!overrideTagline}
+                            onChange={(e) => {
+                              const inherit = e.target.checked;
+                              setOverrideTagline(!inherit);
+                              if (inherit) {
+                                setTagline(sharedTagline);
+                              }
+                            }}
+                            className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
+                          />
+                          Use Business Profile default
+                        </label>
+                      ) : null}
+                    </div>
                     <Input
                       id="web-tagline"
-                      disabled={!canWrite}
-                      value={tagline}
+                      disabled={
+                        !canWrite ||
+                        (Boolean(sharedTagline) && !overrideTagline)
+                      }
+                      value={
+                        Boolean(sharedTagline) && !overrideTagline
+                          ? sharedTagline
+                          : tagline
+                      }
                       onChange={(e) => setTagline(e.target.value)}
                       placeholder="Strength, conditioning, and coached group training"
                     />
@@ -686,7 +817,8 @@ export default function TenantWebsiteManagementPage() {
                       return (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
                           <span>
-                            Light accent color detected ({whiteContrast.toFixed(1)}
+                            Light accent color detected (
+                            {whiteContrast.toFixed(1)}
                             :1 with white). Your live site automatically uses
                             high-contrast{' '}
                             <strong>
@@ -1107,10 +1239,35 @@ export default function TenantWebsiteManagementPage() {
                         className="h-4 w-4 accent-slate-900"
                       />
                     </label>
+                    {sharedSupportPhone ? (
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[var(--ink-secondary)]">
+                        <input
+                          type="checkbox"
+                          disabled={!canWrite}
+                          checked={!overridePhone}
+                          onChange={(e) => {
+                            const inherit = e.target.checked;
+                            setOverridePhone(!inherit);
+                            if (inherit) {
+                              setPhone(sharedSupportPhone);
+                            }
+                          }}
+                          className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
+                        />
+                        Use Business Profile phone ({sharedSupportPhone})
+                      </label>
+                    ) : null}
                     <Input
                       aria-label="Public phone number"
-                      disabled={!canWrite}
-                      value={phone}
+                      disabled={
+                        !canWrite ||
+                        (Boolean(sharedSupportPhone) && !overridePhone)
+                      }
+                      value={
+                        Boolean(sharedSupportPhone) && !overridePhone
+                          ? sharedSupportPhone
+                          : phone
+                      }
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="+971 4 555 0100"
                     />

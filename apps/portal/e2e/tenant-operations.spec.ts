@@ -78,6 +78,38 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       page.getByRole('heading', { name: 'Operations Overview' })
     ).toBeVisible();
 
+    const nav = page.locator('aside, nav').first();
+    for (const label of [
+      'Dashboard',
+      'Members',
+      'Inquiries',
+      'Billing',
+      'Reports',
+      'Settings',
+    ]) {
+      await expect(
+        nav.getByRole('link', { name: label, exact: true })
+      ).toBeVisible();
+    }
+    for (const removed of [
+      'Customers',
+      'Plans',
+      'Memberships',
+      'Reminders',
+      'Invoices',
+      'Payments & Ledger',
+      'Reconciliation',
+      'Branches',
+      'Team & Roles',
+      'Website',
+      'Audit History',
+    ]) {
+      await expect(
+        nav.getByRole('link', { name: removed, exact: true })
+      ).toHaveCount(0);
+    }
+
+    await nav.getByRole('link', { name: 'Settings', exact: true }).click();
     await page.getByRole('link', { name: 'Branches', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: 'Branches', exact: true })
@@ -97,7 +129,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.getByRole('button', { name: 'Create branch' }).click();
     await expect(page.locator('table').getByText(branchName)).toBeVisible();
 
-    await page.getByRole('link', { name: 'Plans' }).click();
+    await page.getByRole('link', { name: 'Plans', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: 'Membership Plans' })
     ).toBeVisible();
@@ -118,19 +150,19 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.getByRole('button', { name: 'Create plan' }).click();
     await expect(page.locator('table').getByText(planName)).toBeVisible();
 
-    await page.getByRole('link', { name: 'Customers' }).click();
+    await nav.getByRole('link', { name: 'Members', exact: true }).click();
     await expect(
-      page.getByRole('heading', { name: 'Customer Directory' })
+      page.getByRole('heading', { name: 'Members', exact: true })
     ).toBeVisible();
     await page
-      .getByRole('button', { name: /add customer/i })
+      .getByRole('button', { name: /add member/i })
       .first()
       .click();
     await page.getByLabel('Branch', { exact: true }).selectOption(branchValue!);
     await page.getByLabel('Full name').fill(customerName);
     await page.getByLabel('Phone number').fill(customerPhone);
     await page.getByLabel('Email').fill(`layla.${uniqueSuffix}@example.com`);
-    await page.getByRole('button', { name: 'Create customer' }).click();
+    await page.getByRole('button', { name: 'Create member' }).click();
     await expect(page.locator('table').getByText(customerName)).toBeVisible();
 
     await page.getByRole('link', { name: customerName }).click();
@@ -138,11 +170,11 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       page.getByRole('heading', { name: customerName })
     ).toBeVisible();
 
-    await page.getByRole('button', { name: 'Edit gym profile' }).click();
+    await page.getByRole('button', { name: 'Edit Member' }).click();
     await page.getByLabel('Member Code').fill(`GYM-${uniqueSuffix}`);
     await page.getByLabel('Fitness Goal').fill('Hypertrophy & mobility');
-    await page.getByRole('button', { name: 'Save gym profile' }).click();
-    await expect(page.getByText('Gym profile saved.')).toBeVisible();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Member profile updated.')).toBeVisible();
 
     await page
       .getByRole('button', { name: /enroll & bill/i })
@@ -158,10 +190,11 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.getByLabel(/Payment Amount/).fill('100');
     await page.getByRole('button', { name: 'Confirm Enrollment' }).click();
 
+    await page.getByRole('tab', { name: /Memberships/ }).click();
     await expect(page.locator('table').getByText(planName)).toBeVisible();
     await expect(page.getByText('AED 200.00').first()).toBeVisible();
 
-    await page.getByRole('button', { name: /Billing/ }).click();
+    await page.getByRole('tab', { name: /Billing/ }).click();
     await page.getByRole('link', { name: 'View / Pay' }).first().click();
     await expect(page).toHaveURL(/\/billing\/invoices\//);
     await expect(page.getByText('partially paid')).toBeVisible();
@@ -175,14 +208,18 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       page.getByText(/Customer credit available:.*50\.00/)
     ).toBeVisible();
 
-    await page.getByRole('link', { name: 'Payments & Ledger' }).click();
+    await nav.getByRole('link', { name: 'Billing', exact: true }).click();
+    await page.getByRole('link', { name: 'Payments', exact: true }).click();
     await expect(
-      page.getByRole('heading', { name: 'Payments, Corrections & Ledger' })
+      page.getByRole('heading', { name: 'Payments', exact: true })
     ).toBeVisible();
-    await page.getByRole('button', { name: 'Ledger' }).click();
+    await page.getByRole('button', { name: /Accounting/i }).click();
+    await page.getByRole('link', { name: 'Ledger', exact: true }).click();
     await expect(page.getByText(/DR |CR /).first()).toBeVisible();
 
-    await page.getByRole('link', { name: 'Reconciliation' }).click();
+    await page
+      .getByRole('link', { name: 'Reconciliation', exact: true })
+      .click();
     await expect(
       page.getByRole('heading', { name: 'Financial Reconciliation' })
     ).toBeVisible();
@@ -191,7 +228,10 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       page.getByText('All financial invariants verified')
     ).toBeVisible();
 
-    await page.getByRole('link', { name: 'Team & Roles' }).click();
+    await nav.getByRole('link', { name: 'Settings', exact: true }).click();
+    await page
+      .getByRole('link', { name: 'Team & Permissions', exact: true })
+      .click();
     await expect(
       page.getByRole('heading', { name: 'Team, Invitations & Roles' })
     ).toBeVisible();
@@ -202,15 +242,19 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.getByRole('button', { name: 'Roles & Permissions' }).click();
     await expect(page.getByText(roleName)).toBeVisible();
 
-    await page.getByRole('link', { name: 'Settings' }).click();
+    await page
+      .getByRole('link', { name: 'Business Profile', exact: true })
+      .click();
     await expect(
-      page.getByRole('heading', { name: 'Business & Gym Settings' })
+      page.getByRole('heading', { name: 'Business Profile' })
     ).toBeVisible();
     await page.getByLabel('Brand Tagline').fill('Performance Gym & Studio');
-    await page.getByRole('button', { name: 'Save business settings' }).click();
-    await expect(page.getByText('Business settings saved.')).toBeVisible();
+    await page.getByRole('button', { name: 'Save business profile' }).click();
+    await expect(page.getByText('Business profile saved.')).toBeVisible();
 
-    await page.getByRole('link', { name: 'Audit History' }).click();
+    await page
+      .getByRole('link', { name: 'Audit History', exact: true })
+      .click();
     await expect(
       page.getByRole('heading', { name: 'Audit History' })
     ).toBeVisible();
@@ -219,7 +263,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/t/${TENANT_ID}/customers`);
     await expect(
-      page.getByRole('heading', { name: 'Customer Directory' })
+      page.getByRole('heading', { name: 'Members', exact: true })
     ).toBeVisible();
     const hasOverflow = await page.evaluate(
       () =>
@@ -245,6 +289,8 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(page).toHaveURL(/\/workspaces/);
     await page.locator(`a[href="/t/${TENANT_ID}"]`).first().click();
 
+    const nav = page.locator('aside, nav').first();
+    await nav.getByRole('link', { name: 'Settings', exact: true }).click();
     await page.getByRole('link', { name: 'Branches', exact: true }).click();
     await page
       .getByRole('button', { name: /add branch/i })
@@ -259,7 +305,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.getByRole('button', { name: 'Create branch' }).click();
     await expect(page.locator('table').getByText(branchName)).toBeVisible();
 
-    await page.getByRole('link', { name: 'Plans' }).click();
+    await page.getByRole('link', { name: 'Plans', exact: true }).click();
     await page
       .getByRole('button', { name: /new plan/i })
       .first()
@@ -275,15 +321,15 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.getByRole('button', { name: 'Create plan' }).click();
     await expect(page.locator('table').getByText(planName)).toBeVisible();
 
-    await page.getByRole('link', { name: 'Customers' }).click();
+    await nav.getByRole('link', { name: 'Members', exact: true }).click();
     await page
-      .getByRole('button', { name: /add customer/i })
+      .getByRole('button', { name: /add member/i })
       .first()
       .click();
     await page.getByLabel('Branch', { exact: true }).selectOption(branchValue!);
     await page.getByLabel('Full name').fill(customerName);
     await page.getByLabel('Phone number').fill(customerPhone);
-    await page.getByRole('button', { name: 'Create customer' }).click();
+    await page.getByRole('button', { name: 'Create member' }).click();
     await page.getByRole('link', { name: customerName }).click();
 
     await page
@@ -296,6 +342,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       .getAttribute('value');
     await enrollPlanSelect.selectOption(planValue!);
     await page.getByRole('button', { name: 'Confirm Enrollment' }).click();
+    await page.getByRole('tab', { name: /Memberships/ }).click();
     await expect(page.locator('table').getByText(planName)).toBeVisible();
 
     await page.getByRole('button', { name: 'Renew' }).first().click();
@@ -305,7 +352,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.getByRole('button', { name: 'History' }).first().click();
     await expect(page.getByText('renewed', { exact: true })).toBeVisible();
 
-    await page.getByRole('button', { name: /Memberships/ }).click();
+    await page.getByRole('tab', { name: /Memberships/ }).click();
     await page.getByRole('button', { name: 'Cancel' }).first().click();
     await page.getByLabel('Cancellation Reason').fill('Member traveling');
     await page.getByRole('button', { name: 'Confirm cancel' }).click();
@@ -313,7 +360,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       page.locator('table').getByText('canceled', { exact: true })
     ).toBeVisible();
 
-    await page.getByRole('button', { name: /Billing/ }).click();
+    await page.getByRole('tab', { name: /Billing/ }).click();
     await page.getByRole('link', { name: 'View / Pay' }).first().click();
     await page.getByRole('button', { name: /credit note/i }).click();
     await page.getByLabel(/Credit Amount/).fill('50');
@@ -321,7 +368,8 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.getByRole('button', { name: 'Issue credit note' }).click();
     await expect(page.getByText('AED 50.00').first()).toBeVisible();
 
-    await page.getByRole('link', { name: 'Invoices' }).first().click();
+    await nav.getByRole('link', { name: 'Billing', exact: true }).click();
+    await page.getByRole('link', { name: 'Invoices', exact: true }).click();
     await page.getByRole('button', { name: /issue invoice/i }).click();
     await page.getByRole('dialog').getByRole('combobox').first().click();
     await page.getByLabel('Search members').fill(customerName);
@@ -335,7 +383,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await page.getByRole('button', { name: 'Confirm void' }).click();
     await expect(page.getByText('void', { exact: true }).first()).toBeVisible();
 
-    await page.getByRole('link', { name: 'Reconciliation' }).click();
+    await page.goto(`/t/${TENANT_ID}/billing/reconciliation`);
     await expect(page.getByText('Healthy')).toBeVisible();
   });
 
@@ -565,25 +613,15 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
 
     const nav = page.locator('aside, nav').first();
     await expect(nav.getByRole('link', { name: 'Dashboard' })).toBeVisible();
-    await expect(nav.getByRole('link', { name: 'Customers' })).toBeVisible();
-    await expect(nav.getByRole('link', { name: 'Plans' })).toBeVisible();
-    for (const forbidden of [
-      'Memberships',
-      'Reminders',
-      'Invoices',
-      'Payments & Ledger',
-      'Reconciliation',
-      'Branches',
-      'Team & Roles',
-      'Settings',
-      'Audit History',
-    ]) {
+    await expect(nav.getByRole('link', { name: 'Members' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Settings' })).toBeVisible();
+    for (const forbidden of ['Inquiries', 'Billing', 'Reports']) {
       await expect(
         nav.getByRole('link', { name: forbidden, exact: true })
       ).toHaveCount(0);
     }
 
-    await expect(page.getByRole('link', { name: /add customer/i })).toHaveCount(
+    await expect(page.getByRole('link', { name: /add member/i })).toHaveCount(
       0
     );
     await expect(page.getByText('Open Receivables')).toHaveCount(0);
@@ -598,15 +636,16 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       page.locator('table').getByText(visibleCustomerName)
     ).toBeVisible();
     await expect(page.getByText(hiddenCustomerName)).toHaveCount(0);
-    await expect(
-      page.getByRole('button', { name: /add customer/i })
-    ).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /add member/i })).toHaveCount(
+      0
+    );
     await expect(
       page.getByRole('button', { name: 'Archive', exact: true })
     ).toHaveCount(0);
-    await expect(page.getByText('Add new customer')).toHaveCount(0);
+    await expect(page.getByText('Add member')).toHaveCount(0);
 
-    await nav.getByRole('link', { name: 'Plans' }).click();
+    await nav.getByRole('link', { name: 'Settings' }).click();
+    await expect(page).toHaveURL(/\/gym\/plans/);
     await expect(
       page.locator('table').getByText(visiblePlanName)
     ).toBeVisible();
@@ -735,7 +774,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(page).toHaveURL(/\/workspaces/);
     await page.locator(`a[href="/t/${TENANT_ID}"]`).first().click();
 
-    await page.goto(`/t/${TENANT_ID}/settings`);
+    await page.goto(`/t/${TENANT_ID}/settings?section=notifications`);
     await expect(
       page.getByText('Notifications & WhatsApp Settings')
     ).toBeVisible();
@@ -771,7 +810,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     ).toBeVisible();
     await page.getByRole('button', { name: 'Close' }).click();
 
-    await page.getByRole('button', { name: /Communications/i }).click();
+    await page.getByRole('tab', { name: /Activity/i }).click();
     await expect(
       page.getByText('WhatsApp opened (unconfirmed)').first()
     ).toBeVisible();

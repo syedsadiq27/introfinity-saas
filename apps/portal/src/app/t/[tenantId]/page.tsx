@@ -42,6 +42,7 @@ import {
 import { CollectionTrendChart } from '@/components/collection-trend-chart';
 import { CustomerAvatar } from '@/components/customer-avatar';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
+import { getMemberLabels } from '@/lib/navigation';
 import { REPORT_STALE_TIME_MS } from '@/lib/query-defaults';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
@@ -52,7 +53,8 @@ export default function TenantDashboardPage() {
   const { tenantId, selectedBranchId } = useTenantWorkspace();
   const { authorizedBranches, enabledProducts, can } = useTenantPermissions();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
-  const hasGymProduct = enabledProducts.includes('gym');
+  const labels = getMemberLabels(enabledProducts);
+  const hasGymProduct = labels.isGym;
 
   const [quickSearch, setQuickSearch] = React.useState('');
 
@@ -534,11 +536,11 @@ export default function TenantDashboardPage() {
         >
           {canReadCustomers ? (
             <Link
-              href={`${base}/customers?status=active`}
+              href={`${base}/customers`}
               className="block min-w-0 rounded-2xl transition-transform hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
             >
               <StatCard
-                label="Active Customers"
+                label={labels.isGym ? 'Total Members' : 'Active Customers'}
                 value={
                   customersSummaryQuery.isLoading ? (
                     <Skeleton className="h-7 w-16" />
@@ -558,7 +560,7 @@ export default function TenantDashboardPage() {
           ) : null}
           {canReadMemberships ? (
             <Link
-              href={`${base}/gym/memberships?status=active`}
+              href={`${base}/customers?filter=active`}
               className="block min-w-0 rounded-2xl transition-transform hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
             >
               <StatCard
@@ -657,12 +659,12 @@ export default function TenantDashboardPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button asChild variant="secondary" size="sm">
-              <Link href={`${base}/gym/memberships?expiryWindow=today`}>
+              <Link href={`${base}/customers?expiryWindow=today`}>
                 Expiring today
               </Link>
             </Button>
             <Button asChild variant="secondary" size="sm">
-              <Link href={`${base}/gym/memberships?expiryWindow=7d`}>
+              <Link href={`${base}/customers?expiryWindow=7d`}>
                 Review 7-day renewals
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
@@ -704,9 +706,11 @@ export default function TenantDashboardPage() {
           <Card className="min-w-0 overflow-hidden">
             <CardHeader className="flex-row items-center justify-between gap-2">
               <div className="min-w-0">
-                <CardTitle>Recent Customers</CardTitle>
+                <CardTitle>
+                  {labels.isGym ? 'Recent Members' : 'Recent Customers'}
+                </CardTitle>
                 <CardDescription>
-                  Latest active members in your branch scope
+                  Latest active {labels.pluralLower} in your branch scope
                 </CardDescription>
               </div>
               <Button asChild variant="ghost" size="sm" className="shrink-0">

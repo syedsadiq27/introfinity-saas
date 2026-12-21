@@ -43,6 +43,7 @@ import {
   formatStatusLabel,
   parseMajorToMinor,
 } from '@saas/ui';
+import { BillingWorkspaceHeader } from '@/components/billing/BillingWorkspaceHeader';
 import {
   CustomerCombobox,
   type CustomerComboboxOption,
@@ -55,12 +56,7 @@ import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
 type InvoiceStatusFilter =
-  | 'all'
-  | 'open'
-  | 'issued'
-  | 'partially_paid'
-  | 'paid'
-  | 'void';
+  'all' | 'open' | 'issued' | 'partially_paid' | 'paid' | 'void';
 
 type DraftLineItem = {
   id: string;
@@ -102,8 +98,8 @@ export default function BillingInvoicesPage() {
   const [searchInput, setSearchInput] = React.useState(
     () => searchParams.get('q') ?? ''
   );
-  const [appliedSearch, setAppliedSearch] = React.useState(
-    () => (searchParams.get('q') ?? '').trim()
+  const [appliedSearch, setAppliedSearch] = React.useState(() =>
+    (searchParams.get('q') ?? '').trim()
   );
   const [fromDate, setFromDate] = React.useState(
     () => searchParams.get('from') ?? ''
@@ -144,6 +140,15 @@ export default function BillingInvoicesPage() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
+  const urlStatusParam = searchParams.get('status');
+  const prevUrlStatusRef = React.useRef(urlStatusParam);
+  React.useEffect(() => {
+    if (prevUrlStatusRef.current !== urlStatusParam) {
+      prevUrlStatusRef.current = urlStatusParam;
+      setStatusFilter(parseInvoiceStatus(urlStatusParam));
+    }
+  }, [urlStatusParam]);
+
   React.useEffect(() => {
     const params = new URLSearchParams();
     if (statusFilter !== 'all') {
@@ -162,12 +167,18 @@ export default function BillingInvoicesPage() {
       params.set('to', toDate);
     }
     const qs = params.toString();
-    router.replace(
-      qs
-        ? `/t/${tenantId}/billing/invoices?${qs}`
-        : `/t/${tenantId}/billing/invoices`,
-      { scroll: false }
-    );
+    const currentQs =
+      typeof window !== 'undefined'
+        ? window.location.search.replace(/^\?/, '')
+        : '';
+    if (qs !== currentQs) {
+      router.replace(
+        qs
+          ? `/t/${tenantId}/billing/invoices?${qs}`
+          : `/t/${tenantId}/billing/invoices`,
+        { scroll: false }
+      );
+    }
   }, [
     statusFilter,
     customerFilter,
@@ -351,43 +362,44 @@ export default function BillingInvoicesPage() {
 
   return (
     <div className="min-w-0 space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-            Invoices
-          </h1>
-          <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
-            Track open receivables, issue manual invoices, collect payments, and
-            share PDF invoices.
-          </p>
-        </div>
-        {can('tenant:invoices:write') ? (
-          <Button
-            size="sm"
-            onClick={() => {
-              idem.resetKey();
-              createMutation.reset();
-              setCustomerId(customerFilter || '');
-              setSelectedCustomerOpt(null);
-              setDueDate('');
-              setNotes('');
-              setLineItems([
-                {
-                  id: `line-${Date.now()}`,
-                  description: '',
-                  quantity: '1',
-                  unitPriceMajor: '',
-                  taxRatePercent: '',
-                },
-              ]);
-              setCreateOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4" />
-            Issue invoice
-          </Button>
-        ) : null}
-      </div>
+      <BillingWorkspaceHeader
+        activeSection={statusFilter === 'open' ? 'dues' : 'invoices'}
+        title={statusFilter === 'open' ? 'Outstanding Dues' : 'Invoices'}
+        description={
+          statusFilter === 'open'
+            ? 'Unpaid and partially paid invoices awaiting collection.'
+            : 'Track open receivables, issue manual invoices, collect payments, and share PDF invoices.'
+        }
+        openDuesCount={summary?.openInvoiceCount}
+        actions={
+          can('tenant:invoices:write') ? (
+            <Button
+              size="sm"
+              onClick={() => {
+                idem.resetKey();
+                createMutation.reset();
+                setCustomerId(customerFilter || '');
+                setSelectedCustomerOpt(null);
+                setDueDate('');
+                setNotes('');
+                setLineItems([
+                  {
+                    id: `line-${Date.now()}`,
+                    description: '',
+                    quantity: '1',
+                    unitPriceMajor: '',
+                    taxRatePercent: '',
+                  },
+                ]);
+                setCreateOpen(true);
+              }}
+            >
+              <Plus className="h-4 w-4" />
+              Issue invoice
+            </Button>
+          ) : null
+        }
+      />
 
       <Card className="min-w-0 overflow-hidden">
         <div className="space-y-3 border-b border-[var(--border-hairline)] px-4 py-3">

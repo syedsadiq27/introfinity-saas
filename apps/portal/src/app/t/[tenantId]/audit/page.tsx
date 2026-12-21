@@ -28,6 +28,7 @@ import {
   formatDateTime,
   formatStatusLabel,
 } from '@saas/ui';
+import { SettingsSectionNav } from '@/components/settings/SettingsSectionNav';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
@@ -41,8 +42,8 @@ export default function TenantAuditPage() {
   const [searchInput, setSearchInput] = React.useState(
     () => searchParams.get('search') ?? ''
   );
-  const [appliedSearch, setAppliedSearch] = React.useState(
-    () => (searchParams.get('search') ?? '').trim()
+  const [appliedSearch, setAppliedSearch] = React.useState(() =>
+    (searchParams.get('search') ?? '').trim()
   );
   const [actionFilter, setActionFilter] = React.useState(
     () => searchParams.get('action') ?? ''
@@ -136,6 +137,8 @@ export default function TenantAuditPage() {
           within this workspace.
         </p>
       </div>
+
+      <SettingsSectionNav activeSection="audit" />
 
       <Card className="min-w-0 overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-hairline)] px-4 py-3">

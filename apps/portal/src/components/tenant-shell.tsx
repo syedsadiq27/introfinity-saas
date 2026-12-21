@@ -4,22 +4,14 @@ import * as React from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  Activity,
   BarChart3,
-  BellRing,
   Building2,
-  ClipboardList,
   CreditCard,
-  Dumbbell,
-  FileText,
-  Globe,
   LayoutDashboard,
   LogOut,
   MapPin,
   MessageSquarePlus,
-  Scale,
   Settings,
-  ShieldCheck,
   Users,
 } from 'lucide-react';
 import { ApiClientError } from '@saas/api-client';
@@ -35,8 +27,18 @@ import {
   type NavSection,
 } from '@saas/ui';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
+import { getPortalNavigation, type PortalNavKey } from '@/lib/navigation';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
+
+const NAV_ICONS: Record<PortalNavKey, React.ReactNode> = {
+  dashboard: <LayoutDashboard className="h-4 w-4" />,
+  members: <Users className="h-4 w-4" />,
+  inquiries: <MessageSquarePlus className="h-4 w-4" />,
+  billing: <CreditCard className="h-4 w-4" />,
+  reports: <BarChart3 className="h-4 w-4" />,
+  settings: <Settings className="h-4 w-4" />,
+};
 
 export function TenantShell({ children }: { children: React.ReactNode }) {
   const { user, signOut } = useAuth();
@@ -54,193 +56,51 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
 
-  const hasGymProduct = enabledProducts.includes('gym');
   const branches = authorizedBranches;
-
   const base = `/t/${tenantId}`;
-  const operationsItems = [
-    {
-      href: base,
-      label: 'Dashboard',
-      icon: <LayoutDashboard className="h-4 w-4" />,
-      active: pathname === base,
-    },
-    ...(can('tenant:customers:read')
-      ? [
-          {
-            href: `${base}/customers`,
-            label: 'Customers',
-            icon: <Users className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/customers`),
-          },
-        ]
-      : []),
-    ...(can('tenant:inquiries:read')
-      ? [
-          {
-            href: `${base}/inquiries`,
-            label: 'Inquiries',
-            icon: <MessageSquarePlus className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/inquiries`),
-          },
-        ]
-      : []),
-    ...(canAny(['tenant:reports:read', 'gym:memberships:read'])
-      ? [
-          {
-            href: `${base}/reports`,
-            label: 'Reports',
-            icon: <BarChart3 className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/reports`),
-          },
-        ]
-      : []),
-  ];
 
-  const gymItems = hasGymProduct
-    ? [
-        ...(can('gym:plans:read')
-          ? [
-              {
-                href: `${base}/gym/plans`,
-                label: 'Plans',
-                icon: <Dumbbell className="h-4 w-4" />,
-                active: pathname.startsWith(`${base}/gym/plans`),
-              },
-            ]
-          : []),
-        ...(can('gym:memberships:read')
-          ? [
-              {
-                href: `${base}/gym/memberships`,
-                label: 'Memberships',
-                icon: <Activity className="h-4 w-4" />,
-                active: pathname.startsWith(`${base}/gym/memberships`),
-              },
-            ]
-          : []),
-        ...(canAny(['tenant:notifications:read', 'tenant:notifications:send'])
-          ? [
-              {
-                href: `${base}/gym/reminders`,
-                label: 'Reminders',
-                icon: <BellRing className="h-4 w-4" />,
-                active: pathname.startsWith(`${base}/gym/reminders`),
-              },
-            ]
-          : []),
-      ]
-    : [];
+  const navDescriptors = getPortalNavigation({
+    tenantId,
+    pathname,
+    enabledProducts,
+    can,
+    canAny,
+  });
 
-  const billingItems = [
-    ...(can('tenant:invoices:read')
-      ? [
-          {
-            href: `${base}/billing/invoices`,
-            label: 'Invoices',
-            icon: <FileText className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/billing/invoices`),
-          },
-        ]
-      : []),
-    ...(canAny([
-      'tenant:payments:read',
-      'tenant:invoices:read',
-      'tenant:ledger:read',
-    ])
-      ? [
-          {
-            href: `${base}/billing/payments`,
-            label: 'Payments & Ledger',
-            icon: <CreditCard className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/billing/payments`),
-          },
-        ]
-      : []),
-    ...(can('tenant:billing_reconciliation:read')
-      ? [
-          {
-            href: `${base}/billing/reconciliation`,
-            label: 'Reconciliation',
-            icon: <Scale className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/billing/reconciliation`),
-          },
-        ]
-      : []),
-  ];
+  const primaryItems = navDescriptors
+    .filter((item) => item.key !== 'settings')
+    .map((item) => ({
+      href: item.href,
+      label: item.label,
+      icon: NAV_ICONS[item.key],
+      active: item.active,
+    }));
 
-  const adminItems = [
-    ...(can('tenant:branches:read')
-      ? [
-          {
-            href: `${base}/branches`,
-            label: 'Branches',
-            icon: <MapPin className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/branches`),
-          },
-        ]
-      : []),
-    ...(canAny([
-      'tenant:memberships:read',
-      'tenant:roles:read',
-      'tenant:memberships:invite',
-    ])
-      ? [
-          {
-            href: `${base}/team`,
-            label: 'Team & Roles',
-            icon: <ShieldCheck className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/team`),
-          },
-        ]
-      : []),
-    ...(can('tenant:website:read')
-      ? [
-          {
-            href: `${base}/website`,
-            label: 'Website',
-            icon: <Globe className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/website`),
-          },
-        ]
-      : []),
-    ...(canAny(['tenant:settings:read', 'gym:settings:read'])
-      ? [
-          {
-            href: `${base}/settings`,
-            label: 'Settings',
-            icon: <Settings className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/settings`),
-          },
-        ]
-      : []),
-    ...(can('tenant:audit:read')
-      ? [
-          {
-            href: `${base}/audit`,
-            label: 'Audit History',
-            icon: <ClipboardList className="h-4 w-4" />,
-            active: pathname.startsWith(`${base}/audit`),
-          },
-        ]
-      : []),
-  ];
+  const settingsItem = navDescriptors.find((item) => item.key === 'settings');
 
   const sections: NavSection[] = [
-    { title: 'Operations', items: operationsItems },
-    ...(gymItems.length > 0 ? [{ title: 'Gym', items: gymItems }] : []),
-    ...(billingItems.length > 0
-      ? [{ title: 'Billing', items: billingItems }]
-      : []),
-    ...(adminItems.length > 0
-      ? [{ title: 'Administration', items: adminItems }]
+    { title: 'Workspace', items: primaryItems },
+    ...(settingsItem
+      ? [
+          {
+            title: 'Configuration',
+            items: [
+              {
+                href: settingsItem.href,
+                label: settingsItem.label,
+                icon: NAV_ICONS.settings,
+                active: settingsItem.active,
+              },
+            ],
+          },
+        ]
       : []),
   ];
 
   const brand = (
     <Link
       href={base}
-      className="flex min-w-0 items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] rounded-lg"
+      className="flex min-w-0 items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
     >
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--brand-primary)] text-xs font-semibold text-white">
         {getInitials(tenant?.name ?? tenantId)}
@@ -336,7 +196,7 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
     const err = contextQuery.error;
     const apiErr = err instanceof ApiClientError ? err : null;
     return (
-      <div className="mx-auto max-w-xl px-4 py-16 space-y-4">
+      <div className="mx-auto max-w-xl space-y-4 px-4 py-16">
         <ErrorAlert
           title="Unable to open tenant workspace"
           message={

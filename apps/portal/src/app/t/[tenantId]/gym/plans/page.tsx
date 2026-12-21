@@ -26,6 +26,7 @@ import {
   formatMinorToMajorInput,
   parseMajorToMinor,
 } from '@saas/ui';
+import { SettingsSectionNav } from '@/components/settings/SettingsSectionNav';
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
@@ -262,6 +263,8 @@ export default function GymPlansPage() {
           </Button>
         ) : null}
       </div>
+
+      <SettingsSectionNav activeSection="plans" />
 
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 py-3">

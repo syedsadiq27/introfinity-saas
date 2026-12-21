@@ -47,6 +47,7 @@ import {
   formatStatusLabel,
   parseMajorToMinor,
 } from '@saas/ui';
+import { BillingWorkspaceHeader } from '@/components/billing/BillingWorkspaceHeader';
 import {
   CustomerCombobox,
   type CustomerComboboxOption,
@@ -160,6 +161,15 @@ export default function BillingPaymentsPage() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
+  const urlTabParam = searchParams.get('tab');
+  const prevUrlTabRef = React.useRef(urlTabParam);
+  React.useEffect(() => {
+    if (prevUrlTabRef.current !== urlTabParam) {
+      prevUrlTabRef.current = urlTabParam;
+      setTab(parseTab(urlTabParam));
+    }
+  }, [urlTabParam]);
+
   React.useEffect(() => {
     const params = new URLSearchParams();
     if (tab !== 'payments') {
@@ -184,12 +194,18 @@ export default function BillingPaymentsPage() {
       params.set('q', appliedSearch);
     }
     const qs = params.toString();
-    router.replace(
-      qs
-        ? `/t/${tenantId}/billing/payments?${qs}`
-        : `/t/${tenantId}/billing/payments`,
-      { scroll: false }
-    );
+    const currentQs =
+      typeof window !== 'undefined'
+        ? window.location.search.replace(/^\?/, '')
+        : '';
+    if (qs !== currentQs) {
+      router.replace(
+        qs
+          ? `/t/${tenantId}/billing/payments?${qs}`
+          : `/t/${tenantId}/billing/payments`,
+        { scroll: false }
+      );
+    }
   }, [
     tab,
     customerFilter,
@@ -594,68 +610,71 @@ export default function BillingPaymentsPage() {
     Boolean(appliedSearch) ||
     resolutionFilter !== 'all';
 
+  const tabHeading: Record<
+    FinancialTab,
+    { title: string; description: string }
+  > = {
+    payments: {
+      title: 'Payments',
+      description:
+        'Record member collections, share PDF receipts, and issue refunds or reversals with full audit safeguards.',
+    },
+    credit_notes: {
+      title: 'Credit Notes',
+      description:
+        'Review invoice adjustments and member credit allocations issued across authorized branches.',
+    },
+    refunds: {
+      title: 'Refunds',
+      description:
+        'Track completed refunds against posted payments and member credit balances.',
+    },
+    historical_receipts: {
+      title: 'Historical Receipts',
+      description:
+        'Read-only legacy payment receipts preserved from prior system records.',
+    },
+    ledger: {
+      title: 'Double-Entry Ledger',
+      description:
+        'Immutable accounting journal entries backing invoices, collections, credits, and refunds.',
+    },
+  };
+
   return (
     <div className="min-w-0 space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-            Payments, Corrections & Ledger
-          </h1>
-          <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
-            Collect payments, inspect historical receipts, process refunds or
-            reversals, and review double-entry ledger records.
-          </p>
-        </div>
-        {can('tenant:payments:record') ? (
-          <Button
-            size="sm"
-            onClick={() => {
-              payIdem.resetKey();
-              recordPaymentMutation.reset();
-              setCustomerId(customerFilter || '');
-              setSelectedCustomerOpt(null);
-              setInvoiceId('');
-              setAmountMajor('');
-              setMethod('cash');
-              setExternalRef('');
-              setNotes('');
-              setRecordOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4" />
-            Record payment
-          </Button>
-        ) : null}
-      </div>
+      <BillingWorkspaceHeader
+        activeSection={tab}
+        title={tabHeading[tab].title}
+        description={tabHeading[tab].description}
+        actions={
+          can('tenant:payments:record') ? (
+            <Button
+              size="sm"
+              onClick={() => {
+                payIdem.resetKey();
+                recordPaymentMutation.reset();
+                setCustomerId(customerFilter || '');
+                setSelectedCustomerOpt(null);
+                setInvoiceId('');
+                setAmountMajor('');
+                setMethod('cash');
+                setExternalRef('');
+                setNotes('');
+                setRecordOpen(true);
+              }}
+            >
+              <Plus className="h-4 w-4" />
+              Record payment
+            </Button>
+          ) : null
+        }
+      />
 
       <Card className="min-w-0 overflow-hidden">
         <div className="space-y-3 border-b border-[var(--border-hairline)] px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex flex-wrap rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5">
-              {(
-                [
-                  ['payments', 'Payments'],
-                  ['historical_receipts', 'Historical Receipts'],
-                  ['credit_notes', 'Credit Notes'],
-                  ['refunds', 'Refunds'],
-                  ['ledger', 'Ledger'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setTab(key)}
-                  className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                    tab === key
-                      ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-2xs'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {hasFilters ? (
+          {hasFilters ? (
+            <div className="flex justify-end">
               <Button
                 type="button"
                 variant="ghost"
@@ -674,8 +693,8 @@ export default function BillingPaymentsPage() {
                 <RotateCcw className="h-3.5 w-3.5" />
                 Clear filters
               </Button>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
 
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-12">
             <div className="lg:col-span-3">
