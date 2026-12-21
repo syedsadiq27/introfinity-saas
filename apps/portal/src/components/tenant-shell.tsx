@@ -85,7 +85,7 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
           },
         ]
       : []),
-    ...(canAny(['tenant:payments:read', 'gym:memberships:read'])
+    ...(canAny(['tenant:reports:read', 'gym:memberships:read'])
       ? [
           {
             href: `${base}/reports`,
@@ -117,6 +117,10 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
                 icon: <Activity className="h-4 w-4" />,
                 active: pathname.startsWith(`${base}/gym/memberships`),
               },
+            ]
+          : []),
+        ...(canAny(['tenant:notifications:read', 'tenant:notifications:send'])
+          ? [
               {
                 href: `${base}/gym/reminders`,
                 label: 'Reminders',
@@ -254,26 +258,36 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
 
   const topBarLeft = (
     <div className="flex min-w-0 items-center gap-2.5">
-      <div className="flex items-center gap-1.5">
-        <MapPin className="hidden h-3.5 w-3.5 text-[var(--ink-muted)] sm:block" />
-        <label htmlFor="branch-scope-select" className="sr-only">
-          Filter by branch
-        </label>
-        <Select
-          id="branch-scope-select"
-          aria-label="Filter by branch"
-          value={selectedBranchId ?? ''}
-          onChange={(e) => setSelectedBranchId(e.target.value || null)}
-          className="h-8 w-44 text-xs sm:w-52"
-        >
-          <option value="">All authorized branches</option>
-          {branches.map((branch) => (
-            <option key={branch.branchId} value={branch.branchId}>
-              {branch.name} ({branch.currency})
-            </option>
-          ))}
-        </Select>
-      </div>
+      {branches.length > 1 ? (
+        <div className="flex items-center gap-1.5">
+          <MapPin className="hidden h-3.5 w-3.5 text-[var(--ink-muted)] sm:block" />
+          <label htmlFor="branch-scope-select" className="sr-only">
+            Filter by branch
+          </label>
+          <Select
+            id="branch-scope-select"
+            aria-label="Filter by branch"
+            value={selectedBranchId ?? ''}
+            onChange={(e) => setSelectedBranchId(e.target.value || null)}
+            className="h-8 w-44 text-xs sm:w-52"
+          >
+            <option value="">All authorized branches</option>
+            {branches.map((branch) => (
+              <option key={branch.branchId} value={branch.branchId}>
+                {branch.name} ({branch.currency})
+              </option>
+            ))}
+          </Select>
+        </div>
+      ) : branches.length === 1 ? (
+        <div className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-canvas)] px-3 py-1 text-xs font-medium text-[var(--ink-secondary)]">
+          <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--brand-primary)]" />
+          <span className="truncate">{branches[0]!.name}</span>
+          <span className="shrink-0 text-[var(--ink-muted)]">
+            ({branches[0]!.currency})
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 
@@ -307,10 +321,13 @@ export function TenantShell({ children }: { children: React.ReactNode }) {
   );
 
   const sidebarFooter = (
-    <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
-      <span className="truncate font-mono">{tenantId}</span>
+    <div
+      className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]"
+      title={`Workspace ID: ${tenantId}`}
+    >
+      <span className="truncate">{tenant?.name ?? 'Workspace'}</span>
       <Badge tone={tenant?.status === 'active' ? 'success' : 'warning'}>
-        {tenant?.status ?? '—'}
+        {tenant?.status === 'active' ? 'Active' : (tenant?.status ?? '—')}
       </Badge>
     </div>
   );

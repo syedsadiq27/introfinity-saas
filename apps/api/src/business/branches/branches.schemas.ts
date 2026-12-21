@@ -5,6 +5,7 @@ import {
 } from '../../common/api-schemas';
 import {
   bcp47LocaleSchema,
+  countryCallingCodeSchema,
   ianaTimezoneSchema,
   isoCurrencySchema,
 } from '../../foundation/tenants/tenant.schemas';
@@ -36,6 +37,7 @@ export const branchRecordSchema = z.object({
   timezone: z.string(),
   currency: z.string(),
   locale: z.string(),
+  defaultCountryCallingCode: z.string().nullable().optional(),
   logoAssetPath: z.string().nullable(),
   status: z.enum(BRANCH_STATUSES),
   createdByUid: z.string(),
@@ -65,6 +67,7 @@ export const createBranchBodySchema = z
     timezone: ianaTimezoneSchema.optional(),
     currency: isoCurrencySchema.optional(),
     locale: bcp47LocaleSchema.optional(),
+    defaultCountryCallingCode: countryCallingCodeSchema.nullable().optional(),
   })
   .strict();
 
@@ -78,6 +81,7 @@ export const updateBranchBodySchema = z
     timezone: ianaTimezoneSchema.optional(),
     currency: isoCurrencySchema.optional(),
     locale: bcp47LocaleSchema.optional(),
+    defaultCountryCallingCode: countryCallingCodeSchema.nullable().optional(),
   })
   .strict();
 

@@ -45,6 +45,7 @@ import { FirebaseService } from './firebase.service';
 import {
   IDEMPOTENCY_TTL_MS,
   isActiveIdempotencyRecord,
+  loadCustomerAndBranchIdentityMap,
   paginateFilteredFirestoreQuery,
   revalidateTenantActorInTransaction,
   toIsoString,
@@ -1824,7 +1825,7 @@ export class BillingCorrectionRepository {
     }
     query = query.orderBy('issuedAt', 'desc');
 
-    return paginateFilteredFirestoreQuery({
+    const paged = await paginateFilteredFirestoreQuery({
       firestore: db,
       baseQuery: query,
       collectionPath,
@@ -1850,6 +1851,27 @@ export class BillingCorrectionRepository {
       },
       getItemId: (item) => item.creditNoteId,
     });
+
+    if (paged.items.length === 0) {
+      return paged;
+    }
+
+    const { customers, branches } = await loadCustomerAndBranchIdentityMap(
+      db,
+      params.tenantId,
+      paged.items.map((item) => item.customerId),
+      paged.items.map((item) => item.branchId)
+    );
+
+    return {
+      items: paged.items.map((item) => ({
+        ...item,
+        customerName: customers.get(item.customerId)?.fullName ?? null,
+        customerPhone: customers.get(item.customerId)?.phone ?? null,
+        branchName: branches.get(item.branchId)?.name ?? null,
+      })),
+      nextCursor: paged.nextCursor,
+    };
   }
 
   async listRefunds(params: {
@@ -1889,7 +1911,7 @@ export class BillingCorrectionRepository {
     }
     query = query.orderBy('postedAt', 'desc');
 
-    return paginateFilteredFirestoreQuery({
+    const paged = await paginateFilteredFirestoreQuery({
       firestore: db,
       baseQuery: query,
       collectionPath,
@@ -1915,5 +1937,26 @@ export class BillingCorrectionRepository {
       },
       getItemId: (item) => item.refundId,
     });
+
+    if (paged.items.length === 0) {
+      return paged;
+    }
+
+    const { customers, branches } = await loadCustomerAndBranchIdentityMap(
+      db,
+      params.tenantId,
+      paged.items.map((item) => item.customerId),
+      paged.items.map((item) => item.branchId)
+    );
+
+    return {
+      items: paged.items.map((item) => ({
+        ...item,
+        customerName: customers.get(item.customerId)?.fullName ?? null,
+        customerPhone: customers.get(item.customerId)?.phone ?? null,
+        branchName: branches.get(item.branchId)?.name ?? null,
+      })),
+      nextCursor: paged.nextCursor,
+    };
   }
 }

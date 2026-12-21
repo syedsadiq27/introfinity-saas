@@ -14,6 +14,7 @@ export const BRANCH_OPERATIONAL_FIELDS = [
   'managerName',
   'phone',
   'locale',
+  'defaultCountryCallingCode',
 ] as const;
 
 export const BRANCH_TENANT_ONLY_FIELDS = [

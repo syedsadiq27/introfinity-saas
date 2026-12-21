@@ -59,6 +59,11 @@ function mapBranch(
     timezone: String(data.timezone ?? 'UTC'),
     currency: String(data.currency ?? 'USD'),
     locale: String(data.locale ?? 'en-US'),
+    defaultCountryCallingCode:
+      typeof data.defaultCountryCallingCode === 'string' &&
+      data.defaultCountryCallingCode.trim()
+        ? data.defaultCountryCallingCode.trim()
+        : null,
     logoAssetPath:
       typeof data.logoAssetPath === 'string' && data.logoAssetPath.trim()
         ? data.logoAssetPath
@@ -161,6 +166,7 @@ export class BranchRepository {
       timezone?: string;
       currency?: string;
       locale?: string;
+      defaultCountryCallingCode?: string | null;
     };
   }): Promise<{ branch: BranchRecord; replayed: boolean }> {
     const db = this.firebase.firestore;
@@ -269,6 +275,8 @@ export class BranchRepository {
         timezone: effectiveTimezone,
         currency: effectiveCurrency,
         locale: effectiveLocale,
+        defaultCountryCallingCode:
+          params.input.defaultCountryCallingCode ?? null,
         logoAssetPath: null,
         status: 'active' as const,
         createdByUid: params.actorUid,
@@ -337,6 +345,7 @@ export class BranchRepository {
       timezone?: string;
       currency?: string;
       locale?: string;
+      defaultCountryCallingCode?: string | null;
     };
   }): Promise<BranchRecord> {
     const db = this.firebase.firestore;
@@ -460,6 +469,10 @@ export class BranchRepository {
       }
       if (params.patch.locale !== undefined) {
         updates.locale = params.patch.locale;
+      }
+      if (params.patch.defaultCountryCallingCode !== undefined) {
+        updates.defaultCountryCallingCode =
+          params.patch.defaultCountryCallingCode;
       }
 
       const auditId = randomUUID();

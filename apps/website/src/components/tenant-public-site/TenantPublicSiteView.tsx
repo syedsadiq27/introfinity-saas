@@ -19,6 +19,7 @@ import {
   Phone,
   X,
 } from 'lucide-react';
+import { getReadableContrastText } from '@saas/ui';
 import { GymPublicSections } from '@/components/gym-public-sections';
 import { TenantInquiryForm } from '@/components/tenant-inquiry-form';
 import { getTenantPortalEntryUrl } from '@/lib/config';
@@ -52,21 +53,7 @@ function sanitizeWhatsappDigits(phone: string | null): string | null {
 }
 
 function getContrastInk(hex: string): string {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) {
-    return '#ffffff';
-  }
-  const r = Number.parseInt(clean.slice(0, 2), 16) / 255;
-  const g = Number.parseInt(clean.slice(2, 4), 16) / 255;
-  const b = Number.parseInt(clean.slice(4, 6), 16) / 255;
-  const linear = [r, g, b].map((c) =>
-    c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
-  );
-  const luminance =
-    0.2126 * (linear[0] ?? 0) +
-    0.7152 * (linear[1] ?? 0) +
-    0.0722 * (linear[2] ?? 0);
-  return luminance > 0.45 ? '#111214' : '#ffffff';
+  return getReadableContrastText(hex);
 }
 
 export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {

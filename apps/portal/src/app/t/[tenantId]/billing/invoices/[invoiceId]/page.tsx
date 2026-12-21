@@ -452,19 +452,26 @@ export default function InvoiceDetailPage() {
           {invoice.status === 'issued' &&
           invoice.allocatedMinor === 0 &&
           can('tenant:invoices:void') ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                voidIdem.resetKey();
-                voidMutation.reset();
-                setVoidReason('');
-                setVoidOpen(true);
-              }}
-            >
-              <Ban className="h-4 w-4" />
-              Void
-            </Button>
+            <>
+              <span
+                aria-hidden="true"
+                className="mx-1 hidden h-5 w-px bg-[var(--border-hairline)] sm:inline-block"
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+                onClick={() => {
+                  voidIdem.resetKey();
+                  voidMutation.reset();
+                  setVoidReason('');
+                  setVoidOpen(true);
+                }}
+              >
+                <Ban className="h-4 w-4" />
+                Void
+              </Button>
+            </>
           ) : null}
         </div>
       </div>

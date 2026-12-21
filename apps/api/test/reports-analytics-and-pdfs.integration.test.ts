@@ -184,6 +184,7 @@ test('Phase 6E financial reporting, membership analytics, and authorized PDF doc
         'tenant:customers:read',
         'tenant:invoices:read',
         'tenant:payments:read',
+        'tenant:reports:read',
         'gym:memberships:read',
       ],
     })
@@ -448,6 +449,45 @@ test('Phase 6E financial reporting, membership analytics, and authorized PDF doc
       await request(app.getHttpServer())
         .get(`/v1/tenants/${tenantId}/billing/reports/financial`)
         .set('Authorization', `Bearer ${noBillingStaffToken}`)
+        .expect(403);
+
+      const collectorRoleRes = await request(app.getHttpServer())
+        .post(`/v1/tenants/${tenantId}/roles`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .set('Idempotency-Key', `role-collector-${randomUUID()}`)
+        .send({
+          name: 'Payment Collector Only 8D2',
+          permissions: [
+            'tenant:payments:read',
+            'tenant:payments:record',
+            'tenant:invoices:read',
+          ],
+        })
+        .expect(201);
+      const collectorToken = await createSyntheticUser(
+        'syn-6e-collector-only',
+        'collector-6e@example.com'
+      );
+      await adminDb
+        .doc(`tenants/${tenantId}/memberships/syn-6e-collector-only`)
+        .set({
+          uid: 'syn-6e-collector-only',
+          tenantId,
+          roleId: collectorRoleRes.body.role.roleId,
+          scope: { type: 'branches', branchIds: [branchAId] },
+          status: 'active',
+          createdAt: Timestamp.now(),
+          updatedAt: Timestamp.now(),
+        });
+
+      await request(app.getHttpServer())
+        .get(`/v1/tenants/${tenantId}/billing/payments`)
+        .set('Authorization', `Bearer ${collectorToken}`)
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .get(`/v1/tenants/${tenantId}/billing/reports/financial`)
+        .set('Authorization', `Bearer ${collectorToken}`)
         .expect(403);
     }
   );

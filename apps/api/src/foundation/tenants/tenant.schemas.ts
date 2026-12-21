@@ -50,6 +50,14 @@ export const bcp47LocaleSchema = z
   .max(32)
   .refine(isValidLocale, 'Must be a valid BCP-47 locale');
 
+export const countryCallingCodeSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^\+[1-9]\d{0,3}$/,
+    'Must be an international calling code like +1, +91, or +971'
+  );
+
 export const tenantScopeSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tenant') }).strict(),
   z
@@ -60,6 +68,18 @@ export const tenantScopeSchema = z.discriminatedUnion('type', [
     .strict(),
 ]);
 
+export const tenantSubscriptionSchema = z.object({
+  subscriptionId: z.literal('current'),
+  tenantId: z.string(),
+  planCode: z.string(),
+  status: z.enum(SUBSCRIPTION_STATUSES),
+  enabledProducts: z.array(z.string()),
+  effectiveFrom: z.string(),
+  effectiveUntil: z.string().nullable(),
+  updatedByUid: z.string(),
+  updatedAt: z.string(),
+});
+
 export const tenantRecordSchema = z.object({
   tenantId: z.string(),
   name: z.string(),
@@ -69,6 +89,7 @@ export const tenantRecordSchema = z.object({
   createdByUid: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  subscription: tenantSubscriptionSchema.nullable().optional(),
 });
 
 export const tenantSettingsSchema = z.object({
@@ -78,18 +99,7 @@ export const tenantSettingsSchema = z.object({
   timezone: z.string(),
   currency: z.string(),
   locale: z.string(),
-  updatedByUid: z.string(),
-  updatedAt: z.string(),
-});
-
-export const tenantSubscriptionSchema = z.object({
-  subscriptionId: z.literal('current'),
-  tenantId: z.string(),
-  planCode: z.string(),
-  status: z.enum(SUBSCRIPTION_STATUSES),
-  enabledProducts: z.array(z.string()),
-  effectiveFrom: z.string(),
-  effectiveUntil: z.string().nullable(),
+  defaultCountryCallingCode: z.string().nullable().optional(),
   updatedByUid: z.string(),
   updatedAt: z.string(),
 });
@@ -111,6 +121,8 @@ export const tenantMembershipSchema = z.object({
   status: z.enum(['active', 'suspended', 'removed']),
   scope: tenantScopeSchema,
   invitedByUid: z.string().nullable(),
+  displayName: z.string().nullable().optional(),
+  email: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -135,10 +147,13 @@ export const ownerInvitationSummarySchema = z.object({
 export const auditLogRecordSchema = z.object({
   eventId: z.string(),
   actorUid: z.string(),
+  actorDisplayName: z.string().nullable().optional(),
+  actorEmail: z.string().nullable().optional(),
   action: z.string(),
   targetType: z.string(),
   targetId: z.string(),
   tenantId: z.string().nullable(),
+  tenantName: z.string().nullable().optional(),
   requestId: z.string(),
   metadata: z.record(
     z.string(),
@@ -149,6 +164,8 @@ export const auditLogRecordSchema = z.object({
 
 export const listTenantsQuerySchema = z.object({
   status: z.enum(TENANT_STATUSES).optional(),
+  subscriptionStatus: z.enum(SUBSCRIPTION_STATUSES).optional(),
+  planCode: z.string().trim().min(1).max(64).optional(),
   search: z.string().trim().min(1).max(120).optional(),
   ...cursorPaginationQueryShape,
 });
@@ -314,6 +331,7 @@ export const tenantWorkspaceBranchOptionSchema = z.object({
   branchId: z.string(),
   name: z.string(),
   currency: z.string(),
+  defaultCountryCallingCode: z.string().nullable().optional(),
 });
 
 export const tenantWorkspaceContextResponseSchema = z.object({
@@ -322,6 +340,7 @@ export const tenantWorkspaceContextResponseSchema = z.object({
     name: z.string(),
     slug: z.string(),
     status: z.enum(TENANT_STATUSES),
+    defaultCountryCallingCode: z.string().nullable().optional(),
   }),
   enabledProducts: z.array(z.string()),
   membership: z.object({
@@ -340,6 +359,7 @@ export const patchTenantSettingsBodySchema = z
     timezone: ianaTimezoneSchema.optional(),
     currency: isoCurrencySchema.optional(),
     locale: bcp47LocaleSchema.optional(),
+    defaultCountryCallingCode: countryCallingCodeSchema.nullable().optional(),
   })
   .strict();
 
@@ -356,6 +376,10 @@ export const tenantSubscriptionOverviewResponseSchema = z.object({
 
 export const listTenantAuditQuerySchema = z.object({
   action: z.string().trim().min(1).max(128).optional(),
+  actorUid: z.string().trim().min(1).max(128).optional(),
+  from: z.string().trim().min(10).max(40).optional(),
+  to: z.string().trim().min(10).max(40).optional(),
+  search: z.string().trim().min(1).max(120).optional(),
   ...cursorPaginationQueryShape,
 });
 

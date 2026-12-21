@@ -2,7 +2,13 @@
 
 import * as React from 'react';
 import { CheckCircle2, Send } from 'lucide-react';
-import { Button, Input, Select, Textarea } from '@saas/ui';
+import {
+  Button,
+  Input,
+  Select,
+  Textarea,
+  getReadableContrastText,
+} from '@saas/ui';
 import {
   getBrowserApiBaseUrl,
   type PublicWebsiteBranch,
@@ -292,8 +298,11 @@ export function TenantInquiryForm({
       <button
         type="submit"
         disabled={submitting}
-        style={{ backgroundColor: accentColor }}
-        className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 disabled:opacity-60 sm:w-auto"
+        style={{
+          backgroundColor: accentColor,
+          color: getReadableContrastText(accentColor),
+        }}
+        className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold shadow-sm transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 disabled:opacity-60 sm:w-auto"
       >
         <Send className="h-4 w-4" />
         {submitting ? 'Sending…' : ctaLabel}

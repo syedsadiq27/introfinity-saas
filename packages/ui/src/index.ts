@@ -1,5 +1,20 @@
 export { cn } from './lib/cn';
 export {
+  extractApiFieldErrors,
+  formatAuditActionLabel,
+  formatStatusLabel,
+  getContrastRatio,
+  getReadableContrastText,
+  type ParsedApiErrors,
+} from './lib/errors';
+export {
+  COUNTRY_CALLING_CODES,
+  resolvePhoneToE164,
+  splitE164Phone,
+  type CountryCallingCodeOption,
+  type ResolvedPhoneResult,
+} from './lib/phone';
+export {
   formatCalendarDate,
   formatDateTime,
   formatMinorCurrency,
@@ -23,6 +38,10 @@ export {
   CardTitle,
 } from './components/card';
 export {
+  ConfirmDialog,
+  type ConfirmDialogProps,
+} from './components/confirm-dialog';
+export {
   Dialog,
   DialogClose,
   DialogContent,
@@ -33,6 +52,10 @@ export { ErrorAlert } from './components/error-alert';
 export { Input } from './components/input';
 export { Label } from './components/label';
 export { PageHeader, type PageHeaderProps } from './components/page-header';
+export {
+  PhoneInput,
+  type PhoneInputProps,
+} from './components/phone-input';
 export { Select } from './components/select';
 export { Skeleton } from './components/skeleton';
 export { StatCard } from './components/stat-card';

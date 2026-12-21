@@ -9,10 +9,20 @@ import {
   DialogContent,
   ErrorAlert,
   Input,
+  PhoneInput,
   Select,
   Textarea,
+  resolvePhoneToE164,
 } from '@saas/ui';
+import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
+
+type ManualInquirySource =
+  | 'walk_in'
+  | 'phone'
+  | 'whatsapp'
+  | 'instagram'
+  | 'referral';
 
 interface CreateInquiryDialogProps {
   tenantId: string;
@@ -32,12 +42,15 @@ export function CreateInquiryDialog({
   defaultBranchId,
 }: CreateInquiryDialogProps) {
   const { apiClient } = useAuth();
+  const { getDefaultCallingCode } = useTenantPermissions();
   const queryClient = useQueryClient();
 
-  const [source, setSource] = React.useState<'walk_in' | 'phone'>('walk_in');
+  const [source, setSource] = React.useState<ManualInquirySource>('walk_in');
   const [branchId, setBranchId] = React.useState(defaultBranchId ?? '');
   const [fullName, setFullName] = React.useState('');
   const [phone, setPhone] = React.useState('');
+  const [phoneCallingCode, setPhoneCallingCode] = React.useState('');
+  const [phoneError, setPhoneError] = React.useState<string | null>(null);
   const [email, setEmail] = React.useState('');
   const [interestedService, setInterestedService] = React.useState('');
   const [followUpDate, setFollowUpDate] = React.useState('');
@@ -47,22 +60,24 @@ export function CreateInquiryDialog({
 
   React.useEffect(() => {
     if (open) {
-      setBranchId(
-        defaultBranchId ?? (branches.length === 1 ? branches[0]!.branchId : '')
-      );
+      const nextBranch =
+        defaultBranchId ?? (branches.length === 1 ? branches[0]!.branchId : '');
+      setBranchId(nextBranch);
+      setPhoneCallingCode(getDefaultCallingCode(nextBranch));
+      setPhoneError(null);
       setError(null);
     }
-  }, [open, defaultBranchId, branches]);
+  }, [open, defaultBranchId, branches, getDefaultCallingCode]);
 
   const createMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (e164Phone: string) => {
       const res = await apiClient.POST('/v1/tenants/{tenantId}/inquiries', {
         params: { path: { tenantId } },
         body: {
           source,
           branchId: branchId || null,
           fullName: fullName.trim(),
-          phone: phone.trim(),
+          phone: e164Phone,
           email: email.trim() || null,
           interestedService: interestedService.trim() || null,
           followUpDate: followUpDate || null,
@@ -75,6 +90,7 @@ export function CreateInquiryDialog({
     onSuccess: () => {
       setFullName('');
       setPhone('');
+      setPhoneError(null);
       setEmail('');
       setInterestedService('');
       setFollowUpDate('');
@@ -96,14 +112,20 @@ export function CreateInquiryDialog({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    createMutation.mutate();
+    const resolved = resolvePhoneToE164(phone, phoneCallingCode);
+    if (!resolved.ok) {
+      setPhoneError(resolved.error);
+      return;
+    }
+    setPhoneError(null);
+    createMutation.mutate(resolved.e164);
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title="Record Walk-in or Phone Inquiry"
-        description="Log a front-desk walk-in or telephone prospect directly into the inquiry pipeline."
+        title="Record Prospect Inquiry"
+        description="Log a walk-in, phone, WhatsApp, Instagram, or referral prospect into the pipeline."
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -112,17 +134,20 @@ export function CreateInquiryDialog({
                 htmlFor="new-inq-source"
                 className="text-xs font-semibold text-slate-700"
               >
-                Channel *
+                Source Channel *
               </label>
               <Select
                 id="new-inq-source"
                 value={source}
                 onChange={(e) =>
-                  setSource(e.target.value as 'walk_in' | 'phone')
+                  setSource(e.target.value as ManualInquirySource)
                 }
               >
                 <option value="walk_in">Walk-in Visit</option>
                 <option value="phone">Telephone Call</option>
+                <option value="whatsapp">WhatsApp</option>
+                <option value="instagram">Instagram</option>
+                <option value="referral">Referral</option>
               </Select>
             </div>
             <div className="space-y-1.5">
@@ -135,7 +160,13 @@ export function CreateInquiryDialog({
               <Select
                 id="new-inq-branch"
                 value={branchId}
-                onChange={(e) => setBranchId(e.target.value)}
+                onChange={(e) => {
+                  setBranchId(e.target.value);
+                  const nextCode = getDefaultCallingCode(e.target.value);
+                  if (nextCode) {
+                    setPhoneCallingCode(nextCode);
+                  }
+                }}
               >
                 <option value="">Unspecified branch</option>
                 {branches.map((b) => (
@@ -147,37 +178,48 @@ export function CreateInquiryDialog({
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="new-inq-name"
-                className="text-xs font-semibold text-slate-700"
-              >
-                Prospect Full Name *
-              </label>
-              <Input
-                id="new-inq-name"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Jordan Blake"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label
-                htmlFor="new-inq-phone"
-                className="text-xs font-semibold text-slate-700"
-              >
-                Phone (E.164 recommended) *
-              </label>
-              <Input
-                id="new-inq-phone"
-                required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+971501234567"
-              />
-            </div>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="new-inq-name"
+              className="text-xs font-semibold text-slate-700"
+            >
+              Prospect Full Name *
+            </label>
+            <Input
+              id="new-inq-name"
+              required
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="e.g. Jordan Blake"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="new-inq-phone"
+              className="text-xs font-semibold text-slate-700"
+            >
+              Phone Number *
+            </label>
+            <PhoneInput
+              id="new-inq-phone"
+              value={phone}
+              callingCode={phoneCallingCode}
+              onValueChange={(val) => {
+                setPhone(val);
+                if (phoneError) {
+                  setPhoneError(null);
+                }
+              }}
+              onCallingCodeChange={(code) => {
+                setPhoneCallingCode(code);
+                if (phoneError) {
+                  setPhoneError(null);
+                }
+              }}
+              error={phoneError}
+              required
+            />
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">

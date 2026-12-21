@@ -65,16 +65,16 @@ export default function MarketingHomePage() {
             </a>
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2.5 whitespace-nowrap">
+          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
             <a
               href={portalUrl}
-              className="hidden rounded-full px-4 py-2 text-xs font-semibold text-[#45474c] transition-colors hover:text-[#111214] sm:inline-flex"
+              className="inline-flex rounded-full px-3 py-2 text-xs font-semibold text-[#45474c] transition-colors hover:text-[#111214] sm:px-4"
             >
               Sign In
             </a>
             <a
               href="#book-demo"
-              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#111214] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#e84d1c]"
+              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#111214] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#e84d1c] sm:px-5"
             >
               Book Demo
               <ArrowRight className="h-3.5 w-3.5" />

@@ -159,30 +159,38 @@ function DashboardContent() {
             </>
           ) : (
             <>
-              <StatCard
-                label="Total Tenants"
-                value={String(overview.tenantCounts.total)}
-                hint={`${overview.tenantCounts.archived} archived`}
-                icon={<Building2 className="h-4 w-4" />}
-              />
-              <StatCard
-                label="Active Tenants"
-                value={String(overview.tenantCounts.active)}
-                hint="Operational organizations"
-                icon={<CheckCircle2 className="h-4 w-4 text-emerald-600" />}
-              />
-              <StatCard
-                label="Pending Onboarding"
-                value={String(overview.tenantCounts.pending)}
-                hint="Awaiting owner acceptance"
-                icon={<Clock className="h-4 w-4 text-sky-600" />}
-              />
-              <StatCard
-                label="Suspended"
-                value={String(overview.tenantCounts.suspended)}
-                hint="Temporarily restricted"
-                icon={<PauseCircle className="h-4 w-4 text-amber-600" />}
-              />
+              <Link href="/tenants" className="block rounded-xl transition-transform hover:-translate-y-0.5">
+                <StatCard
+                  label="Total Tenants"
+                  value={String(overview.tenantCounts.total)}
+                  hint={`${overview.tenantCounts.archived} archived · Click to browse`}
+                  icon={<Building2 className="h-4 w-4" />}
+                />
+              </Link>
+              <Link href="/tenants?status=active" className="block rounded-xl transition-transform hover:-translate-y-0.5">
+                <StatCard
+                  label="Active Tenants"
+                  value={String(overview.tenantCounts.active)}
+                  hint="Operational organizations"
+                  icon={<CheckCircle2 className="h-4 w-4 text-emerald-600" />}
+                />
+              </Link>
+              <Link href="/tenants?status=pending" className="block rounded-xl transition-transform hover:-translate-y-0.5">
+                <StatCard
+                  label="Pending Onboarding"
+                  value={String(overview.tenantCounts.pending)}
+                  hint="Awaiting owner acceptance"
+                  icon={<Clock className="h-4 w-4 text-sky-600" />}
+                />
+              </Link>
+              <Link href="/tenants?status=suspended" className="block rounded-xl transition-transform hover:-translate-y-0.5">
+                <StatCard
+                  label="Suspended"
+                  value={String(overview.tenantCounts.suspended)}
+                  hint="Temporarily restricted"
+                  icon={<PauseCircle className="h-4 w-4 text-amber-600" />}
+                />
+              </Link>
             </>
           )}
         </div>
@@ -221,9 +229,10 @@ function DashboardContent() {
                     ['canceled', 'Canceled'],
                   ] as const
                 ).map(([statusKey, label]) => (
-                  <div
+                  <Link
                     key={statusKey}
-                    className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)] px-3 py-2.5"
+                    href={`/tenants?subscriptionStatus=${statusKey}`}
+                    className="block rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)] px-3 py-2.5 transition-colors hover:border-slate-300 hover:bg-white"
                   >
                     <p className="text-[11px] font-medium text-[var(--ink-muted)]">
                       {label}
@@ -231,7 +240,7 @@ function DashboardContent() {
                     <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--ink-primary)]">
                       {overview.subscriptionCounts[statusKey]}
                     </p>
-                  </div>
+                  </Link>
                 ))}
               </div>
 
@@ -450,16 +459,20 @@ function DashboardContent() {
                               href={`/tenants/${entry.tenantId}`}
                               className="font-medium text-slate-800 underline-offset-4 hover:underline"
                             >
-                              {entry.tenantId}
+                              {entry.tenantName || entry.tenantId}
                             </Link>
                           ) : (
-                            <span className="font-mono text-[11px] text-[var(--ink-secondary)]">
-                              {entry.targetId}
+                            <span className="font-medium text-[var(--ink-secondary)]">
+                              {entry.tenantName ||
+                                entry.tenantId ||
+                                entry.targetId}
                             </span>
                           )}
                         </td>
-                        <td className="py-3 pr-4 font-mono text-[11px] text-[var(--ink-muted)]">
-                          {entry.actorUid}
+                        <td className="py-3 pr-4 text-[var(--ink-secondary)]">
+                          {entry.actorDisplayName ||
+                            entry.actorEmail ||
+                            entry.actorUid}
                         </td>
                       </tr>
                     ))}

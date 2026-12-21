@@ -86,6 +86,10 @@ export class BillingPaymentsController {
       branchId: query.branchId,
       customerId: query.customerId,
       status: query.status,
+      method: query.method,
+      from: query.from,
+      to: query.to,
+      q: query.q,
       limit: query.limit,
       cursor: query.cursor,
     });
@@ -129,6 +133,9 @@ export class BillingPaymentsController {
       customerId: query.customerId,
       method: query.method,
       resolutionStatus: query.resolutionStatus,
+      from: query.from,
+      to: query.to,
+      q: query.q,
       limit: query.limit,
       cursor: query.cursor,
     });

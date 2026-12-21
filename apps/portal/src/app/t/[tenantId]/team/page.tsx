@@ -21,6 +21,7 @@ import {
   Badge,
   Button,
   Card,
+  ConfirmDialog,
   Dialog,
   DialogContent,
   EmptyState,
@@ -30,6 +31,7 @@ import {
   Select,
   Skeleton,
   formatDateTime,
+  formatStatusLabel,
 } from '@saas/ui';
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
@@ -37,6 +39,105 @@ import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
 type TeamTab = 'staff' | 'invitations' | 'roles';
+
+const PERMISSION_PRESETS: Array<{
+  label: string;
+  description: string;
+  keys: string[];
+}> = [
+  {
+    label: 'Front Desk',
+    description: 'Members, memberships, inquiries & payment collection',
+    keys: [
+      'tenant:customers:read',
+      'tenant:customers:write',
+      'tenant:inquiries:read',
+      'tenant:inquiries:write',
+      'tenant:invoices:read',
+      'tenant:invoices:write',
+      'tenant:payments:read',
+      'tenant:payments:record',
+      'tenant:notifications:read',
+      'tenant:notifications:send',
+      'gym:plans:read',
+      'gym:memberships:read',
+      'gym:memberships:write',
+    ],
+  },
+  {
+    label: 'Accountant',
+    description: 'Invoices, payments, refunds & financial reports',
+    keys: [
+      'tenant:customers:read',
+      'tenant:invoices:read',
+      'tenant:invoices:write',
+      'tenant:invoices:void',
+      'tenant:payments:read',
+      'tenant:payments:record',
+      'tenant:payments:reverse',
+      'tenant:credit_notes:issue',
+      'tenant:refunds:issue',
+      'tenant:reports:read',
+      'tenant:audit:read',
+    ],
+  },
+  {
+    label: 'Branch Manager',
+    description: 'Full branch operations including reports & plans',
+    keys: [
+      'tenant:branches:read',
+      'tenant:customers:read',
+      'tenant:customers:write',
+      'tenant:inquiries:read',
+      'tenant:inquiries:write',
+      'tenant:invoices:read',
+      'tenant:invoices:write',
+      'tenant:payments:read',
+      'tenant:payments:record',
+      'tenant:reports:read',
+      'tenant:notifications:read',
+      'tenant:notifications:send',
+      'gym:plans:read',
+      'gym:plans:write',
+      'gym:memberships:read',
+      'gym:memberships:write',
+    ],
+  },
+];
+
+function permissionCategory(key: string): string {
+  if (key.startsWith('gym:')) {
+    return 'Gym Plans & Memberships';
+  }
+  if (
+    key.startsWith('tenant:invoices:') ||
+    key.startsWith('tenant:payments:') ||
+    key.startsWith('tenant:credit_notes:') ||
+    key.startsWith('tenant:refunds:')
+  ) {
+    return 'Billing & Payment Collection';
+  }
+  if (key.startsWith('tenant:reports:') || key.startsWith('tenant:audit:')) {
+    return 'Financial Reports & Audit';
+  }
+  if (key.startsWith('tenant:customers:')) {
+    return 'Member Directory';
+  }
+  if (key.startsWith('tenant:inquiries:') || key.startsWith('tenant:website:')) {
+    return 'Inquiries & Website';
+  }
+  if (key.startsWith('tenant:notifications:')) {
+    return 'Reminders & Notifications';
+  }
+  return 'Workspace, Branches & Team';
+}
+
+function humanPermissionLabel(key: string): string {
+  const parts = key.split(':').slice(1);
+  return parts
+    .map((p) => formatStatusLabel(p))
+    .join(' — ');
+}
 
 export default function TeamAndRolesPage() {
   const { apiClient, user } = useAuth();
@@ -58,10 +159,24 @@ export default function TeamAndRolesPage() {
 
   const [editStaffTarget, setEditStaffTarget] = React.useState<{
     uid: string;
+    label: string;
     roleId: string;
     status: 'active' | 'suspended';
     scopeType: 'tenant' | 'branches';
     branchIds: string[];
+  } | null>(null);
+
+  const [removeStaffTarget, setRemoveStaffTarget] = React.useState<{
+    uid: string;
+    label: string;
+  } | null>(null);
+  const [revokeInviteTarget, setRevokeInviteTarget] = React.useState<{
+    invitationId: string;
+    recipientEmail: string;
+  } | null>(null);
+  const [deleteRoleTarget, setDeleteRoleTarget] = React.useState<{
+    roleId: string;
+    name: string;
   } | null>(null);
 
   const [roleDialogOpen, setRoleDialogOpen] = React.useState(false);
@@ -137,9 +252,21 @@ export default function TeamAndRolesPage() {
     () => new Map(roles.map((r) => [r.roleId, r.name])),
     [roles]
   );
-  const delegablePermissions = (
-    permissionsQuery.data?.permissions ?? []
-  ).filter((p) => p.delegable);
+  const delegablePermissions = React.useMemo(
+    () => (permissionsQuery.data?.permissions ?? []).filter((p) => p.delegable),
+    [permissionsQuery.data]
+  );
+
+  const groupedPermissions = React.useMemo(() => {
+    const groups = new Map<string, typeof delegablePermissions>();
+    for (const perm of delegablePermissions) {
+      const cat = permissionCategory(perm.key);
+      const list = groups.get(cat) ?? [];
+      list.push(perm);
+      groups.set(cat, list);
+    }
+    return Array.from(groups.entries());
+  }, [delegablePermissions]);
 
   const inviteMutation = useMutation({
     mutationFn: async () => {
@@ -181,6 +308,7 @@ export default function TeamAndRolesPage() {
         )
       ),
     onSuccess: async () => {
+      setRevokeInviteTarget(null);
       await queryClient.invalidateQueries({ queryKey: keys.invitations() });
     },
   });
@@ -229,6 +357,7 @@ export default function TeamAndRolesPage() {
         })
       ),
     onSuccess: async () => {
+      setRemoveStaffTarget(null);
       await queryClient.invalidateQueries({
         queryKey: keys.staffMemberships(),
       });
@@ -269,6 +398,7 @@ export default function TeamAndRolesPage() {
         })
       ),
     onSuccess: async () => {
+      setDeleteRoleTarget(null);
       await queryClient.invalidateQueries({ queryKey: keys.roles() });
     },
   });
@@ -289,11 +419,11 @@ export default function TeamAndRolesPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-            Team, Invitations & Roles
+            Team, Invitations &amp; Roles
           </h1>
           <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
             Manage staff memberships, branch-scoped access, pending invitations,
@@ -389,83 +519,104 @@ export default function TeamAndRolesPage() {
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                    <th className="px-5 py-3">User UID</th>
+                    <th className="px-5 py-3">Staff Member</th>
                     <th className="px-4 py-3">Role</th>
-                    <th className="px-4 py-3">Scope</th>
+                    <th className="px-4 py-3">Branch Scope</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-5 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)]">
-                  {staffList.map((m) => (
-                    <tr key={m.uid}>
-                      <td className="px-5 py-3.5 font-mono text-xs">
-                        {m.uid}
-                        {m.uid === user?.uid ? (
-                          <Badge tone="brand" className="ml-2">
-                            You
-                          </Badge>
-                        ) : null}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs font-medium">
-                        {roleNameById.get(m.roleId) ?? m.roleId}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-[var(--ink-secondary)]">
-                        {m.scope.type === 'tenant'
-                          ? 'All branches (Tenant)'
-                          : m.scope.branchIds
-                              .map((id) => branchNameById.get(id) ?? id)
-                              .join(', ')}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <Badge
-                          tone={m.status === 'active' ? 'success' : 'warning'}
-                        >
-                          {m.status}
-                        </Badge>
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        {can('tenant:memberships:write') &&
-                        m.roleId !== 'owner' &&
-                        m.uid !== user?.uid ? (
-                          <div className="inline-flex items-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                updateStaffMutation.reset();
-                                setEditStaffTarget({
-                                  uid: m.uid,
-                                  roleId: m.roleId,
-                                  status:
-                                    m.status === 'suspended'
-                                      ? 'suspended'
-                                      : 'active',
-                                  scopeType: m.scope.type,
-                                  branchIds:
-                                    m.scope.type === 'branches'
-                                      ? m.scope.branchIds
-                                      : [],
-                                });
-                              }}
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                              Edit
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={removeStaffMutation.isPending}
-                              onClick={() => removeStaffMutation.mutate(m.uid)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              Remove
-                            </Button>
+                  {staffList.map((m) => {
+                    const label = m.displayName || m.email || m.uid;
+                    return (
+                      <tr key={m.uid}>
+                        <td className="px-5 py-3.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-[var(--ink-primary)]">
+                              {label}
+                            </span>
+                            {m.uid === user?.uid ? (
+                              <Badge tone="brand">You</Badge>
+                            ) : null}
                           </div>
-                        ) : null}
-                      </td>
-                    </tr>
-                  ))}
+                          {m.email && m.displayName ? (
+                            <p className="text-xs text-[var(--ink-muted)]">
+                              {m.email}
+                            </p>
+                          ) : null}
+                          <p className="font-mono text-[10px] text-[var(--ink-muted)]">
+                            ID: {m.uid}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-medium">
+                          {roleNameById.get(m.roleId) ?? m.roleId}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-[var(--ink-secondary)]">
+                          {m.scope.type === 'tenant'
+                            ? 'All branches'
+                            : m.scope.branchIds
+                                .map((id) => branchNameById.get(id) ?? id)
+                                .join(', ')}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <Badge
+                            tone={m.status === 'active' ? 'success' : 'warning'}
+                          >
+                            {formatStatusLabel(m.status)}
+                          </Badge>
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          {can('tenant:memberships:write') &&
+                          m.roleId !== 'owner' &&
+                          m.uid !== user?.uid ? (
+                            <div className="inline-flex items-center gap-1">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  updateStaffMutation.reset();
+                                  setEditStaffTarget({
+                                    uid: m.uid,
+                                    label,
+                                    roleId: m.roleId,
+                                    status:
+                                      m.status === 'suspended'
+                                        ? 'suspended'
+                                        : 'active',
+                                    scopeType: m.scope.type,
+                                    branchIds:
+                                      m.scope.type === 'branches'
+                                        ? m.scope.branchIds
+                                        : [],
+                                  });
+                                }}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                Edit
+                              </Button>
+                              <span
+                                aria-hidden="true"
+                                className="mx-1 h-4 w-px bg-[var(--border-hairline)]"
+                              />
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+                                disabled={removeStaffMutation.isPending}
+                                onClick={() =>
+                                  setRemoveStaffTarget({ uid: m.uid, label })
+                                }
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Remove
+                              </Button>
+                            </div>
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -486,7 +637,7 @@ export default function TeamAndRolesPage() {
               <EmptyState
                 icon={<Mail className="h-5 w-5" />}
                 title="No invitations"
-                description="Issued staff and customer portal invitations appear here without exposing raw tokens."
+                description="Issued staff and member portal invitations appear here."
               />
             </div>
           ) : (
@@ -495,7 +646,7 @@ export default function TeamAndRolesPage() {
                 <thead>
                   <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
                     <th className="px-5 py-3">Recipient</th>
-                    <th className="px-4 py-3">Kind & Role</th>
+                    <th className="px-4 py-3">Kind &amp; Role</th>
                     <th className="px-4 py-3">Expires</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-5 py-3 text-right">Actions</th>
@@ -508,7 +659,7 @@ export default function TeamAndRolesPage() {
                         {inv.recipientEmail}
                       </td>
                       <td className="px-4 py-3.5 text-xs text-[var(--ink-secondary)]">
-                        {inv.kind} ·{' '}
+                        {formatStatusLabel(inv.kind)} ·{' '}
                         {roleNameById.get(inv.roleId) ?? inv.roleId}
                       </td>
                       <td className="px-4 py-3.5 text-xs text-[var(--ink-muted)]">
@@ -524,7 +675,7 @@ export default function TeamAndRolesPage() {
                                 : 'neutral'
                           }
                         >
-                          {inv.status}
+                          {formatStatusLabel(inv.status)}
                         </Badge>
                       </td>
                       <td className="px-5 py-3.5 text-right">
@@ -533,9 +684,13 @@ export default function TeamAndRolesPage() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
                             disabled={revokeInviteMutation.isPending}
                             onClick={() =>
-                              revokeInviteMutation.mutate(inv.invitationId)
+                              setRevokeInviteTarget({
+                                invitationId: inv.invitationId,
+                                recipientEmail: inv.recipientEmail,
+                              })
                             }
                           >
                             <XCircle className="h-3.5 w-3.5" />
@@ -565,7 +720,7 @@ export default function TeamAndRolesPage() {
               <EmptyState
                 icon={<ShieldCheck className="h-5 w-5" />}
                 title="No roles found"
-                description="Create custom roles with granular delegable permissions."
+                description="Create custom roles with granular permissions."
               />
             </div>
           ) : (
@@ -584,9 +739,6 @@ export default function TeamAndRolesPage() {
                     <tr key={r.roleId}>
                       <td className="px-5 py-3.5 font-medium text-[var(--ink-primary)]">
                         {r.name}
-                        <p className="font-mono text-[11px] text-[var(--ink-muted)]">
-                          {r.roleId}
-                        </p>
                       </td>
                       <td className="px-4 py-3.5">
                         <Badge tone={r.isSystem ? 'brand' : 'neutral'}>
@@ -614,12 +766,20 @@ export default function TeamAndRolesPage() {
                               <Pencil className="h-3.5 w-3.5" />
                               Edit
                             </Button>
+                            <span
+                              aria-hidden="true"
+                              className="mx-1 h-4 w-px bg-[var(--border-hairline)]"
+                            />
                             <Button
                               variant="ghost"
                               size="sm"
+                              className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
                               disabled={deleteRoleMutation.isPending}
                               onClick={() =>
-                                deleteRoleMutation.mutate(r.roleId)
+                                setDeleteRoleTarget({
+                                  roleId: r.roleId,
+                                  name: r.name,
+                                })
                               }
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -640,7 +800,7 @@ export default function TeamAndRolesPage() {
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
         <DialogContent
           title="Invite Staff Member"
-          description="Sends a role-scoped invitation. Raw invitation tokens are never exposed in the portal UI."
+          description="Send a role-scoped invitation to add a team member."
         >
           <form
             onSubmit={(e) => {
@@ -697,7 +857,7 @@ export default function TeamAndRolesPage() {
                   setInviteScopeType(e.target.value as 'tenant' | 'branches')
                 }
               >
-                <option value="tenant">Tenant-wide (all branches)</option>
+                <option value="tenant">All branches</option>
                 <option value="branches">Specific branches only</option>
               </Select>
             </div>
@@ -759,7 +919,7 @@ export default function TeamAndRolesPage() {
         }}
       >
         <DialogContent
-          title="Edit Staff Membership"
+          title={`Edit ${editStaffTarget?.label ?? 'Staff Member'}`}
           description="Update assigned role, branch scope, or active/suspended status."
         >
           {editStaffTarget ? (
@@ -814,7 +974,7 @@ export default function TeamAndRolesPage() {
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="staff-scope">Scope</Label>
+                <Label htmlFor="staff-scope">Branch Scope</Label>
                 <Select
                   id="staff-scope"
                   value={editStaffTarget.scopeType}
@@ -829,7 +989,7 @@ export default function TeamAndRolesPage() {
                     )
                   }
                 >
-                  <option value="tenant">Tenant-wide</option>
+                  <option value="tenant">All branches</option>
                   <option value="branches">Specific branches</option>
                 </Select>
               </div>
@@ -888,8 +1048,8 @@ export default function TeamAndRolesPage() {
       <Dialog open={roleDialogOpen} onOpenChange={setRoleDialogOpen}>
         <DialogContent
           title={editingRoleId ? 'Edit Custom Role' : 'Create Custom Role'}
-          description="Only delegable tenant permissions are selectable for custom roles."
-          className="max-w-xl max-h-[90vh] overflow-y-auto"
+          description="Use a quick preset or customize individual permissions grouped by area."
+          className="max-h-[90vh] max-w-2xl overflow-y-auto"
         >
           <form
             onSubmit={(e) => {
@@ -918,38 +1078,84 @@ export default function TeamAndRolesPage() {
                 required
               />
             </div>
+
+            <div className="space-y-1.5">
+              <Label>Quick Presets</Label>
+              <div className="flex flex-wrap gap-2">
+                {PERMISSION_PRESETS.map((preset) => (
+                  <Button
+                    key={preset.label}
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    title={preset.description}
+                    onClick={() => {
+                      const available = new Set(
+                        delegablePermissions.map((p) => p.key)
+                      );
+                      setRolePerms(
+                        preset.keys.filter((k) => available.has(k))
+                      );
+                      if (!roleName.trim()) {
+                        setRoleName(preset.label);
+                      }
+                    }}
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setRolePerms([])}
+                >
+                  Clear all
+                </Button>
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <Label>Permissions ({rolePerms.length} selected)</Label>
               {permissionsQuery.isLoading ? (
                 <Skeleton className="h-32 w-full" />
               ) : (
-                <div className="max-h-64 space-y-2 overflow-y-auto rounded-lg border border-[var(--border-hairline)] p-3">
-                  {delegablePermissions.map((perm) => (
-                    <label
-                      key={perm.key}
-                      className="flex cursor-pointer items-start gap-2.5 text-xs"
-                    >
-                      <input
-                        type="checkbox"
-                        className="mt-0.5"
-                        checked={rolePerms.includes(perm.key)}
-                        onChange={() =>
-                          setRolePerms((prev) =>
-                            prev.includes(perm.key)
-                              ? prev.filter((k) => k !== perm.key)
-                              : [...prev, perm.key]
-                          )
-                        }
-                      />
-                      <div>
-                        <p className="font-mono font-medium text-[var(--ink-primary)]">
-                          {perm.key}
-                        </p>
-                        <p className="text-[var(--ink-muted)]">
-                          {perm.description}
-                        </p>
+                <div className="max-h-72 space-y-4 overflow-y-auto rounded-lg border border-[var(--border-hairline)] p-3">
+                  {groupedPermissions.map(([category, perms]) => (
+                    <div key={category} className="space-y-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                        {category}
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {perms.map((perm) => (
+                          <label
+                            key={perm.key}
+                            className="flex cursor-pointer items-start gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-canvas)]/50 p-2 text-xs hover:bg-[var(--surface-subtle)]"
+                          >
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 accent-[var(--brand-primary)]"
+                              checked={rolePerms.includes(perm.key)}
+                              onChange={() =>
+                                setRolePerms((prev) =>
+                                  prev.includes(perm.key)
+                                    ? prev.filter((k) => k !== perm.key)
+                                    : [...prev, perm.key]
+                                )
+                              }
+                            />
+                            <div className="min-w-0">
+                              <p className="font-medium text-[var(--ink-primary)]">
+                                {humanPermissionLabel(perm.key)}
+                              </p>
+                              <p className="text-[11px] text-[var(--ink-muted)]">
+                                {perm.description}
+                              </p>
+                            </div>
+                          </label>
+                        ))}
                       </div>
-                    </label>
+                    </div>
                   ))}
                 </div>
               )}
@@ -974,6 +1180,71 @@ export default function TeamAndRolesPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(removeStaffTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRemoveStaffTarget(null);
+          }
+        }}
+        title={`Remove ${removeStaffTarget?.label ?? 'staff member'}?`}
+        description="They will immediately lose access to this workspace. You can re-invite them later if needed."
+        confirmLabel="Remove staff"
+        loading={removeStaffMutation.isPending}
+        error={
+          removeStaffMutation.isError ? removeStaffMutation.error.message : null
+        }
+        onConfirm={() => {
+          if (removeStaffTarget) {
+            removeStaffMutation.mutate(removeStaffTarget.uid);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(revokeInviteTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRevokeInviteTarget(null);
+          }
+        }}
+        title={`Revoke invitation for ${revokeInviteTarget?.recipientEmail ?? ''}?`}
+        description="The invitation link will no longer work."
+        confirmLabel="Revoke invitation"
+        loading={revokeInviteMutation.isPending}
+        error={
+          revokeInviteMutation.isError
+            ? revokeInviteMutation.error.message
+            : null
+        }
+        onConfirm={() => {
+          if (revokeInviteTarget) {
+            revokeInviteMutation.mutate(revokeInviteTarget.invitationId);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteRoleTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteRoleTarget(null);
+          }
+        }}
+        title={`Delete role "${deleteRoleTarget?.name ?? ''}"?`}
+        description="Custom roles that are no longer assigned can be permanently deleted."
+        confirmLabel="Delete role"
+        loading={deleteRoleMutation.isPending}
+        error={
+          deleteRoleMutation.isError ? deleteRoleMutation.error.message : null
+        }
+        onConfirm={() => {
+          if (deleteRoleTarget) {
+            deleteRoleMutation.mutate(deleteRoleTarget.roleId);
+          }
+        }}
+      />
     </div>
   );
 }

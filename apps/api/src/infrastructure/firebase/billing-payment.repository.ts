@@ -38,6 +38,7 @@ import { FirebaseService } from './firebase.service';
 import {
   IDEMPOTENCY_TTL_MS,
   isActiveIdempotencyRecord,
+  loadCustomerAndBranchIdentityMap,
   paginateFilteredFirestoreQuery,
   revalidateTenantActorInTransaction,
   toIsoString,
@@ -190,12 +191,41 @@ export class BillingPaymentRepository {
     return items;
   }
 
+  private async enrichPaymentIdentities(
+    tenantId: string,
+    items: PaymentRecord[]
+  ): Promise<PaymentRecord[]> {
+    if (items.length === 0) {
+      return items;
+    }
+    const { customers, branches } = await loadCustomerAndBranchIdentityMap(
+      this.firebase.firestore,
+      tenantId,
+      items.map((item) => item.customerId),
+      items.map((item) => item.branchId)
+    );
+    return items.map((item) => {
+      const cust = customers.get(item.customerId);
+      const branch = branches.get(item.branchId);
+      return {
+        ...item,
+        customerName: cust?.fullName ?? null,
+        customerPhone: cust?.phone ?? null,
+        branchName: branch?.name ?? null,
+      };
+    });
+  }
+
   async listPayments(params: {
     tenantId: string;
     actorScope: TenantScope;
     branchId?: string;
     customerId?: string;
     status?: PaymentStatus;
+    method?: PaymentMethod;
+    from?: string;
+    to?: string;
+    q?: string;
     limit: number;
     cursor?: string;
   }): Promise<{ items: PaymentRecord[]; nextCursor: string | null }> {
@@ -213,6 +243,144 @@ export class BillingPaymentRepository {
     }
 
     const db = this.firebase.firestore;
+    const normalizedQ = params.q?.trim().toLowerCase() ?? '';
+    const hasPaymentFieldFilter = Boolean(
+      params.method || params.from || params.to || normalizedQ.length > 0
+    );
+
+    if (hasPaymentFieldFilter) {
+      const paymentsPath = `tenants/${params.tenantId}/payments`;
+      let baseQuery: FirebaseFirestore.Query = db.collection(paymentsPath);
+      if (params.branchId) {
+        baseQuery = baseQuery.where('branchId', '==', params.branchId);
+      }
+      if (params.customerId) {
+        baseQuery = baseQuery.where('customerId', '==', params.customerId);
+      }
+      if (params.method) {
+        baseQuery = baseQuery.where('method', '==', params.method);
+      }
+      baseQuery = baseQuery.orderBy('postedAt', 'desc');
+
+      const matched: PaymentRecord[] = [];
+      let lastCursorId: string | null = params.cursor ?? null;
+      let exhausted = false;
+      const batchSize = Math.max(params.limit * 2, 40);
+      let safetyRounds = 0;
+
+      while (
+        matched.length <= params.limit &&
+        !exhausted &&
+        safetyRounds < 15
+      ) {
+        safetyRounds += 1;
+        let q = baseQuery.limit(batchSize);
+        if (lastCursorId) {
+          const cursorSnap = await db
+            .doc(`${paymentsPath}/${lastCursorId}`)
+            .get();
+          if (!cursorSnap.exists) {
+            break;
+          }
+          q = q.startAfter(cursorSnap);
+        }
+        const snap = await q.get();
+        if (snap.empty) {
+          break;
+        }
+        lastCursorId = snap.docs[snap.docs.length - 1]!.id;
+        if (snap.docs.length < batchSize) {
+          exhausted = true;
+        }
+
+        const candidates = snap.docs.filter((doc) => {
+          const data = doc.data() as Record<string, unknown>;
+          const branchId = String(data.branchId ?? '');
+          if (
+            !scopeCovers(params.actorScope, {
+              type: 'branches',
+              branchIds: [branchId],
+            })
+          ) {
+            return false;
+          }
+          const eff = String(data.effectiveDate ?? '');
+          if (params.from && eff < params.from) {
+            return false;
+          }
+          if (params.to && eff > params.to) {
+            return false;
+          }
+          return true;
+        });
+
+        if (candidates.length === 0) {
+          continue;
+        }
+
+        const projRefs = candidates.map((doc) =>
+          db.doc(`tenants/${params.tenantId}/paymentProjections/${doc.id}`)
+        );
+        const projSnaps = await db.getAll(...projRefs);
+        const hydratedBatch: PaymentRecord[] = [];
+        for (let i = 0; i < candidates.length; i += 1) {
+          const doc = candidates[i]!;
+          const projSnap = projSnaps[i];
+          if (!projSnap?.exists) {
+            continue;
+          }
+          const proj = mapPaymentProjection(
+            doc.id,
+            projSnap.data() as Record<string, unknown>
+          );
+          if (params.status && proj.status !== params.status) {
+            continue;
+          }
+          hydratedBatch.push(
+            mapPaymentWithProjection(
+              params.tenantId,
+              doc.id,
+              doc.data() as Record<string, unknown>,
+              proj
+            )
+          );
+        }
+        const enrichedBatch = await this.enrichPaymentIdentities(
+          params.tenantId,
+          hydratedBatch
+        );
+        for (const item of enrichedBatch) {
+          if (normalizedQ) {
+            const haystack = [
+              item.customerName ?? '',
+              item.customerPhone ?? '',
+              item.externalTransactionId ?? '',
+              item.notes ?? '',
+              item.paymentId,
+            ]
+              .join(' ')
+              .toLowerCase();
+            if (!haystack.includes(normalizedQ)) {
+              continue;
+            }
+          }
+          matched.push(item);
+          if (matched.length > params.limit) {
+            break;
+          }
+        }
+      }
+
+      const hasMore = matched.length > params.limit;
+      const items = hasMore ? matched.slice(0, params.limit) : matched;
+      return {
+        items,
+        nextCursor: hasMore
+          ? (items[items.length - 1]?.paymentId ?? null)
+          : null,
+      };
+    }
+
     const collectionPath = `tenants/${params.tenantId}/paymentProjections`;
     let query: FirebaseFirestore.Query = db.collection(collectionPath);
 
@@ -266,7 +434,8 @@ export class BillingPaymentRepository {
       params.tenantId,
       paged.items
     );
-    return { items, nextCursor: paged.nextCursor };
+    const enriched = await this.enrichPaymentIdentities(params.tenantId, items);
+    return { items: enriched, nextCursor: paged.nextCursor };
   }
 
   async listHistoricalReceipts(params: {
@@ -276,6 +445,9 @@ export class BillingPaymentRepository {
     customerId?: string;
     method?: PaymentMethod;
     resolutionStatus?: HistoricalReceiptResolutionStatus;
+    from?: string;
+    to?: string;
+    q?: string;
     limit: number;
     cursor?: string;
   }): Promise<{ items: HistoricalReceiptRecord[]; nextCursor: string | null }> {
@@ -417,20 +589,73 @@ export class BillingPaymentRepository {
       ) {
         return false;
       }
+      const effDate = item.effectiveDate ?? item.paidAt?.slice(0, 10) ?? '';
+      if (params.from && effDate < params.from) {
+        return false;
+      }
+      if (params.to && effDate > params.to) {
+        return false;
+      }
       return true;
     };
 
-    return paginateFilteredFirestoreQuery({
+    const normalizedQ = params.q?.trim().toLowerCase() ?? '';
+    const paged = await paginateFilteredFirestoreQuery({
       firestore: db,
       baseQuery,
       collectionPath,
-      limit: params.limit,
+      limit: normalizedQ ? Math.min(params.limit * 3, 100) : params.limit,
       cursor: params.cursor,
       mapDoc: mapReceipt,
       isAuthorized: matches,
       matchesFilter: matches,
       getItemId: (item) => item.receiptId,
     });
+
+    if (paged.items.length === 0) {
+      return paged;
+    }
+
+    const { customers, branches } = await loadCustomerAndBranchIdentityMap(
+      db,
+      params.tenantId,
+      paged.items.map((item) => item.customerId),
+      paged.items.map((item) => item.branchId)
+    );
+
+    let enriched = paged.items.map((item) => {
+      const cust = item.customerId ? customers.get(item.customerId) : undefined;
+      const branch = branches.get(item.branchId);
+      return {
+        ...item,
+        customerName: cust?.fullName ?? null,
+        customerPhone: cust?.phone ?? null,
+        branchName: branch?.name ?? null,
+      };
+    });
+
+    if (normalizedQ) {
+      enriched = enriched
+        .filter((item) => {
+          const haystack = [
+            item.customerName ?? '',
+            item.customerPhone ?? '',
+            item.legacyPaymentId,
+            item.legacyTransactionId ?? '',
+            item.legacyCustomerId,
+            item.notes ?? '',
+          ]
+            .join(' ')
+            .toLowerCase();
+          return haystack.includes(normalizedQ);
+        })
+        .slice(0, params.limit);
+    }
+
+    return {
+      items: enriched,
+      nextCursor: paged.nextCursor,
+    };
   }
 
   async getPayment(params: {

@@ -13,6 +13,7 @@ export type BranchRecord = {
   timezone: string;
   currency: string;
   locale: string;
+  defaultCountryCallingCode?: string | null;
   logoAssetPath: string | null;
   status: BranchStatus;
   createdByUid: string;

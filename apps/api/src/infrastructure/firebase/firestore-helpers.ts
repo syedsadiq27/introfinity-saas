@@ -165,10 +165,152 @@ export function mapSettings(
     timezone: typeof data.timezone === 'string' ? data.timezone : 'UTC',
     currency: typeof data.currency === 'string' ? data.currency : 'USD',
     locale: typeof data.locale === 'string' ? data.locale : 'en-US',
+    defaultCountryCallingCode:
+      typeof data.defaultCountryCallingCode === 'string' &&
+      data.defaultCountryCallingCode.trim()
+        ? data.defaultCountryCallingCode.trim()
+        : null,
     updatedByUid:
       typeof data.updatedByUid === 'string' ? data.updatedByUid : 'unknown',
     updatedAt: toIsoString(data.updatedAt),
   };
+}
+
+export async function loadUserIdentityMap(
+  db: Firestore,
+  uids: Iterable<string>
+): Promise<Map<string, { displayName: string | null; email: string | null }>> {
+  const uniqueUids = Array.from(
+    new Set(
+      Array.from(uids).filter(
+        (uid) =>
+          typeof uid === 'string' &&
+          uid.trim().length > 0 &&
+          uid !== 'system' &&
+          uid !== 'unknown' &&
+          uid !== 'migration'
+      )
+    )
+  );
+  const result = new Map<
+    string,
+    { displayName: string | null; email: string | null }
+  >();
+  if (uniqueUids.length === 0) {
+    return result;
+  }
+  const chunkSize = 200;
+  for (let i = 0; i < uniqueUids.length; i += chunkSize) {
+    const slice = uniqueUids.slice(i, i + chunkSize);
+    const refs = slice.map((uid) => db.doc(`users/${uid}`));
+    const snaps = await db.getAll(...refs);
+    for (let idx = 0; idx < slice.length; idx += 1) {
+      const uid = slice[idx]!;
+      const snap = snaps[idx];
+      if (!snap?.exists) {
+        continue;
+      }
+      const displayName =
+        typeof snap.get('displayName') === 'string' &&
+        String(snap.get('displayName')).trim()
+          ? String(snap.get('displayName')).trim()
+          : null;
+      const email =
+        typeof snap.get('email') === 'string' &&
+        String(snap.get('email')).trim()
+          ? String(snap.get('email')).trim()
+          : null;
+      result.set(uid, { displayName, email });
+    }
+  }
+  return result;
+}
+
+export async function loadCustomerAndBranchIdentityMap(
+  db: Firestore,
+  tenantId: string,
+  customerIds: Iterable<string | null | undefined>,
+  branchIds: Iterable<string | null | undefined>
+): Promise<{
+  customers: Map<string, { fullName: string | null; phone: string | null }>;
+  branches: Map<string, { name: string | null; currency: string | null }>;
+}> {
+  const uniqueCustomers = Array.from(
+    new Set(
+      Array.from(customerIds).filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0
+      )
+    )
+  );
+  const uniqueBranches = Array.from(
+    new Set(
+      Array.from(branchIds).filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0
+      )
+    )
+  );
+
+  const customers = new Map<
+    string,
+    { fullName: string | null; phone: string | null }
+  >();
+  const branches = new Map<
+    string,
+    { name: string | null; currency: string | null }
+  >();
+
+  const [customerSnaps, branchSnaps] = await Promise.all([
+    uniqueCustomers.length > 0
+      ? db.getAll(
+          ...uniqueCustomers.map((id) =>
+            db.doc(`tenants/${tenantId}/customers/${id}`)
+          )
+        )
+      : Promise.resolve([]),
+    uniqueBranches.length > 0
+      ? db.getAll(
+          ...uniqueBranches.map((id) =>
+            db.doc(`tenants/${tenantId}/branches/${id}`)
+          )
+        )
+      : Promise.resolve([]),
+  ]);
+
+  for (const snap of customerSnaps) {
+    if (snap.exists) {
+      customers.set(snap.id, {
+        fullName:
+          typeof snap.get('fullName') === 'string' &&
+          String(snap.get('fullName')).trim()
+            ? String(snap.get('fullName')).trim()
+            : null,
+        phone:
+          typeof snap.get('phone') === 'string' &&
+          String(snap.get('phone')).trim()
+            ? String(snap.get('phone')).trim()
+            : null,
+      });
+    }
+  }
+
+  for (const snap of branchSnaps) {
+    if (snap.exists) {
+      branches.set(snap.id, {
+        name:
+          typeof snap.get('name') === 'string' &&
+          String(snap.get('name')).trim()
+            ? String(snap.get('name')).trim()
+            : null,
+        currency:
+          typeof snap.get('currency') === 'string' &&
+          String(snap.get('currency')).trim()
+            ? String(snap.get('currency')).trim()
+            : null,
+      });
+    }
+  }
+
+  return { customers, branches };
 }
 
 export function mapProductEntitlementVersions(

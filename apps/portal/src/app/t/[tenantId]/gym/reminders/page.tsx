@@ -4,13 +4,17 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowRight,
   BellRing,
   CheckCircle2,
   Clock,
   MessageSquare,
   Play,
   RefreshCw,
+  RotateCcw,
+  Search,
   ShieldAlert,
+  X,
 } from 'lucide-react';
 import {
   ApiClientError,
@@ -27,10 +31,12 @@ import {
   CardTitle,
   EmptyState,
   ErrorAlert,
+  Input,
   Skeleton,
   StatCard,
   formatCalendarDate,
   formatDateTime,
+  formatStatusLabel,
 } from '@saas/ui';
 import { WhatsAppShareDialog } from '@/components/whatsapp-share-dialog';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
@@ -62,7 +68,7 @@ function formatSuppressionReason(reason: string): string {
     case 'missing_phone':
       return 'Missing phone';
     default:
-      return reason.replace(/_/g, ' ');
+      return formatStatusLabel(reason);
   }
 }
 
@@ -76,7 +82,7 @@ function deliveryStatusBadge(status: string): {
     case 'manually_confirmed':
       return { label: 'Manually confirmed', tone: 'success' };
     case 'delivered':
-      return { label: 'Delivered (local)', tone: 'success' };
+      return { label: 'Delivered (simulated)', tone: 'success' };
     case 'retrying':
       return { label: 'Retrying', tone: 'warning' };
     case 'failed':
@@ -86,7 +92,7 @@ function deliveryStatusBadge(status: string): {
     case 'suppressed_provider_disabled':
       return { label: 'Provider disabled', tone: 'neutral' };
     default:
-      return { label: status.replace(/_/g, ' '), tone: 'brand' };
+      return { label: formatStatusLabel(status), tone: 'brand' };
   }
 }
 
@@ -98,6 +104,10 @@ export default function GymRemindersPage() {
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
 
   const [includeSuppressed, setIncludeSuppressed] = React.useState(true);
+  const [searchInput, setSearchInput] = React.useState('');
+  const [selectedOffset, setSelectedOffset] = React.useState<number | 'all'>(
+    'all'
+  );
   const [dispatchNotice, setDispatchNotice] = React.useState<string | null>(
     null
   );
@@ -214,16 +224,56 @@ export default function GymRemindersPage() {
   const deliveries = deliveriesQuery.data?.data ?? [];
   const base = `/t/${tenantId}`;
 
+  const needle = searchInput.trim().toLowerCase();
+  const filteredDueItems = React.useMemo(() => {
+    if (!queue) {
+      return [];
+    }
+    return queue.dueItems.filter((item) => {
+      if (selectedOffset !== 'all' && item.offsetDays !== selectedOffset) {
+        return false;
+      }
+      if (!needle) {
+        return true;
+      }
+      return (
+        item.customerFullName.toLowerCase().includes(needle) ||
+        (item.customerPhone ?? '').toLowerCase().includes(needle) ||
+        item.planName.toLowerCase().includes(needle)
+      );
+    });
+  }, [queue, selectedOffset, needle]);
+
+  const filteredUpcomingItems = React.useMemo(() => {
+    if (!queue) {
+      return [];
+    }
+    return queue.upcomingItems.filter((item) => {
+      if (selectedOffset !== 'all' && item.offsetDays !== selectedOffset) {
+        return false;
+      }
+      if (!needle) {
+        return true;
+      }
+      return (
+        item.customerFullName.toLowerCase().includes(needle) ||
+        item.planName.toLowerCase().includes(needle)
+      );
+    });
+  }, [queue, selectedOffset, needle]);
+
+  const hasFilters = Boolean(needle) || selectedOffset !== 'all';
+
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-            Renewal Reminders & Delivery Queue
+            Renewal Reminders
           </h1>
           <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
-            Branch-timezone-aware renewal reminders with opt-out suppression,
-            cycle duplicate prevention, and manual WhatsApp sharing.
+            Follow up with members approaching renewal dates using branch-local
+            schedules and WhatsApp templates.
           </p>
         </div>
 
@@ -253,8 +303,8 @@ export default function GymRemindersPage() {
             >
               <Play className="h-3.5 w-3.5" />
               {dispatchMutation.isPending
-                ? 'Dispatching…'
-                : 'Run local auto-dispatch'}
+                ? 'Sending…'
+                : 'Run scheduled dispatch'}
             </Button>
           ) : null}
         </div>
@@ -263,12 +313,12 @@ export default function GymRemindersPage() {
       <div className="flex items-start gap-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 px-4 py-3 text-xs text-[var(--ink-secondary)]">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--brand-primary)]" />
         <span>
-          External WhatsApp Business API delivery is{' '}
+          Automated WhatsApp Business delivery is{' '}
           <strong className="text-[var(--ink-primary)]">
-            disabled pending approval
+            pending provider activation
           </strong>
-          . Staff can initiate manual WhatsApp reminders below, or test
-          automated delivery via the deterministic local adapter in{' '}
+          . Staff can send manual WhatsApp reminders below or configure reminder
+          schedules in{' '}
           <Link
             href={`${base}/settings`}
             className="font-medium text-[var(--brand-primary)] hover:underline"
@@ -323,31 +373,112 @@ export default function GymRemindersPage() {
               value={queue.summary.suppressedCount}
               hint="Renewed, canceled, archived, or opted out"
             />
-            <StatCard
-              label="Upcoming (Next 7 Days)"
-              value={queue.summary.upcomingCount}
-              hint="Scheduled eligible reminders ahead"
-            />
+            <Link
+              href={`${base}/gym/memberships?expiryWindow=7d`}
+              className="group block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+            >
+              <StatCard
+                label="Upcoming (Next 7 Days)"
+                value={queue.summary.upcomingCount}
+                hint="View expiring memberships →"
+                className="transition-colors group-hover:border-[var(--brand-primary)]/40"
+              />
+            </Link>
           </section>
 
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <BellRing className="h-4 w-4 text-[var(--brand-primary)]" />
-                Due Renewal Reminders Today
-              </CardTitle>
-              <CardDescription>
-                Evaluated in each branch timezone against configured renewal
-                intervals
-              </CardDescription>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <BellRing className="h-4 w-4 text-[var(--brand-primary)]" />
+                    Due Renewal Reminders Today
+                  </CardTitle>
+                  <CardDescription>
+                    Evaluated in each branch timezone against configured renewal
+                    intervals
+                  </CardDescription>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-56">
+                    <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                    <Input
+                      aria-label="Search reminder queue"
+                      placeholder="Filter member or plan…"
+                      value={searchInput}
+                      onChange={(e) => setSearchInput(e.target.value)}
+                      className="h-8 pl-8 pr-7 text-xs"
+                    />
+                    {searchInput ? (
+                      <button
+                        type="button"
+                        aria-label="Clear reminder search"
+                        onClick={() => setSearchInput('')}
+                        className="absolute right-2 top-2 cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="inline-flex flex-wrap rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOffset('all')}
+                      className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium ${
+                        selectedOffset === 'all'
+                          ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-2xs'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      All
+                    </button>
+                    {queue.offsetsDays.map((offset) => (
+                      <button
+                        key={offset}
+                        type="button"
+                        onClick={() => setSelectedOffset(offset)}
+                        className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium ${
+                          selectedOffset === offset
+                            ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-2xs'
+                            : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                        }`}
+                      >
+                        {formatOffsetLabel(offset)}
+                      </button>
+                    ))}
+                  </div>
+                  {hasFilters ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setSearchInput('');
+                        setSelectedOffset('all');
+                      }}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Clear
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
             </CardHeader>
             <CardContent className="p-0">
-              {queue.dueItems.length === 0 ? (
+              {filteredDueItems.length === 0 ? (
                 <div className="p-6">
                   <EmptyState
                     icon={<BellRing className="h-5 w-5" />}
-                    title="No renewal reminders due today"
-                    description="Eligible members reaching your configured reminder intervals will appear here automatically."
+                    title={
+                      hasFilters
+                        ? 'No matching reminders due today'
+                        : 'No renewal reminders due today'
+                    }
+                    description={
+                      hasFilters
+                        ? 'Try clearing your search or interval filter.'
+                        : 'Eligible members reaching your configured reminder intervals will appear here automatically.'
+                    }
                   />
                 </div>
               ) : (
@@ -359,11 +490,11 @@ export default function GymRemindersPage() {
                         <th className="px-4 py-3">Plan & Expiry</th>
                         <th className="px-4 py-3">Interval</th>
                         <th className="px-4 py-3">Status</th>
-                        <th className="px-5 py-3 text-right">Action</th>
+                        <th className="px-5 py-3 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border-hairline)]">
-                      {queue.dueItems.map((item) => (
+                      {filteredDueItems.map((item) => (
                         <tr key={item.dedupeKey}>
                           <td className="px-5 py-3.5">
                             <Link
@@ -405,30 +536,35 @@ export default function GymRemindersPage() {
                             )}
                           </td>
                           <td className="px-5 py-3.5 text-right">
-                            {item.eligible &&
-                            can('tenant:notifications:send') ? (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={() =>
-                                  setShareTarget({
-                                    customerId: item.customerId,
-                                    membershipId: item.membershipId,
-                                    planName: item.planName,
-                                    endDate: item.endDate,
-                                    timingPhrase: item.timingPhrase,
-                                    dedupeKey: item.dedupeKey,
-                                  })
-                                }
-                              >
-                                <MessageSquare className="h-3.5 w-3.5" />
-                                Send via WhatsApp
+                            <div className="inline-flex items-center gap-1.5">
+                              {item.eligible &&
+                              can('tenant:notifications:send') ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() =>
+                                    setShareTarget({
+                                      customerId: item.customerId,
+                                      membershipId: item.membershipId,
+                                      planName: item.planName,
+                                      endDate: item.endDate,
+                                      timingPhrase: item.timingPhrase,
+                                      dedupeKey: item.dedupeKey,
+                                    })
+                                  }
+                                >
+                                  <MessageSquare className="h-3.5 w-3.5" />
+                                  WhatsApp
+                                </Button>
+                              ) : null}
+                              <Button asChild size="sm" variant="ghost">
+                                <Link
+                                  href={`${base}/customers/${item.customerId}`}
+                                >
+                                  Open
+                                </Link>
                               </Button>
-                            ) : (
-                              <span className="text-xs text-[var(--ink-muted)]">
-                                —
-                              </span>
-                            )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -441,22 +577,32 @@ export default function GymRemindersPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Clock className="h-4 w-4 text-[var(--brand-primary)]" />
-                Upcoming Renewal Reminders (Next 7 Days)
-              </CardTitle>
-              <CardDescription>
-                Eligible reminders scheduled across authorized branches
-              </CardDescription>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <Clock className="h-4 w-4 text-[var(--brand-primary)]" />
+                    Upcoming Renewal Reminders (Next 7 Days)
+                  </CardTitle>
+                  <CardDescription>
+                    Eligible reminders scheduled across authorized branches
+                  </CardDescription>
+                </div>
+                <Button asChild size="sm" variant="ghost">
+                  <Link href={`${base}/gym/memberships?expiryWindow=7d`}>
+                    View all expiring
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="p-0">
-              {queue.upcomingItems.length === 0 ? (
+              {filteredUpcomingItems.length === 0 ? (
                 <p className="px-5 py-6 text-sm text-[var(--ink-muted)]">
-                  No upcoming renewal reminders scheduled in the next 7 days.
+                  No upcoming renewal reminders match the current filter.
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--border-hairline)]">
-                  {queue.upcomingItems.slice(0, 20).map((item) => (
+                  {filteredUpcomingItems.slice(0, 20).map((item) => (
                     <div
                       key={item.dedupeKey}
                       className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm"
@@ -494,11 +640,11 @@ export default function GymRemindersPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">
-              Recent Delivery History & Failure Visibility
+              Recent Delivery History & Status
             </CardTitle>
             <CardDescription>
-              Distinguishes manual WhatsApp opens from manually confirmed shares
-              and local automated deliveries
+              Tracks manual WhatsApp shares, confirmations, and scheduled
+              deliveries
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0">
@@ -539,7 +685,7 @@ export default function GymRemindersPage() {
                               {d.customerFullName ?? d.customerId}
                             </Link>
                             <p className="text-[var(--ink-muted)]">
-                              {d.templateKey.replace(/_/g, ' ')} (v
+                              {formatStatusLabel(d.templateKey)} (v
                               {d.templateVersion})
                             </p>
                             {d.lastErrorMessage ? (
@@ -548,8 +694,8 @@ export default function GymRemindersPage() {
                               </p>
                             ) : null}
                           </td>
-                          <td className="px-4 py-3 text-xs capitalize text-[var(--ink-secondary)]">
-                            {d.mode.replace(/_/g, ' ')}
+                          <td className="px-4 py-3 text-xs text-[var(--ink-secondary)]">
+                            {formatStatusLabel(d.mode)}
                           </td>
                           <td className="px-4 py-3 text-xs">
                             <Badge tone={badge.tone}>{badge.label}</Badge>

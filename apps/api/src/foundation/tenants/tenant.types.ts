@@ -52,6 +52,7 @@ export type TenantRecord = {
   createdByUid: string;
   createdAt: string;
   updatedAt: string;
+  subscription?: TenantSubscriptionRecord | null;
 };
 
 export type TenantSettingsRecord = {
@@ -61,6 +62,7 @@ export type TenantSettingsRecord = {
   timezone: string;
   currency: string;
   locale: string;
+  defaultCountryCallingCode?: string | null;
   updatedByUid: string;
   updatedAt: string;
 };
@@ -94,6 +96,8 @@ export type TenantMembershipRecord = {
   status: 'active' | 'suspended' | 'removed';
   scope: TenantScope;
   invitedByUid: string | null;
+  displayName?: string | null;
+  email?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -113,10 +117,13 @@ export type OwnerInvitationSummary = {
 export type AuditLogRecord = {
   eventId: string;
   actorUid: string;
+  actorDisplayName?: string | null;
+  actorEmail?: string | null;
   action: string;
   targetType: string;
   targetId: string;
   tenantId: string | null;
+  tenantName?: string | null;
   requestId: string;
   metadata: Record<string, string | number | boolean | null>;
   createdAt: string;

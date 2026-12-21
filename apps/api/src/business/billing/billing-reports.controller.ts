@@ -39,7 +39,7 @@ export class BillingReportsController {
   ) {}
 
   @Get('reports/financial')
-  @RequireTenantPermission('tenant:payments:read')
+  @RequireTenantPermission('tenant:reports:read')
   @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiZodQuery(financialReportQuerySchema)
   @ApiOperation({

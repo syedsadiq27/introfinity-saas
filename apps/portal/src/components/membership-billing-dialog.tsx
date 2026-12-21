@@ -14,7 +14,6 @@ import {
   CreditCard,
   Dumbbell,
   Loader2,
-  Search,
   Sparkles,
   Wallet,
 } from 'lucide-react';
@@ -37,7 +36,12 @@ import {
   formatMinorToMajorInput,
   parseMajorToMinor,
 } from '@saas/ui';
+import {
+  CustomerCombobox,
+  type CustomerComboboxOption,
+} from '@/components/customer-combobox';
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key';
+import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
@@ -83,16 +87,21 @@ export function MembershipBillingDialog({
 }: MembershipBillingDialogProps) {
   const { apiClient } = useAuth();
   const { tenantId, selectedBranchId } = useTenantWorkspace();
+  const { authorizedBranches } = useTenantPermissions();
   const queryClient = useQueryClient();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
   const { resolveKey, resetKey } = useIdempotencyKey();
 
+  const branchNameById = React.useMemo(
+    () => new Map(authorizedBranches.map((b) => [b.branchId, b.name])),
+    [authorizedBranches]
+  );
+
   const [customerId, setCustomerId] = React.useState(
     preselectedCustomerId ?? membership?.customerId ?? ''
   );
-  const [customerSearch, setCustomerSearch] = React.useState('');
-  const [debouncedCustomerSearch, setDebouncedCustomerSearch] =
-    React.useState('');
+  const [selectedCustomer, setSelectedCustomer] =
+    React.useState<CustomerComboboxOption | null>(null);
   const [planId, setPlanId] = React.useState(membership?.planId ?? '');
   const [startDate, setStartDate] = React.useState('');
   const [renewalMode, setRenewalMode] = React.useState<
@@ -116,38 +125,6 @@ export function MembershipBillingDialog({
     null
   );
 
-  React.useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedCustomerSearch(customerSearch.trim());
-    }, 220);
-    return () => window.clearTimeout(timer);
-  }, [customerSearch]);
-
-  const customersQuery = useQuery({
-    queryKey: keys.customers({
-      branchId: selectedBranchId ?? undefined,
-      status: 'active',
-      q: debouncedCustomerSearch || undefined,
-      limit: 50,
-    }),
-    enabled: open && mode === 'enroll' && !preselectedCustomerId,
-    placeholderData: keepPreviousData,
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/customers', {
-          params: {
-            path: { tenantId },
-            query: {
-              branchId: selectedBranchId ?? undefined,
-              status: 'active',
-              q: debouncedCustomerSearch || undefined,
-              limit: 50,
-            },
-          },
-        })
-      ),
-  });
-
   const plansQuery = useQuery({
     queryKey: keys.gymPlans({ status: 'active', limit: 100 }),
     enabled: open,
@@ -162,18 +139,24 @@ export function MembershipBillingDialog({
       ),
   });
 
-  const customers = customersQuery.data?.data ?? [];
-  const plans = plansQuery.data?.data ?? [];
+  const activeCustomerBranchId =
+    selectedCustomer?.branchId ?? membership?.branchId ?? selectedBranchId;
+  const allPlans = plansQuery.data?.data ?? [];
+  const plans = React.useMemo(() => {
+    if (!activeCustomerBranchId) {
+      return allPlans;
+    }
+    const matching = allPlans.filter(
+      (p) => !p.branchId || p.branchId === activeCustomerBranchId
+    );
+    return matching.length > 0 ? matching : allPlans;
+  }, [allPlans, activeCustomerBranchId]);
   const selectedPlan = React.useMemo(
     () => plans.find((p) => p.planId === planId) ?? null,
     [plans, planId]
   );
-  const selectedCustomerName = React.useMemo(() => {
-    if (preselectedCustomerName) {
-      return preselectedCustomerName;
-    }
-    return customers.find((c) => c.customerId === customerId)?.fullName ?? null;
-  }, [preselectedCustomerName, customers, customerId]);
+  const selectedCustomerName =
+    preselectedCustomerName ?? selectedCustomer?.fullName ?? null;
 
   React.useEffect(() => {
     if (!open) {
@@ -182,8 +165,7 @@ export function MembershipBillingDialog({
     resetKey();
     setValidationError(null);
     setCustomerId(preselectedCustomerId ?? membership?.customerId ?? '');
-    setCustomerSearch('');
-    setDebouncedCustomerSearch('');
+    setSelectedCustomer(null);
     setPlanId(membership?.planId ?? '');
     setStartDate('');
     setRenewalMode('extend');
@@ -518,31 +500,20 @@ export function MembershipBillingDialog({
           <div className="grid gap-6 lg:grid-cols-12">
             <div className="space-y-5 lg:col-span-7">
               {mode === 'enroll' && !preselectedCustomerId ? (
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <Label htmlFor="enroll-customer">Member</Label>
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                    <Input
-                      aria-label="Search member"
-                      value={customerSearch}
-                      onChange={(e) => setCustomerSearch(e.target.value)}
-                      placeholder="Search member by name, phone, or email…"
-                      className="h-8 pl-8 text-xs"
-                    />
-                  </div>
-                  <Select
+                  <CustomerCombobox
                     id="enroll-customer"
+                    ariaLabel="Select member to enroll"
+                    tenantId={tenantId}
                     value={customerId}
-                    onChange={(e) => setCustomerId(e.target.value)}
-                    required
-                  >
-                    <option value="">Select a member…</option>
-                    {customers.map((c) => (
-                      <option key={c.customerId} value={c.customerId}>
-                        {c.fullName} {c.phone ? `· ${c.phone}` : ''}
-                      </option>
-                    ))}
-                  </Select>
+                    branchId={selectedBranchId}
+                    status="active"
+                    onChange={(nextId, option) => {
+                      setCustomerId(nextId);
+                      setSelectedCustomer(option ?? null);
+                    }}
+                  />
                 </div>
               ) : null}
 
@@ -557,8 +528,12 @@ export function MembershipBillingDialog({
                   <option value="">Choose a plan…</option>
                   {plans.map((p) => (
                     <option key={p.planId} value={p.planId}>
-                      {p.name} — {formatMinorCurrency(p.priceMinor, p.currency)}{' '}
-                      / {p.durationMonths}{' '}
+                      {p.name}
+                      {p.branchId && branchNameById.get(p.branchId)
+                        ? ` (${branchNameById.get(p.branchId)})`
+                        : ''}{' '}
+                      — {formatMinorCurrency(p.priceMinor, p.currency)} /{' '}
+                      {p.durationMonths}{' '}
                       {p.durationMonths === 1 ? 'month' : 'months'}
                     </option>
                   ))}

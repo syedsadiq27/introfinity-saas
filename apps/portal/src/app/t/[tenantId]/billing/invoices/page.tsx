@@ -3,13 +3,22 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  MessageSquare,
   Plus,
+  RotateCcw,
+  Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   ApiClientError,
@@ -31,15 +40,27 @@ import {
   Textarea,
   formatCalendarDate,
   formatMinorCurrency,
+  formatStatusLabel,
   parseMajorToMinor,
 } from '@saas/ui';
+import {
+  CustomerCombobox,
+  type CustomerComboboxOption,
+} from '@/components/customer-combobox';
+import { PdfDownloadButton } from '@/components/pdf-download-button';
+import { WhatsAppShareDialog } from '@/components/whatsapp-share-dialog';
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
 type InvoiceStatusFilter =
-  'all' | 'issued' | 'partially_paid' | 'paid' | 'void';
+  | 'all'
+  | 'open'
+  | 'issued'
+  | 'partially_paid'
+  | 'paid'
+  | 'void';
 
 type DraftLineItem = {
   id: string;
@@ -49,24 +70,57 @@ type DraftLineItem = {
   taxRatePercent: string;
 };
 
+function parseInvoiceStatus(raw: string | null): InvoiceStatusFilter {
+  if (
+    raw === 'open' ||
+    raw === 'issued' ||
+    raw === 'partially_paid' ||
+    raw === 'paid' ||
+    raw === 'void'
+  ) {
+    return raw;
+  }
+  return 'all';
+}
+
 export default function BillingInvoicesPage() {
   const { apiClient } = useAuth();
   const { tenantId, selectedBranchId } = useTenantWorkspace();
-  const { can } = useTenantPermissions();
+  const { can, authorizedBranches } = useTenantPermissions();
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
   const idem = useIdempotencyKey();
 
-  const initialCustomerId = searchParams.get('customerId') ?? '';
-  const [statusFilter, setStatusFilter] =
-    React.useState<InvoiceStatusFilter>('all');
-  const [customerFilter, setCustomerFilter] = React.useState(initialCustomerId);
+  const [statusFilter, setStatusFilter] = React.useState<InvoiceStatusFilter>(
+    () => parseInvoiceStatus(searchParams.get('status'))
+  );
+  const [customerFilter, setCustomerFilter] = React.useState(
+    () => searchParams.get('customerId') ?? ''
+  );
+  const [searchInput, setSearchInput] = React.useState(
+    () => searchParams.get('q') ?? ''
+  );
+  const [appliedSearch, setAppliedSearch] = React.useState(
+    () => (searchParams.get('q') ?? '').trim()
+  );
+  const [fromDate, setFromDate] = React.useState(
+    () => searchParams.get('from') ?? ''
+  );
+  const [toDate, setToDate] = React.useState(
+    () => searchParams.get('to') ?? ''
+  );
   const [cursorStack, setCursorStack] = React.useState<string[]>([]);
   const [createOpen, setCreateOpen] = React.useState(false);
+  const [waInvoiceTarget, setWaInvoiceTarget] = React.useState<{
+    customerId: string;
+    invoiceId: string;
+  } | null>(null);
 
-  const [customerId, setCustomerId] = React.useState(initialCustomerId);
+  const [customerId, setCustomerId] = React.useState('');
+  const [selectedCustomerOpt, setSelectedCustomerOpt] =
+    React.useState<CustomerComboboxOption | null>(null);
   const [invoicePrefix, setInvoicePrefix] = React.useState('');
   const [dueDate, setDueDate] = React.useState('');
   const [notes, setNotes] = React.useState('');
@@ -83,46 +137,60 @@ export default function BillingInvoicesPage() {
     },
   ]);
 
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setAppliedSearch(searchInput.trim());
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams();
+    if (statusFilter !== 'all') {
+      params.set('status', statusFilter);
+    }
+    if (customerFilter) {
+      params.set('customerId', customerFilter);
+    }
+    if (appliedSearch) {
+      params.set('q', appliedSearch);
+    }
+    if (fromDate) {
+      params.set('from', fromDate);
+    }
+    if (toDate) {
+      params.set('to', toDate);
+    }
+    const qs = params.toString();
+    router.replace(
+      qs
+        ? `/t/${tenantId}/billing/invoices?${qs}`
+        : `/t/${tenantId}/billing/invoices`,
+      { scroll: false }
+    );
+  }, [
+    statusFilter,
+    customerFilter,
+    appliedSearch,
+    fromDate,
+    toDate,
+    router,
+    tenantId,
+  ]);
+
   const currentCursor =
     cursorStack.length > 0 ? cursorStack[cursorStack.length - 1] : undefined;
 
   React.useEffect(() => {
     setCursorStack([]);
-  }, [selectedBranchId, statusFilter, customerFilter]);
-
-  const branchesQuery = useQuery({
-    queryKey: keys.branches({ status: 'active' }),
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/branches', {
-          params: {
-            path: { tenantId },
-            query: { status: 'active', limit: 50 },
-          },
-        })
-      ),
-  });
-
-  const customersQuery = useQuery({
-    queryKey: keys.customers({
-      branchId: selectedBranchId ?? undefined,
-      status: 'active',
-      limit: 100,
-    }),
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/customers', {
-          params: {
-            path: { tenantId },
-            query: {
-              branchId: selectedBranchId ?? undefined,
-              status: 'active',
-              limit: 100,
-            },
-          },
-        })
-      ),
-  });
+  }, [
+    selectedBranchId,
+    statusFilter,
+    customerFilter,
+    appliedSearch,
+    fromDate,
+    toDate,
+  ]);
 
   const invoicesSummaryQuery = useQuery({
     queryKey: keys.invoicesSummary({
@@ -144,9 +212,13 @@ export default function BillingInvoicesPage() {
       branchId: selectedBranchId ?? undefined,
       status: statusFilter === 'all' ? undefined : statusFilter,
       customerId: customerFilter || undefined,
+      q: appliedSearch || undefined,
+      from: fromDate || undefined,
+      to: toDate || undefined,
       cursor: currentCursor,
       limit: 20,
     }),
+    placeholderData: keepPreviousData,
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/billing/invoices', {
@@ -156,6 +228,9 @@ export default function BillingInvoicesPage() {
               branchId: selectedBranchId ?? undefined,
               status: statusFilter === 'all' ? undefined : statusFilter,
               customerId: customerFilter || undefined,
+              q: appliedSearch || undefined,
+              from: fromDate || undefined,
+              to: toDate || undefined,
               cursor: currentCursor,
               limit: 20,
             },
@@ -164,23 +239,16 @@ export default function BillingInvoicesPage() {
       ),
   });
 
-  const branches = branchesQuery.data?.data ?? [];
   const branchMap = React.useMemo(
-    () => new Map(branches.map((b) => [b.branchId, b])),
-    [branches]
+    () => new Map(authorizedBranches.map((b) => [b.branchId, b])),
+    [authorizedBranches]
   );
-  const customers = customersQuery.data?.data ?? [];
-  const selectedCustomer = customers.find((c) => c.customerId === customerId);
-  const selectedBranch = selectedCustomer
-    ? branchMap.get(selectedCustomer.branchId)
-    : undefined;
+  const selectedBranch = selectedCustomerOpt
+    ? branchMap.get(selectedCustomerOpt.branchId)
+    : selectedBranchId
+      ? branchMap.get(selectedBranchId)
+      : undefined;
   const selectedCurrency = selectedBranch?.currency ?? 'USD';
-
-  React.useEffect(() => {
-    if (selectedBranch?.code) {
-      setInvoicePrefix(selectedBranch.code.toUpperCase().slice(0, 12));
-    }
-  }, [selectedBranch?.code]);
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -259,17 +327,38 @@ export default function BillingInvoicesPage() {
   const invoices = invoicesQuery.data?.data ?? [];
   const nextCursor = invoicesQuery.data?.page.nextCursor ?? null;
   const base = `/t/${tenantId}`;
+  const summary = invoicesSummaryQuery.data?.summary;
+
+  const hasFilters =
+    statusFilter !== 'all' ||
+    Boolean(customerFilter) ||
+    Boolean(appliedSearch) ||
+    Boolean(fromDate) ||
+    Boolean(toDate);
+
+  const statusTabs: Array<{
+    id: InvoiceStatusFilter;
+    label: string;
+    count?: number;
+  }> = [
+    { id: 'all', label: 'All', count: summary?.totalInvoiceCount },
+    { id: 'open', label: 'Open Dues', count: summary?.openInvoiceCount },
+    { id: 'issued', label: 'Issued' },
+    { id: 'partially_paid', label: 'Partially Paid' },
+    { id: 'paid', label: 'Paid', count: summary?.paidInvoiceCount },
+    { id: 'void', label: 'Void' },
+  ];
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
             Invoices
           </h1>
           <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
-            Immutable invoices, receivables, and direct access to payment
-            collection and credit adjustments.
+            Track open receivables, issue manual invoices, collect payments, and
+            share PDF invoices.
           </p>
         </div>
         {can('tenant:invoices:write') ? (
@@ -278,7 +367,8 @@ export default function BillingInvoicesPage() {
             onClick={() => {
               idem.resetKey();
               createMutation.reset();
-              setCustomerId(customerFilter || customers[0]?.customerId || '');
+              setCustomerId(customerFilter || '');
+              setSelectedCustomerOpt(null);
               setDueDate('');
               setNotes('');
               setLineItems([
@@ -299,41 +389,107 @@ export default function BillingInvoicesPage() {
         ) : null}
       </div>
 
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 py-3">
-          <div className="inline-flex flex-wrap rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5">
-            {(['all', 'issued', 'partially_paid', 'paid', 'void'] as const).map(
-              (tab) => (
+      <Card className="min-w-0 overflow-hidden">
+        <div className="space-y-3 border-b border-[var(--border-hairline)] px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex flex-wrap rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5">
+              {statusTabs.map((tab) => (
                 <button
-                  key={tab}
+                  key={tab.id}
                   type="button"
-                  onClick={() => setStatusFilter(tab)}
-                  className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium capitalize transition-colors ${
-                    statusFilter === tab
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                    statusFilter === tab.id
                       ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-2xs'
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
-                  {tab.replace('_', ' ')}
+                  {tab.label}
+                  {typeof tab.count === 'number' ? (
+                    <span className="ml-1.5 tabular-nums text-[var(--ink-muted)]">
+                      {tab.count}
+                    </span>
+                  ) : null}
                 </button>
-              )
-            )}
+              ))}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Select
-              aria-label="Filter by customer"
-              value={customerFilter}
-              onChange={(e) => setCustomerFilter(e.target.value)}
-              className="h-8 w-52 text-xs"
-            >
-              <option value="">All customers</option>
-              {customers.map((c) => (
-                <option key={c.customerId} value={c.customerId}>
-                  {c.fullName}
-                </option>
-              ))}
-            </Select>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-12">
+            <div className="relative lg:col-span-3">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[var(--ink-muted)]" />
+              <Input
+                aria-label="Search invoices by number or member"
+                placeholder="Invoice # or member name…"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                className="h-9 pl-8 pr-7 text-xs"
+              />
+              {searchInput ? (
+                <button
+                  type="button"
+                  aria-label="Clear invoice search"
+                  onClick={() => {
+                    setSearchInput('');
+                    setAppliedSearch('');
+                  }}
+                  className="absolute right-2 top-2.5 cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+
+            <div className="lg:col-span-4">
+              <CustomerCombobox
+                ariaLabel="Filter invoices by member"
+                tenantId={tenantId}
+                branchId={selectedBranchId}
+                value={customerFilter}
+                onChange={(nextId) => setCustomerFilter(nextId)}
+                placeholder="Filter by member…"
+                allowClear
+              />
+            </div>
+
+            <div className="flex items-center gap-2 lg:col-span-4">
+              <Input
+                aria-label="From date"
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="h-9 text-xs"
+              />
+              <span className="text-xs text-[var(--ink-muted)]">to</span>
+              <Input
+                aria-label="To date"
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="h-9 text-xs"
+              />
+            </div>
+
+            <div className="flex items-center justify-end lg:col-span-1">
+              {hasFilters ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setStatusFilter('all');
+                    setCustomerFilter('');
+                    setSearchInput('');
+                    setAppliedSearch('');
+                    setFromDate('');
+                    setToDate('');
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Clear
+                </Button>
+              ) : null}
+            </div>
           </div>
         </div>
 
@@ -360,48 +516,45 @@ export default function BillingInvoicesPage() {
             <EmptyState
               icon={<FileText className="h-5 w-5" />}
               title="No invoices found"
-              description="Invoices created via membership enrollment or manual billing will appear here."
+              description={
+                hasFilters
+                  ? 'No invoices match your active filters.'
+                  : 'Invoices created via membership enrollment or manual billing will appear here.'
+              }
             />
           </div>
         ) : (
           <>
-            {invoicesSummaryQuery.data?.summary &&
-            invoicesSummaryQuery.data.summary.totalInvoiceCount > 0 ? (
+            {summary && summary.totalInvoiceCount > 0 ? (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/50 px-4 py-2.5 text-xs text-[var(--ink-muted)]">
                 <div className="flex flex-wrap items-center gap-3 tabular-nums">
                   <span>
                     <strong className="text-[var(--ink-primary)]">
-                      {invoicesSummaryQuery.data.summary.openInvoiceCount}
+                      {summary.openInvoiceCount}
                     </strong>{' '}
                     open
                   </span>
                   <span>
                     <strong className="text-[var(--ink-primary)]">
-                      {invoicesSummaryQuery.data.summary.paidInvoiceCount}
+                      {summary.paidInvoiceCount}
                     </strong>{' '}
                     paid
                   </span>
                   <span>
                     <strong className="text-[var(--ink-primary)]">
-                      {invoicesSummaryQuery.data.summary.totalInvoiceCount}
+                      {summary.totalInvoiceCount}
                     </strong>{' '}
                     total
                   </span>
                 </div>
-                {invoicesSummaryQuery.data.summary.openReceivablesByCurrency
-                  .length > 0 ? (
+                {summary.openReceivablesByCurrency.length > 0 ? (
                   <div className="flex flex-wrap items-center gap-2 font-medium tabular-nums text-amber-800">
                     <span>Open receivables:</span>
-                    {invoicesSummaryQuery.data.summary.openReceivablesByCurrency.map(
-                      (entry) => (
-                        <span key={entry.currency}>
-                          {formatMinorCurrency(
-                            entry.amountMinor,
-                            entry.currency
-                          )}
-                        </span>
-                      )
-                    )}
+                    {summary.openReceivablesByCurrency.map((entry) => (
+                      <span key={entry.currency}>
+                        {formatMinorCurrency(entry.amountMinor, entry.currency)}
+                      </span>
+                    ))}
                   </div>
                 ) : null}
               </div>
@@ -412,7 +565,7 @@ export default function BillingInvoicesPage() {
                 <thead>
                   <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
                     <th className="px-5 py-3">Invoice #</th>
-                    <th className="px-4 py-3">Customer</th>
+                    <th className="px-4 py-3">Member</th>
                     <th className="px-4 py-3">Date</th>
                     <th className="px-4 py-3 text-right">Total</th>
                     <th className="px-4 py-3 text-right">Balance Due</th>
@@ -426,7 +579,7 @@ export default function BillingInvoicesPage() {
                       key={inv.invoiceId}
                       className="transition-colors hover:bg-[var(--surface-canvas)]/60"
                     >
-                      <td className="px-5 py-3.5 font-mono text-xs font-medium">
+                      <td className="whitespace-nowrap px-5 py-3.5 font-mono text-xs font-medium">
                         <Link
                           href={`${base}/billing/invoices/${inv.invoiceId}`}
                           className="text-[var(--ink-primary)] hover:text-[var(--brand-primary)] hover:underline"
@@ -445,13 +598,13 @@ export default function BillingInvoicesPage() {
                           {branchMap.get(inv.branchId)?.name ?? inv.branchId}
                         </p>
                       </td>
-                      <td className="px-4 py-3.5 text-xs text-[var(--ink-muted)]">
+                      <td className="whitespace-nowrap px-4 py-3.5 text-xs text-[var(--ink-muted)]">
                         {formatCalendarDate(inv.effectiveDate)}
                       </td>
-                      <td className="px-4 py-3.5 text-right text-xs font-medium tabular-nums">
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right text-xs font-medium tabular-nums">
                         {formatMinorCurrency(inv.totalMinor, inv.currency)}
                       </td>
-                      <td className="px-4 py-3.5 text-right text-xs font-medium tabular-nums">
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right text-xs font-medium tabular-nums">
                         <span
                           className={
                             inv.balanceDueMinor > 0
@@ -465,8 +618,9 @@ export default function BillingInvoicesPage() {
                           )}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="whitespace-nowrap px-4 py-3.5">
                         <Badge
+                          className="whitespace-nowrap"
                           tone={
                             inv.status === 'paid'
                               ? 'success'
@@ -475,19 +629,47 @@ export default function BillingInvoicesPage() {
                                 : 'warning'
                           }
                         >
-                          {inv.status.replace('_', ' ')}
+                          {formatStatusLabel(inv.status)}
                         </Badge>
                       </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <Button asChild variant="secondary" size="sm">
-                          <Link
-                            href={`${base}/billing/invoices/${inv.invoiceId}`}
-                          >
-                            {inv.balanceDueMinor > 0 && inv.status !== 'void'
-                              ? 'Collect'
-                              : 'View'}
-                          </Link>
-                        </Button>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <PdfDownloadButton
+                            tenantId={tenantId}
+                            target={{
+                              kind: 'invoice',
+                              invoiceId: inv.invoiceId,
+                            }}
+                            label="PDF"
+                            mode="download"
+                            variant="ghost"
+                            size="sm"
+                          />
+                          {can('tenant:notifications:send') ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() =>
+                                setWaInvoiceTarget({
+                                  customerId: inv.customerId,
+                                  invoiceId: inv.invoiceId,
+                                })
+                              }
+                            >
+                              <MessageSquare className="h-3.5 w-3.5" />
+                            </Button>
+                          ) : null}
+                          <Button asChild variant="secondary" size="sm">
+                            <Link
+                              href={`${base}/billing/invoices/${inv.invoiceId}`}
+                            >
+                              {inv.balanceDueMinor > 0 && inv.status !== 'void'
+                                ? 'Collect'
+                                : 'View'}
+                            </Link>
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -521,9 +703,9 @@ export default function BillingInvoicesPage() {
                             ? 'neutral'
                             : 'warning'
                       }
-                      className="shrink-0"
+                      className="shrink-0 whitespace-nowrap"
                     >
-                      {inv.status.replace('_', ' ')}
+                      {formatStatusLabel(inv.status)}
                     </Badge>
                   </div>
 
@@ -548,7 +730,15 @@ export default function BillingInvoicesPage() {
                     </div>
                   </div>
 
-                  <div className="flex justify-end">
+                  <div className="flex items-center justify-end gap-1.5">
+                    <PdfDownloadButton
+                      tenantId={tenantId}
+                      target={{ kind: 'invoice', invoiceId: inv.invoiceId }}
+                      label="PDF"
+                      mode="download"
+                      variant="ghost"
+                      size="sm"
+                    />
                     <Button asChild variant="secondary" size="sm">
                       <Link href={`${base}/billing/invoices/${inv.invoiceId}`}>
                         {inv.balanceDueMinor > 0 && inv.status !== 'void'
@@ -562,7 +752,10 @@ export default function BillingInvoicesPage() {
             </div>
 
             <div className="flex items-center justify-between border-t border-[var(--border-hairline)] px-5 py-3 text-xs text-[var(--ink-muted)]">
-              <span>Showing {invoices.length} invoices</span>
+              <span>
+                Page {cursorStack.length + 1} · Showing {invoices.length}{' '}
+                invoices
+              </span>
               <div className="flex items-center gap-2">
                 <Button
                   variant="secondary"
@@ -595,8 +788,8 @@ export default function BillingInvoicesPage() {
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent
           title="Issue Manual Invoice"
-          description="All tax, subtotal, and total calculations are computed authoritatively by the billing ledger backend."
-          className="max-w-xl max-h-[90vh] overflow-y-auto"
+          description="Totals and taxes are calculated automatically on the server."
+          className="max-h-[90vh] max-w-xl overflow-y-auto"
         >
           <form
             onSubmit={(e) => {
@@ -618,20 +811,19 @@ export default function BillingInvoicesPage() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="inv-customer">Customer</Label>
-                <Select
+                <Label htmlFor="inv-customer">Member</Label>
+                <CustomerCombobox
                   id="inv-customer"
+                  ariaLabel="Select member for invoice"
+                  tenantId={tenantId}
+                  branchId={selectedBranchId}
+                  status="active"
                   value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
-                  required
-                >
-                  <option value="">Select customer…</option>
-                  {customers.map((c) => (
-                    <option key={c.customerId} value={c.customerId}>
-                      {c.fullName}
-                    </option>
-                  ))}
-                </Select>
+                  onChange={(nextId, opt) => {
+                    setCustomerId(nextId);
+                    setSelectedCustomerOpt(opt ?? null);
+                  }}
+                />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="inv-due-date">Due Date (optional)</Label>
@@ -828,6 +1020,24 @@ export default function BillingInvoicesPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <WhatsAppShareDialog
+        open={Boolean(waInvoiceTarget)}
+        onOpenChange={(next) => {
+          if (!next) {
+            setWaInvoiceTarget(null);
+          }
+        }}
+        tenantId={tenantId}
+        customerId={waInvoiceTarget?.customerId ?? ''}
+        templateKey="invoice_summary"
+        contextKind="invoice"
+        contextId={waInvoiceTarget?.invoiceId}
+        includeDocumentShare
+        documentKind="invoice"
+        documentId={waInvoiceTarget?.invoiceId}
+        title="Share Invoice via WhatsApp"
+      />
     </div>
   );
 }

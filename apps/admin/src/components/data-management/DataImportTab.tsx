@@ -607,6 +607,7 @@ export function DataImportTab({
             <input
               ref={fileInputRef}
               id="platform-import-file-input"
+              aria-label="Upload CSV or Excel import file"
               type="file"
               accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               onChange={(e) => {

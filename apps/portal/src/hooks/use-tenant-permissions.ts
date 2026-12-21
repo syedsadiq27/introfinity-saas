@@ -44,6 +44,21 @@ export function useTenantPermissions() {
     [can]
   );
 
+  const getDefaultCallingCode = React.useCallback(
+    (branchId?: string | null): string => {
+      if (branchId) {
+        const branch = contextQuery.data?.authorizedBranches.find(
+          (b) => b.branchId === branchId
+        );
+        if (branch?.defaultCountryCallingCode) {
+          return branch.defaultCountryCallingCode;
+        }
+      }
+      return contextQuery.data?.tenant.defaultCountryCallingCode ?? '';
+    },
+    [contextQuery.data]
+  );
+
   return {
     contextQuery,
     tenant: contextQuery.data?.tenant ?? null,
@@ -54,6 +69,7 @@ export function useTenantPermissions() {
     isOwner: contextQuery.data?.membership.isOwner ?? false,
     scope: contextQuery.data?.membership.scope ?? null,
     isResolved: Boolean(contextQuery.data),
+    getDefaultCallingCode,
     can,
     canAny,
   };

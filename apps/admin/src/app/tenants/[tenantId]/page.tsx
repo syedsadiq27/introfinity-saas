@@ -489,7 +489,7 @@ function TenantDetailContent() {
             ) : null}
 
             {canLifecycle ? (
-              <>
+              <div className="flex flex-wrap items-center gap-2 border-l border-[var(--border-hairline)] pl-3">
                 {tenant.status === 'active' ? (
                   <Button
                     variant="secondary"
@@ -552,7 +552,7 @@ function TenantDetailContent() {
                     Archive
                   </Button>
                 ) : null}
-              </>
+              </div>
             ) : null}
           </div>
         </div>

@@ -80,7 +80,11 @@ function mapTenantInquiry(
   branchNames: Map<string, string>
 ): TenantInquiryRecord {
   const source: TenantInquirySource =
-    data.source === 'walk_in' || data.source === 'phone'
+    data.source === 'walk_in' ||
+    data.source === 'phone' ||
+    data.source === 'whatsapp' ||
+    data.source === 'instagram' ||
+    data.source === 'referral'
       ? data.source
       : 'website';
   const status: TenantInquiryStatus =
@@ -491,7 +495,7 @@ export class TenantInquiryRepository {
     actorScope: TenantScope;
     requestId: string;
     input: {
-      source: 'walk_in' | 'phone';
+      source: 'walk_in' | 'phone' | 'whatsapp' | 'instagram' | 'referral';
       branchId: string | null;
       fullName: string;
       phone: string;

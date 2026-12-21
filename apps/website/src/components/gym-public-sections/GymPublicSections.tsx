@@ -36,15 +36,35 @@ export function GymPublicSections({
   }, [gymData.facilities, gymData.services]);
 
   const plans = gymData.plans ?? [];
-  const featuredPlanId = React.useMemo(() => {
-    if (plans.length < 2) {
-      return plans[0]?.planId ?? null;
+  const planBranchNames = React.useMemo(() => {
+    const names = new Set<string>();
+    for (const plan of plans) {
+      if (plan.branchName) {
+        names.add(plan.branchName);
+      }
     }
-    const sorted = [...plans].sort(
+    return Array.from(names);
+  }, [plans]);
+  const [selectedBranchFilter, setSelectedBranchFilter] =
+    React.useState<string>('all');
+  const visiblePlans = React.useMemo(() => {
+    if (selectedBranchFilter === 'all') {
+      return plans;
+    }
+    return plans.filter(
+      (p) => !p.branchName || p.branchName === selectedBranchFilter
+    );
+  }, [plans, selectedBranchFilter]);
+
+  const featuredPlanId = React.useMemo(() => {
+    if (visiblePlans.length < 2) {
+      return visiblePlans[0]?.planId ?? null;
+    }
+    const sorted = [...visiblePlans].sort(
       (a, b) => b.durationMonths - a.durationMonths
     );
     return sorted[0]?.planId ?? null;
-  }, [plans]);
+  }, [visiblePlans]);
 
   return (
     <>
@@ -204,8 +224,56 @@ export function GymPublicSections({
               </p>
             </div>
 
-            <div className="mt-14 grid gap-6 lg:grid-cols-3">
-              {plans.map((plan: PublicGymPlan, idx: number) => {
+            {planBranchNames.length > 1 ? (
+              <div
+                role="tablist"
+                aria-label="Filter membership plans by branch"
+                className="mt-8 flex flex-wrap gap-2"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedBranchFilter === 'all'}
+                  onClick={() => setSelectedBranchFilter('all')}
+                  className={`cursor-pointer rounded-full px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors ${
+                    selectedBranchFilter === 'all'
+                      ? ''
+                      : 'border border-white/15 bg-white/5 text-white/80 hover:border-white/40 hover:text-white'
+                  }`}
+                  style={
+                    selectedBranchFilter === 'all'
+                      ? { backgroundColor: accentColor, color: accentInk }
+                      : undefined
+                  }
+                >
+                  All Locations
+                </button>
+                {planBranchNames.map((branchName) => (
+                  <button
+                    key={branchName}
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedBranchFilter === branchName}
+                    onClick={() => setSelectedBranchFilter(branchName)}
+                    className={`cursor-pointer rounded-full px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors ${
+                      selectedBranchFilter === branchName
+                        ? ''
+                        : 'border border-white/15 bg-white/5 text-white/80 hover:border-white/40 hover:text-white'
+                    }`}
+                    style={
+                      selectedBranchFilter === branchName
+                        ? { backgroundColor: accentColor, color: accentInk }
+                        : undefined
+                    }
+                  >
+                    {branchName}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="mt-12 grid gap-6 lg:grid-cols-3">
+              {visiblePlans.map((plan: PublicGymPlan, idx: number) => {
                 const isFeatured = plan.planId === featuredPlanId;
                 const priceAllowed =
                   showPricing &&

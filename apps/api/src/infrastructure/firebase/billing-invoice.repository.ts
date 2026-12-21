@@ -45,6 +45,7 @@ import {
   countAndSumAcrossQueries,
   IDEMPOTENCY_TTL_MS,
   isActiveIdempotencyRecord,
+  loadCustomerAndBranchIdentityMap,
   paginateFilteredFirestoreQuery,
   paginateFirestoreQuery,
   revalidateTenantActorInTransaction,
@@ -246,7 +247,10 @@ export class BillingInvoiceRepository {
     actorScope: TenantScope;
     branchId?: string;
     customerId?: string;
-    status?: InvoiceStatus;
+    status?: InvoiceStatus | 'open';
+    q?: string;
+    from?: string;
+    to?: string;
     limit: number;
     cursor?: string;
   }): Promise<{ items: InvoiceRecord[]; nextCursor: string | null }> {
@@ -264,6 +268,143 @@ export class BillingInvoiceRepository {
     }
 
     const db = this.firebase.firestore;
+    const normalizedQ = params.q?.trim().toLowerCase() ?? '';
+    const hasInvoiceFieldFilter = Boolean(
+      normalizedQ.length > 0 || params.from || params.to
+    );
+
+    const statusMatches = (status: InvoiceStatus): boolean => {
+      if (!params.status) {
+        return true;
+      }
+      if (params.status === 'open') {
+        return status === 'issued' || status === 'partially_paid';
+      }
+      return status === params.status;
+    };
+
+    if (hasInvoiceFieldFilter) {
+      const invoicesPath = `tenants/${params.tenantId}/invoices`;
+      let baseQuery: FirebaseFirestore.Query = db.collection(invoicesPath);
+      if (params.branchId) {
+        baseQuery = baseQuery.where('branchId', '==', params.branchId);
+      }
+      if (params.customerId) {
+        baseQuery = baseQuery.where('customerId', '==', params.customerId);
+      }
+      baseQuery = baseQuery.orderBy('issuedAt', 'desc');
+
+      const matched: InvoiceRecord[] = [];
+      let lastCursorId: string | null = params.cursor ?? null;
+      let exhausted = false;
+      const batchSize = Math.max(params.limit * 2, 40);
+      let safetyRounds = 0;
+
+      while (
+        matched.length <= params.limit &&
+        !exhausted &&
+        safetyRounds < 15
+      ) {
+        safetyRounds += 1;
+        let q = baseQuery.limit(batchSize);
+        if (lastCursorId) {
+          const cursorSnap = await db
+            .doc(`${invoicesPath}/${lastCursorId}`)
+            .get();
+          if (!cursorSnap.exists) {
+            break;
+          }
+          q = q.startAfter(cursorSnap);
+        }
+        const snap = await q.get();
+        if (snap.empty) {
+          break;
+        }
+        lastCursorId = snap.docs[snap.docs.length - 1]!.id;
+        if (snap.docs.length < batchSize) {
+          exhausted = true;
+        }
+
+        const candidates = snap.docs.filter((doc) => {
+          const data = doc.data() as Record<string, unknown>;
+          const branchId = String(data.branchId ?? '');
+          if (
+            !scopeCovers(params.actorScope, {
+              type: 'branches',
+              branchIds: [branchId],
+            })
+          ) {
+            return false;
+          }
+          const eff = String(data.effectiveDate ?? '');
+          if (params.from && eff < params.from) {
+            return false;
+          }
+          if (params.to && eff > params.to) {
+            return false;
+          }
+          if (normalizedQ) {
+            const invNum = String(data.invoiceNumber ?? '').toLowerCase();
+            const custRaw = (data.customerSnapshot ?? {}) as Record<
+              string,
+              unknown
+            >;
+            const custName = String(custRaw.fullName ?? '').toLowerCase();
+            if (
+              !invNum.includes(normalizedQ) &&
+              !custName.includes(normalizedQ)
+            ) {
+              return false;
+            }
+          }
+          return true;
+        });
+
+        if (candidates.length === 0) {
+          continue;
+        }
+
+        const projRefs = candidates.map((doc) =>
+          db.doc(`tenants/${params.tenantId}/invoiceProjections/${doc.id}`)
+        );
+        const projSnaps = await db.getAll(...projRefs);
+        for (let i = 0; i < candidates.length; i += 1) {
+          const doc = candidates[i]!;
+          const projSnap = projSnaps[i];
+          if (!projSnap?.exists) {
+            continue;
+          }
+          const proj = mapInvoiceProjection(
+            doc.id,
+            projSnap.data() as Record<string, unknown>
+          );
+          if (!statusMatches(proj.status)) {
+            continue;
+          }
+          matched.push(
+            mapInvoiceWithProjection(
+              params.tenantId,
+              doc.id,
+              doc.data() as Record<string, unknown>,
+              proj
+            )
+          );
+          if (matched.length > params.limit) {
+            break;
+          }
+        }
+      }
+
+      const hasMore = matched.length > params.limit;
+      const items = hasMore ? matched.slice(0, params.limit) : matched;
+      return {
+        items,
+        nextCursor: hasMore
+          ? (items[items.length - 1]?.invoiceId ?? null)
+          : null,
+      };
+    }
+
     const collectionPath = `tenants/${params.tenantId}/invoiceProjections`;
     let query: FirebaseFirestore.Query = db.collection(collectionPath);
 
@@ -273,7 +414,9 @@ export class BillingInvoiceRepository {
     if (params.customerId) {
       query = query.where('customerId', '==', params.customerId);
     }
-    if (params.status) {
+    if (params.status === 'open') {
+      query = query.where('status', 'in', ['issued', 'partially_paid']);
+    } else if (params.status) {
       query = query.where('status', '==', params.status);
     }
     query = query.orderBy('issuedAt', 'desc');
@@ -303,7 +446,7 @@ export class BillingInvoiceRepository {
         if (params.customerId && item.customerId !== params.customerId) {
           return false;
         }
-        if (params.status && item.status !== params.status) {
+        if (!statusMatches(item.status)) {
           return false;
         }
         return true;
@@ -762,7 +905,8 @@ export class BillingInvoiceRepository {
       }
 
       const yearMonth = datePolicy.effectiveDate.slice(0, 7).replace('-', '');
-      const sequenceKey = `${branchId}_${yearMonth}`;
+      const invoicePrefix = (params.input.invoicePrefix ?? 'INV').toUpperCase();
+      const sequenceKey = `${branchId}__${invoicePrefix}__${yearMonth}`;
       const sequenceRef = db.doc(
         `tenants/${params.tenantId}/billingSequences/${sequenceKey}`
       );
@@ -787,7 +931,7 @@ export class BillingInvoiceRepository {
           : 0) + 1;
 
       const invoiceNumber = formatSequentialInvoiceNumber({
-        prefix: params.input.invoicePrefix ?? 'INV',
+        prefix: invoicePrefix,
         branchCode,
         effectiveDate: datePolicy.effectiveDate,
         sequence: nextSequence,
@@ -1078,7 +1222,7 @@ export class BillingInvoiceRepository {
     }
     query = query.orderBy('postedAt', 'desc');
 
-    return paginateFilteredFirestoreQuery({
+    const paged = await paginateFilteredFirestoreQuery({
       firestore: db,
       baseQuery: query,
       collectionPath,
@@ -1101,6 +1245,25 @@ export class BillingInvoiceRepository {
       },
       getItemId: (entry) => entry.entryId,
     });
+
+    if (paged.items.length === 0) {
+      return paged;
+    }
+
+    const { customers } = await loadCustomerAndBranchIdentityMap(
+      db,
+      params.tenantId,
+      paged.items.map((entry) => entry.customerId),
+      []
+    );
+
+    return {
+      items: paged.items.map((entry) => ({
+        ...entry,
+        customerName: customers.get(entry.customerId)?.fullName ?? null,
+      })),
+      nextCursor: paged.nextCursor,
+    };
   }
 
   async reconstructAccountBalance(params: {

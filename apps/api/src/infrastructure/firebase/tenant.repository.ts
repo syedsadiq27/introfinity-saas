@@ -42,6 +42,7 @@ import {
   DEFAULT_INVITE_TTL_HOURS,
   IDEMPOTENCY_TTL_MS,
   isActiveIdempotencyRecord,
+  loadUserIdentityMap,
   mapAuditLog,
   mapInvitationSummary,
   mapMembership,
@@ -333,8 +334,93 @@ export class TenantRepository {
     });
   }
 
+  private async hydrateTenantSubscriptions(
+    tenants: TenantRecord[]
+  ): Promise<TenantRecord[]> {
+    if (tenants.length === 0) {
+      return tenants;
+    }
+    const db = this.firebase.firestore;
+    const refs = tenants.map((tenant) =>
+      db.doc(`tenants/${tenant.tenantId}/subscriptions/current`)
+    );
+    const snaps = await db.getAll(...refs);
+    return tenants.map((tenant, idx) => {
+      const snap = snaps[idx];
+      return {
+        ...tenant,
+        subscription: snap?.exists
+          ? mapSubscription(
+              tenant.tenantId,
+              snap.data() as Record<string, unknown>
+            )
+          : null,
+      };
+    });
+  }
+
+  private async hydrateAuditLogIdentities(
+    logs: AuditLogRecord[],
+    includeTenantNames: boolean
+  ): Promise<AuditLogRecord[]> {
+    if (logs.length === 0) {
+      return logs;
+    }
+    const db = this.firebase.firestore;
+    const [userMap, tenantNameMap] = await Promise.all([
+      loadUserIdentityMap(
+        db,
+        logs.map((log) => log.actorUid)
+      ),
+      includeTenantNames
+        ? (async () => {
+            const uniqueTenantIds = Array.from(
+              new Set(
+                logs
+                  .map((log) => log.tenantId)
+                  .filter((id): id is string => Boolean(id))
+              )
+            );
+            const map = new Map<string, string>();
+            if (uniqueTenantIds.length === 0) {
+              return map;
+            }
+            const snaps = await db.getAll(
+              ...uniqueTenantIds.map((id) => db.doc(`tenants/${id}`))
+            );
+            for (let i = 0; i < uniqueTenantIds.length; i += 1) {
+              const snap = snaps[i];
+              const id = uniqueTenantIds[i]!;
+              if (snap?.exists && typeof snap.get('name') === 'string') {
+                map.set(id, String(snap.get('name')));
+              }
+            }
+            return map;
+          })()
+        : Promise.resolve(new Map<string, string>()),
+    ]);
+
+    return logs.map((log) => {
+      const identity = userMap.get(log.actorUid);
+      return {
+        ...log,
+        actorDisplayName: identity?.displayName ?? null,
+        actorEmail: identity?.email ?? null,
+        ...(includeTenantNames
+          ? {
+              tenantName: log.tenantId
+                ? (tenantNameMap.get(log.tenantId) ?? null)
+                : null,
+            }
+          : {}),
+      };
+    });
+  }
+
   async listTenants(params: {
     status?: TenantStatus;
+    subscriptionStatus?: SubscriptionStatus;
+    planCode?: string;
     search?: string;
     limit: number;
     cursor?: string;
@@ -347,8 +433,57 @@ export class TenantRepository {
     query = query.orderBy('createdAt', 'desc');
 
     const normalizedSearch = params.search?.trim().toLowerCase() ?? '';
+    const normalizedPlan = params.planCode?.trim().toLowerCase() ?? '';
+    const hasSubFilter = Boolean(params.subscriptionStatus || normalizedPlan);
+
+    if (hasSubFilter) {
+      const allSnap = await query.get();
+      const allMapped = allSnap.docs.map((doc) =>
+        mapTenant(doc.id, doc.data() as Record<string, unknown>)
+      );
+      const hydratedAll = await this.hydrateTenantSubscriptions(allMapped);
+      const filtered = hydratedAll.filter((tenant) => {
+        if (
+          normalizedSearch.length > 0 &&
+          !tenant.name.toLowerCase().includes(normalizedSearch) &&
+          !tenant.slug.toLowerCase().includes(normalizedSearch) &&
+          !tenant.tenantId.toLowerCase().includes(normalizedSearch)
+        ) {
+          return false;
+        }
+        if (
+          params.subscriptionStatus &&
+          tenant.subscription?.status !== params.subscriptionStatus
+        ) {
+          return false;
+        }
+        if (
+          normalizedPlan &&
+          (tenant.subscription?.planCode ?? '').toLowerCase() !== normalizedPlan
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+      const startIndex = params.cursor
+        ? Math.max(
+            0,
+            filtered.findIndex((t) => t.tenantId === params.cursor) + 1
+          )
+        : 0;
+      const slice = filtered.slice(startIndex, startIndex + params.limit);
+      const hasMore = startIndex + params.limit < filtered.length;
+      return {
+        items: slice,
+        nextCursor: hasMore
+          ? (slice[slice.length - 1]?.tenantId ?? null)
+          : null,
+      };
+    }
+
     if (normalizedSearch.length > 0) {
-      return paginateFilteredFirestoreQuery({
+      const paged = await paginateFilteredFirestoreQuery({
         firestore: this.firebase.firestore,
         baseQuery: query,
         collectionPath: 'tenants',
@@ -363,9 +498,13 @@ export class TenantRepository {
           tenant.tenantId.toLowerCase().includes(normalizedSearch),
         getItemId: (tenant) => tenant.tenantId,
       });
+      return {
+        items: await this.hydrateTenantSubscriptions(paged.items),
+        nextCursor: paged.nextCursor,
+      };
     }
 
-    return paginateFirestoreQuery({
+    const paged = await paginateFirestoreQuery({
       firestore: this.firebase.firestore,
       query,
       collectionPath: 'tenants',
@@ -375,6 +514,10 @@ export class TenantRepository {
         !params.status || snap.get('status') === params.status,
       mapDoc: mapTenant,
     });
+    return {
+      items: await this.hydrateTenantSubscriptions(paged.items),
+      nextCursor: paged.nextCursor,
+    };
   }
 
   async getPlatformOverview(
@@ -943,7 +1086,11 @@ export class TenantRepository {
     patch: Partial<
       Pick<
         TenantSettingsRecord,
-        'displayName' | 'timezone' | 'currency' | 'locale'
+        | 'displayName'
+        | 'timezone'
+        | 'currency'
+        | 'locale'
+        | 'defaultCountryCallingCode'
       >
     >;
     actorUid: string;
@@ -982,6 +1129,10 @@ export class TenantRepository {
         timezone: input.patch.timezone ?? existing.timezone,
         currency: input.patch.currency ?? existing.currency,
         locale: input.patch.locale ?? existing.locale,
+        defaultCountryCallingCode:
+          input.patch.defaultCountryCallingCode !== undefined
+            ? input.patch.defaultCountryCallingCode
+            : (existing.defaultCountryCallingCode ?? null),
         updatedByUid: input.actorUid,
         updatedAt: now,
       };
@@ -1073,7 +1224,7 @@ export class TenantRepository {
     );
 
     if (hasExtraFilters) {
-      return paginateFilteredFirestoreQuery({
+      const paged = await paginateFilteredFirestoreQuery({
         firestore: this.firebase.firestore,
         baseQuery: query,
         collectionPath: 'platformAuditLogs',
@@ -1115,9 +1266,13 @@ export class TenantRepository {
         },
         getItemId: (log) => log.eventId,
       });
+      return {
+        items: await this.hydrateAuditLogIdentities(paged.items, true),
+        nextCursor: paged.nextCursor,
+      };
     }
 
-    return paginateFirestoreQuery({
+    const paged = await paginateFirestoreQuery({
       firestore: this.firebase.firestore,
       query,
       collectionPath: 'platformAuditLogs',
@@ -1127,14 +1282,59 @@ export class TenantRepository {
         !params.tenantId || snap.get('tenantId') === params.tenantId,
       mapDoc: mapAuditLog,
     });
+    return {
+      items: await this.hydrateAuditLogIdentities(paged.items, true),
+      nextCursor: paged.nextCursor,
+    };
   }
 
   async listTenantAuditLogs(params: {
     tenantId: string;
     action?: string;
+    actorUid?: string;
+    from?: string;
+    to?: string;
+    search?: string;
     limit: number;
     cursor?: string;
   }): Promise<{ items: AuditLogRecord[]; nextCursor: string | null }> {
+    let fromMs: number | null = null;
+    if (params.from) {
+      const normalizedFrom = /^\d{4}-\d{2}-\d{2}$/.test(params.from)
+        ? `${params.from}T00:00:00.000Z`
+        : params.from;
+      const parsed = Date.parse(normalizedFrom);
+      if (!Number.isFinite(parsed)) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid from date filter',
+        });
+      }
+      fromMs = parsed;
+    }
+
+    let toMs: number | null = null;
+    if (params.to) {
+      const normalizedTo = /^\d{4}-\d{2}-\d{2}$/.test(params.to)
+        ? `${params.to}T23:59:59.999Z`
+        : params.to;
+      const parsed = Date.parse(normalizedTo);
+      if (!Number.isFinite(parsed)) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid to date filter',
+        });
+      }
+      toMs = parsed;
+    }
+
+    if (fromMs !== null && toMs !== null && fromMs > toMs) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'from date must not be after to date',
+      });
+    }
+
     const collectionPath = `tenants/${params.tenantId}/auditLogs`;
     let query = this.firebase.firestore.collection(collectionPath) as
       FirebaseFirestore.CollectionReference | FirebaseFirestore.Query;
@@ -1143,7 +1343,59 @@ export class TenantRepository {
     }
     query = query.orderBy('createdAt', 'desc');
 
-    return paginateFirestoreQuery({
+    const normalizedSearch = params.search?.trim().toLowerCase() ?? '';
+    const hasExtraFilters = Boolean(
+      params.actorUid ||
+      fromMs !== null ||
+      toMs !== null ||
+      normalizedSearch.length > 0
+    );
+
+    if (hasExtraFilters) {
+      const paged = await paginateFilteredFirestoreQuery({
+        firestore: this.firebase.firestore,
+        baseQuery: query,
+        collectionPath,
+        limit: params.limit,
+        cursor: params.cursor,
+        mapDoc: mapAuditLog,
+        isAuthorized: () => true,
+        matchesFilter: (log) => {
+          if (params.actorUid && log.actorUid !== params.actorUid) {
+            return false;
+          }
+          const createdMs = Date.parse(log.createdAt);
+          if (fromMs !== null && createdMs < fromMs) {
+            return false;
+          }
+          if (toMs !== null && createdMs > toMs) {
+            return false;
+          }
+          if (normalizedSearch.length > 0) {
+            const haystack = [
+              log.action,
+              log.actorUid,
+              log.targetType,
+              log.targetId,
+              log.requestId,
+            ]
+              .join(' ')
+              .toLowerCase();
+            if (!haystack.includes(normalizedSearch)) {
+              return false;
+            }
+          }
+          return true;
+        },
+        getItemId: (log) => log.eventId,
+      });
+      return {
+        items: await this.hydrateAuditLogIdentities(paged.items, false),
+        nextCursor: paged.nextCursor,
+      };
+    }
+
+    const paged = await paginateFirestoreQuery({
       firestore: this.firebase.firestore,
       query,
       collectionPath,
@@ -1153,5 +1405,9 @@ export class TenantRepository {
         !params.action || snap.get('action') === params.action,
       mapDoc: mapAuditLog,
     });
+    return {
+      items: await this.hydrateAuditLogIdentities(paged.items, false),
+      nextCursor: paged.nextCursor,
+    };
   }
 }

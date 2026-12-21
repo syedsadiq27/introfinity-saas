@@ -81,7 +81,7 @@ export const submitPublicTenantInquiryResponseSchema = z
 
 export const createPortalInquiryBodySchema = z
   .object({
-    source: z.enum(['walk_in', 'phone']),
+    source: z.enum(['walk_in', 'phone', 'whatsapp', 'instagram', 'referral']),
     branchId: z.string().trim().min(1).max(128).nullable().optional(),
     fullName: z.string().trim().min(2).max(120),
     phone: z.string().trim().min(7).max(32),

@@ -98,9 +98,12 @@ export class GymMembershipsController {
       branchId: query.branchId,
       customerId: query.customerId,
       customerIds: parsedCustomerIds,
+      planId: query.planId,
+      q: query.q,
       status: query.status,
       effectiveStatus: query.effectiveStatus,
       expiringWithinDays: query.expiringWithinDays,
+      expiryWindow: query.expiryWindow,
       limit: query.limit,
       cursor: query.cursor,
     });

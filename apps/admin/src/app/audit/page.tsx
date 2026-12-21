@@ -312,8 +312,17 @@ function AuditHistoryContent() {
                             {formatAuditAction(entry.action)}
                           </Badge>
                         </td>
-                        <td className="py-3.5 pr-4 font-mono text-[11px] text-[var(--ink-secondary)]">
-                          {entry.actorUid}
+                        <td className="py-3.5 pr-4">
+                          <p className="font-medium text-[var(--ink-primary)]">
+                            {entry.actorDisplayName ||
+                              entry.actorEmail ||
+                              entry.actorUid}
+                          </p>
+                          {entry.actorDisplayName && entry.actorEmail ? (
+                            <p className="text-[11px] text-[var(--ink-muted)]">
+                              {entry.actorEmail}
+                            </p>
+                          ) : null}
                         </td>
                         <td className="py-3.5 pr-4">
                           {entry.tenantId && canReadTenants ? (
@@ -321,14 +330,16 @@ function AuditHistoryContent() {
                               href={`/tenants/${entry.tenantId}`}
                               className="font-medium text-slate-800 underline-offset-4 hover:underline"
                             >
-                              {entry.tenantId}
+                              {entry.tenantName || entry.tenantId}
                             </Link>
                           ) : (
-                            <span className="font-mono text-[11px] text-[var(--ink-secondary)]">
-                              {entry.tenantId ?? entry.targetId}
+                            <span className="font-medium text-[var(--ink-secondary)]">
+                              {entry.tenantName ||
+                                entry.tenantId ||
+                                entry.targetId}
                             </span>
                           )}
-                          <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                          <p className="mt-0.5 font-mono text-[11px] text-[var(--ink-muted)]">
                             Ref: {entry.requestId.slice(0, 8)}
                           </p>
                         </td>

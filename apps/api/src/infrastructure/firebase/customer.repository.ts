@@ -10,6 +10,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Timestamp } from 'firebase-admin/firestore';
+import { buildCustomerBillingAccountKey } from '../../business/billing/billing-policy';
 import { todayInTimeZone } from '../../business/branches/branch-policy';
 import {
   buildCustomerSearchIndexFields,
@@ -199,6 +200,7 @@ export class CustomerRepository {
     status?: CustomerStatus;
     phone?: string;
     q?: string;
+    includeBalances?: boolean;
     limit: number;
     cursor?: string;
   }): Promise<{ items: CustomerRecord[]; nextCursor: string | null }> {
@@ -288,7 +290,7 @@ export class CustomerRepository {
     }
     baseQuery = baseQuery.orderBy('createdAt', 'desc');
 
-    return paginateFilteredFirestoreQuery({
+    const paged = await paginateFilteredFirestoreQuery({
       firestore: this.firebase.firestore,
       collectionPath,
       baseQuery,
@@ -339,6 +341,79 @@ export class CustomerRepository {
         !searchLower &&
         (params.actorScope.type === 'tenant' || Boolean(effectiveBranchFilter)),
     });
+
+    if (!params.includeBalances || paged.items.length === 0) {
+      return paged;
+    }
+
+    const db = this.firebase.firestore;
+    const uniqueBranchIds = Array.from(
+      new Set(paged.items.map((item) => item.branchId).filter(Boolean))
+    );
+    const branchSnaps =
+      uniqueBranchIds.length > 0
+        ? await db.getAll(
+            ...uniqueBranchIds.map((id) =>
+              db.doc(`tenants/${params.tenantId}/branches/${id}`)
+            )
+          )
+        : [];
+    const branchCurrencyById = new Map<string, string>();
+    for (const snap of branchSnaps) {
+      if (snap.exists && typeof snap.get('currency') === 'string') {
+        branchCurrencyById.set(snap.id, String(snap.get('currency')));
+      }
+    }
+
+    const accountKeys = paged.items.map((item) => {
+      const currency = branchCurrencyById.get(item.branchId) ?? 'USD';
+      return {
+        customerId: item.customerId,
+        currency,
+        key: buildCustomerBillingAccountKey(
+          item.customerId,
+          item.branchId,
+          currency
+        ),
+      };
+    });
+
+    const accountSnaps = await db.getAll(
+      ...accountKeys.map((entry) =>
+        db.doc(
+          `tenants/${params.tenantId}/customerBillingAccounts/${entry.key}`
+        )
+      )
+    );
+
+    const receivableByCustomerId = new Map<
+      string,
+      { minor: number; currency: string }
+    >();
+    for (let i = 0; i < accountKeys.length; i += 1) {
+      const snap = accountSnaps[i];
+      const entry = accountKeys[i]!;
+      const receivableMinor =
+        snap?.exists && typeof snap.get('receivableMinor') === 'number'
+          ? Number(snap.get('receivableMinor'))
+          : 0;
+      receivableByCustomerId.set(entry.customerId, {
+        minor: Math.max(0, receivableMinor),
+        currency: entry.currency,
+      });
+    }
+
+    return {
+      items: paged.items.map((item) => {
+        const rec = receivableByCustomerId.get(item.customerId);
+        return {
+          ...item,
+          openReceivableMinor: rec?.minor ?? 0,
+          openReceivableCurrency: rec?.currency ?? null,
+        };
+      }),
+      nextCursor: paged.nextCursor,
+    };
   }
 
   async getCustomersSummary(params: {

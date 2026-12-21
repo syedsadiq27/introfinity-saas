@@ -1,12 +1,14 @@
 'use client';
 
 import * as React from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
   CalendarClock,
   MessageSquarePlus,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
 } from 'lucide-react';
 import {
@@ -25,16 +27,19 @@ import {
   CardTitle,
   EmptyState,
   ErrorAlert,
-  formatDateTime,
   Input,
   PageHeader,
   Select,
   Skeleton,
   StatCard,
+  formatCalendarDate,
+  formatDateTime,
+  formatStatusLabel,
   type BadgeProps,
 } from '@saas/ui';
 import { CreateInquiryDialog } from '@/components/inquiries/CreateInquiryDialog';
 import { InquiryDetailDialog } from '@/components/inquiries/InquiryDetailDialog';
+import { MembershipBillingDialog } from '@/components/membership-billing-dialog';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
@@ -64,6 +69,12 @@ function sourceLabel(source: TenantInquiry['source']): string {
       return 'Walk-in';
     case 'phone':
       return 'Phone';
+    case 'whatsapp':
+      return 'WhatsApp';
+    case 'instagram':
+      return 'Instagram';
+    case 'referral':
+      return 'Referral';
     default:
       return 'Website';
   }
@@ -71,21 +82,63 @@ function sourceLabel(source: TenantInquiry['source']): string {
 
 export default function TenantInquiriesPage() {
   const { apiClient } = useAuth();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const { tenantId, selectedBranchId } = useTenantWorkspace();
-  const { can, authorizedBranches } = useTenantPermissions();
+  const { can, authorizedBranches, enabledProducts } = useTenantPermissions();
 
   const canRead = can('tenant:inquiries:read');
   const canWrite = can('tenant:inquiries:write');
   const canConvert = canWrite && can('tenant:customers:write');
+  const canEnroll =
+    enabledProducts.includes('gym') && can('gym:memberships:write');
   const canReadStaff = can('tenant:memberships:read');
 
-  const [statusFilter, setStatusFilter] = React.useState('');
-  const [sourceFilter, setSourceFilter] = React.useState('');
-  const [dueOnly, setDueOnly] = React.useState(false);
-  const [search, setSearch] = React.useState('');
+  const [statusFilter, setStatusFilter] = React.useState(
+    () => searchParams.get('status') ?? ''
+  );
+  const [sourceFilter, setSourceFilter] = React.useState(
+    () => searchParams.get('source') ?? ''
+  );
+  const [dueOnly, setDueOnly] = React.useState(
+    () => searchParams.get('dueOnly') === 'true'
+  );
+  const [search, setSearch] = React.useState(
+    () => searchParams.get('q') ?? ''
+  );
   const [createOpen, setCreateOpen] = React.useState(false);
   const [activeInquiry, setActiveInquiry] =
     React.useState<TenantInquiry | null>(null);
+  const [enrollTarget, setEnrollTarget] = React.useState<{
+    customerId: string;
+    fullName: string;
+  } | null>(null);
+
+  const todayIso = React.useMemo(
+    () => new Date().toISOString().slice(0, 10),
+    []
+  );
+
+  React.useEffect(() => {
+    const params = new URLSearchParams();
+    if (statusFilter) {
+      params.set('status', statusFilter);
+    }
+    if (sourceFilter) {
+      params.set('source', sourceFilter);
+    }
+    if (dueOnly) {
+      params.set('dueOnly', 'true');
+    }
+    if (search.trim()) {
+      params.set('q', search.trim());
+    }
+    const qs = params.toString();
+    router.replace(
+      qs ? `/t/${tenantId}/inquiries?${qs}` : `/t/${tenantId}/inquiries`,
+      { scroll: false }
+    );
+  }, [statusFilter, sourceFilter, dueOnly, search, router, tenantId]);
 
   const queryParams = {
     branchId: selectedBranchId ?? undefined,
@@ -125,7 +178,11 @@ export default function TenantInquiriesPage() {
     const rows = staffQuery.data?.data ?? [];
     return rows.map((m) => ({
       uid: m.uid,
-      label: m.uid,
+      label: m.displayName
+        ? m.email
+          ? `${m.displayName} (${m.email})`
+          : m.displayName
+        : m.email || m.uid,
     }));
   }, [staffQuery.data]);
 
@@ -149,12 +206,17 @@ export default function TenantInquiriesPage() {
 
   const summary = inquiriesQuery.data?.summary;
   const items = inquiriesQuery.data?.items ?? [];
+  const hasFilters =
+    Boolean(statusFilter) ||
+    Boolean(sourceFilter) ||
+    dueOnly ||
+    Boolean(search.trim());
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <PageHeader
         title="Inquiries"
-        description="Manage website, walk-in, and telephone prospects, schedule follow-ups, track communications, and convert directly into customers."
+        description="Manage website, walk-in, phone, WhatsApp, Instagram, and referral prospects, schedule follow-ups, and convert directly into active members."
         actions={
           <div className="flex items-center gap-2">
             <Button
@@ -168,7 +230,7 @@ export default function TenantInquiriesPage() {
             {canWrite ? (
               <Button size="sm" onClick={() => setCreateOpen(true)}>
                 <Plus className="h-3.5 w-3.5" />
-                Record Walk-in / Phone
+                Record Inquiry
               </Button>
             ) : null}
           </div>
@@ -189,7 +251,7 @@ export default function TenantInquiriesPage() {
           value={summary ? String(summary.followUpDueCount) : '—'}
         />
         <StatCard
-          label="Converted to Customers"
+          label="Converted to Members"
           value={summary ? String(summary.convertedCount) : '—'}
         />
       </div>
@@ -207,6 +269,7 @@ export default function TenantInquiriesPage() {
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
               <Input
+                aria-label="Search inquiries"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search name, phone, service..."
@@ -230,12 +293,15 @@ export default function TenantInquiriesPage() {
               aria-label="Filter by source"
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value)}
-              className="h-9 w-32 text-xs"
+              className="h-9 w-36 text-xs"
             >
               <option value="">All sources</option>
               <option value="website">Website</option>
               <option value="walk_in">Walk-in</option>
               <option value="phone">Phone</option>
+              <option value="whatsapp">WhatsApp</option>
+              <option value="instagram">Instagram</option>
+              <option value="referral">Referral</option>
             </Select>
             <Button
               type="button"
@@ -246,6 +312,22 @@ export default function TenantInquiriesPage() {
               <CalendarClock className="h-3.5 w-3.5" />
               Due Follow-ups
             </Button>
+            {hasFilters ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setStatusFilter('');
+                  setSourceFilter('');
+                  setDueOnly(false);
+                  setSearch('');
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Clear
+              </Button>
+            ) : null}
           </div>
         </CardHeader>
         <CardContent>
@@ -267,7 +349,7 @@ export default function TenantInquiriesPage() {
             <EmptyState
               icon={<MessageSquarePlus className="h-5 w-5" />}
               title="No inquiries match these filters"
-              description="Website inquiries appear automatically, or record a walk-in or telephone inquiry above."
+              description="Website inquiries appear automatically, or record a new prospect above."
             />
           ) : (
             <div className="overflow-x-auto rounded-xl border border-[var(--border-hairline)]">
@@ -284,49 +366,71 @@ export default function TenantInquiriesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)] bg-white">
-                  {items.map((item) => (
-                    <tr key={item.inquiryId} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3">
-                        <p className="font-semibold text-slate-900">
-                          {item.fullName}
-                        </p>
-                        <p className="text-slate-600">{item.phone}</p>
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge tone="neutral">{sourceLabel(item.source)}</Badge>
-                      </td>
-                      <td className="px-4 py-3">
-                        <p className="font-medium text-slate-800">
-                          {item.branchName ?? 'Any branch'}
-                        </p>
-                        {item.interestedService ? (
-                          <p className="text-slate-500">
-                            {item.interestedService}
+                  {items.map((item) => {
+                    const isOverdue =
+                      Boolean(item.followUpDate) &&
+                      item.followUpDate! < todayIso &&
+                      item.status !== 'converted' &&
+                      item.status !== 'closed';
+                    return (
+                      <tr key={item.inquiryId} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3">
+                          <p className="font-semibold text-slate-900">
+                            {item.fullName}
                           </p>
-                        ) : null}
-                      </td>
-                      <td className="px-4 py-3 text-slate-700">
-                        {item.followUpDate ?? '—'}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge tone={statusTone(item.status)}>
-                          {item.status.replace('_', ' ')}
-                        </Badge>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-500">
-                        {formatDateTime(item.createdAt)}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setActiveInquiry(item)}
-                        >
-                          Manage
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
+                          <p className="font-mono text-slate-600">
+                            {item.phone}
+                          </p>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <Badge tone="neutral">
+                            {sourceLabel(item.source)}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-slate-800">
+                            {item.branchName ?? 'Any branch'}
+                          </p>
+                          {item.interestedService ? (
+                            <p className="text-slate-500">
+                              {item.interestedService}
+                            </p>
+                          ) : null}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                          {item.followUpDate ? (
+                            <div className="flex items-center gap-1.5">
+                              <span>
+                                {formatCalendarDate(item.followUpDate)}
+                              </span>
+                              {isOverdue ? (
+                                <Badge tone="danger">Overdue</Badge>
+                              ) : null}
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <Badge tone={statusTone(item.status)}>
+                            {formatStatusLabel(item.status)}
+                          </Badge>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-500">
+                          {formatDateTime(item.createdAt)}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setActiveInquiry(item)}
+                          >
+                            Manage
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -348,11 +452,31 @@ export default function TenantInquiriesPage() {
         inquiry={activeInquiry}
         onClose={() => setActiveInquiry(null)}
         onUpdated={(updated) => setActiveInquiry(updated)}
+        onConvertedAndEnroll={(customerId, fullName) => {
+          setActiveInquiry(null);
+          setEnrollTarget({ customerId, fullName });
+        }}
         branches={branchOptions}
         staffOptions={staffOptions}
         canWrite={canWrite}
         canConvert={canConvert}
+        canEnroll={canEnroll}
       />
+
+      {enrollTarget ? (
+        <MembershipBillingDialog
+          open={Boolean(enrollTarget)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setEnrollTarget(null);
+            }
+          }}
+          mode="enroll"
+          preselectedCustomerId={enrollTarget.customerId}
+          preselectedCustomerName={enrollTarget.fullName}
+          onCompleted={() => setEnrollTarget(null)}
+        />
+      ) : null}
     </div>
   );
 }

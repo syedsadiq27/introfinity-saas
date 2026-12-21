@@ -100,6 +100,7 @@ export class CustomersController {
       status: query.status,
       phone: query.phone,
       q: query.q,
+      includeBalances: query.includeBalances,
       limit: query.limit,
       cursor: query.cursor,
     });

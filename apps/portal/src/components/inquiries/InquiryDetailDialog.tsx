@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpRight,
   CheckCircle2,
+  Dumbbell,
   Mail,
   MessageSquare,
   Phone,
@@ -22,11 +23,16 @@ import {
   Dialog,
   DialogContent,
   ErrorAlert,
-  formatDateTime,
   Input,
+  PhoneInput,
   Select,
   Textarea,
+  formatDateTime,
+  formatStatusLabel,
+  resolvePhoneToE164,
+  splitE164Phone,
 } from '@saas/ui';
+import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 
 type TenantInquiry = components['schemas']['TenantInquiryRecord'];
@@ -36,10 +42,12 @@ interface InquiryDetailDialogProps {
   inquiry: TenantInquiry | null;
   onClose: () => void;
   onUpdated: (inquiry: TenantInquiry) => void;
+  onConvertedAndEnroll?: (customerId: string, fullName: string) => void;
   branches: Array<{ branchId: string; name: string }>;
   staffOptions: Array<{ uid: string; label: string }>;
   canWrite: boolean;
   canConvert: boolean;
+  canEnroll?: boolean;
 }
 
 export function InquiryDetailDialog({
@@ -47,12 +55,15 @@ export function InquiryDetailDialog({
   inquiry,
   onClose,
   onUpdated,
+  onConvertedAndEnroll,
   branches,
   staffOptions,
   canWrite,
   canConvert,
+  canEnroll = false,
 }: InquiryDetailDialogProps) {
   const { apiClient } = useAuth();
+  const { getDefaultCallingCode } = useTenantPermissions();
   const queryClient = useQueryClient();
 
   const [status, setStatus] = React.useState<
@@ -71,6 +82,10 @@ export function InquiryDetailDialog({
 
   const [convertBranchId, setConvertBranchId] = React.useState('');
   const [convertPhone, setConvertPhone] = React.useState('');
+  const [convertCallingCode, setConvertCallingCode] = React.useState('');
+  const [convertPhoneError, setConvertPhoneError] = React.useState<
+    string | null
+  >(null);
   const [showConvertPanel, setShowConvertPanel] = React.useState(false);
 
   const [error, setError] = React.useState<string | null>(null);
@@ -80,21 +95,27 @@ export function InquiryDetailDialog({
     if (!inquiry) {
       return;
     }
+    const targetBranch =
+      inquiry.branchId ?? (branches.length === 1 ? branches[0]!.branchId : '');
     setStatus(inquiry.status === 'converted' ? 'closed' : inquiry.status);
     setBranchId(inquiry.branchId ?? '');
     setFollowUpDate(inquiry.followUpDate ?? '');
     setAssignedStaffUid(inquiry.assignedStaffUid ?? '');
     setNotes(inquiry.notes ?? '');
-    setConvertBranchId(
-      inquiry.branchId ?? (branches.length === 1 ? branches[0]!.branchId : '')
+    setConvertBranchId(targetBranch);
+    const split = splitE164Phone(
+      inquiry.phone,
+      getDefaultCallingCode(targetBranch)
     );
-    setConvertPhone(inquiry.phone);
+    setConvertCallingCode(split.callingCode);
+    setConvertPhone(split.localNumber);
+    setConvertPhoneError(null);
     setShowConvertPanel(false);
     setCommSummary('');
     setCommNextFollowUp('');
     setError(null);
     setNotice(null);
-  }, [inquiry, branches]);
+  }, [inquiry, branches, getDefaultCallingCode]);
 
   const updateMutation = useMutation({
     mutationFn: async () => {
@@ -171,7 +192,7 @@ export function InquiryDetailDialog({
   });
 
   const convertMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (params: { e164Phone: string; enrollAfter: boolean }) => {
       if (!inquiry) {
         throw new Error('No inquiry selected');
       }
@@ -181,15 +202,18 @@ export function InquiryDetailDialog({
           params: { path: { tenantId, inquiryId: inquiry.inquiryId } },
           body: {
             branchId: convertBranchId,
-            phone: convertPhone.trim(),
+            phone: params.e164Phone,
           },
         }
       );
-      return unwrapApiResponse(res);
+      return {
+        data: unwrapApiResponse(res),
+        enrollAfter: params.enrollAfter,
+      };
     },
-    onSuccess: (data) => {
+    onSuccess: ({ data, enrollAfter }) => {
       setError(null);
-      setNotice('Inquiry converted into an active customer.');
+      setNotice('Inquiry converted into an active member.');
       setShowConvertPanel(false);
       onUpdated(data.inquiry);
       void queryClient.invalidateQueries({
@@ -198,6 +222,16 @@ export function InquiryDetailDialog({
       void queryClient.invalidateQueries({
         queryKey: ['tenant', tenantId, 'customers'],
       });
+      if (
+        enrollAfter &&
+        onConvertedAndEnroll &&
+        data.inquiry.convertedCustomerId
+      ) {
+        onConvertedAndEnroll(
+          data.inquiry.convertedCustomerId,
+          data.inquiry.fullName
+        );
+      }
     },
     onError: (err) => {
       setNotice(null);
@@ -208,6 +242,16 @@ export function InquiryDetailDialog({
       );
     },
   });
+
+  function triggerConvert(enrollAfter: boolean) {
+    const resolved = resolvePhoneToE164(convertPhone, convertCallingCode);
+    if (!resolved.ok) {
+      setConvertPhoneError(resolved.error);
+      return;
+    }
+    setConvertPhoneError(null);
+    convertMutation.mutate({ e164Phone: resolved.e164, enrollAfter });
+  }
 
   return (
     <Dialog
@@ -222,7 +266,7 @@ export function InquiryDetailDialog({
         title={inquiry?.fullName ?? 'Inquiry Details'}
         description={
           inquiry
-            ? `${inquiry.source.replace('_', ' ')} inquiry · Created ${formatDateTime(inquiry.createdAt)}`
+            ? `${formatStatusLabel(inquiry.source)} inquiry · Created ${formatDateTime(inquiry.createdAt)}`
             : undefined
         }
       >
@@ -233,7 +277,7 @@ export function InquiryDetailDialog({
                 <div className="flex items-center gap-2 font-medium">
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                   <span>
-                    Converted to Customer on{' '}
+                    Converted to Member on{' '}
                     {inquiry.convertedAt
                       ? formatDateTime(inquiry.convertedAt)
                       : 'record'}
@@ -243,7 +287,7 @@ export function InquiryDetailDialog({
                   <Link
                     href={`/t/${tenantId}/customers/${inquiry.convertedCustomerId}`}
                   >
-                    Open Customer Profile
+                    Open Member Profile
                     <ArrowUpRight className="h-3.5 w-3.5" />
                   </Link>
                 </Button>
@@ -253,7 +297,7 @@ export function InquiryDetailDialog({
             <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-2">
               <div className="flex items-center gap-2 text-slate-800">
                 <Phone className="h-3.5 w-3.5 text-slate-400" />
-                <span className="font-medium">{inquiry.phone}</span>
+                <span className="font-mono font-medium">{inquiry.phone}</span>
               </div>
               <div className="flex items-center gap-2 text-slate-700">
                 <Mail className="h-3.5 w-3.5 text-slate-400" />
@@ -304,23 +348,30 @@ export function InquiryDetailDialog({
                           : 'neutral'
                   }
                 >
-                  {inquiry.status.replace('_', ' ')}
+                  {formatStatusLabel(inquiry.status)}
                 </Badge>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 {inquiry.status !== 'converted' ? (
                   <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-slate-600">
+                    <label
+                      htmlFor="inq-detail-status"
+                      className="text-[11px] font-medium text-slate-600"
+                    >
                       Status
                     </label>
                     <Select
+                      id="inq-detail-status"
                       disabled={!canWrite}
                       value={status}
                       onChange={(e) =>
                         setStatus(
                           e.target.value as
-                            'new' | 'contacted' | 'follow_up' | 'closed'
+                            | 'new'
+                            | 'contacted'
+                            | 'follow_up'
+                            | 'closed'
                         )
                       }
                     >
@@ -333,10 +384,14 @@ export function InquiryDetailDialog({
                 ) : null}
 
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">
+                  <label
+                    htmlFor="inq-detail-branch"
+                    className="text-[11px] font-medium text-slate-600"
+                  >
                     Branch
                   </label>
                   <Select
+                    id="inq-detail-branch"
                     disabled={!canWrite || inquiry.status === 'converted'}
                     value={branchId}
                     onChange={(e) => setBranchId(e.target.value)}
@@ -351,10 +406,14 @@ export function InquiryDetailDialog({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">
+                  <label
+                    htmlFor="inq-detail-followup"
+                    className="text-[11px] font-medium text-slate-600"
+                  >
                     Follow-up Date
                   </label>
                   <Input
+                    id="inq-detail-followup"
                     type="date"
                     disabled={!canWrite}
                     value={followUpDate}
@@ -363,10 +422,14 @@ export function InquiryDetailDialog({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">
+                  <label
+                    htmlFor="inq-detail-staff"
+                    className="text-[11px] font-medium text-slate-600"
+                  >
                     Assigned Staff
                   </label>
                   <Select
+                    id="inq-detail-staff"
                     disabled={!canWrite}
                     value={assignedStaffUid}
                     onChange={(e) => setAssignedStaffUid(e.target.value)}
@@ -382,10 +445,14 @@ export function InquiryDetailDialog({
               </div>
 
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600">
+                <label
+                  htmlFor="inq-detail-notes"
+                  className="text-[11px] font-medium text-slate-600"
+                >
                   Summary Notes
                 </label>
                 <Textarea
+                  id="inq-detail-notes"
                   rows={2}
                   disabled={!canWrite}
                   value={notes}
@@ -404,7 +471,7 @@ export function InquiryDetailDialog({
                       onClick={() => setShowConvertPanel((prev) => !prev)}
                     >
                       <UserPlus className="h-3.5 w-3.5" />
-                      Convert to Customer
+                      Convert to Member
                     </Button>
                   ) : (
                     <span />
@@ -424,21 +491,31 @@ export function InquiryDetailDialog({
             {showConvertPanel && !inquiry.convertedCustomerId ? (
               <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
                 <p className="text-xs font-semibold text-slate-900">
-                  Convert Inquiry to Active Customer
+                  Convert Inquiry to Active Member
                 </p>
                 <p className="text-xs text-slate-600">
-                  Creates a customer record pre-filled with {inquiry.fullName}
+                  Creates a member record pre-filled with {inquiry.fullName}
                   &apos;s details while preserving this inquiry and all
                   communication history.
                 </p>
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-3">
                   <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-slate-700">
+                    <label
+                      htmlFor="inq-convert-branch"
+                      className="text-[11px] font-medium text-slate-700"
+                    >
                       Target Branch *
                     </label>
                     <Select
+                      id="inq-convert-branch"
                       value={convertBranchId}
-                      onChange={(e) => setConvertBranchId(e.target.value)}
+                      onChange={(e) => {
+                        setConvertBranchId(e.target.value);
+                        const nextCode = getDefaultCallingCode(e.target.value);
+                        if (nextCode) {
+                          setConvertCallingCode(nextCode);
+                        }
+                      }}
                     >
                       <option value="">Select branch…</option>
                       {branches.map((b) => (
@@ -449,17 +526,34 @@ export function InquiryDetailDialog({
                     </Select>
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-slate-700">
-                      Verified E.164 Phone *
+                    <label
+                      htmlFor="inq-convert-phone"
+                      className="text-[11px] font-medium text-slate-700"
+                    >
+                      Phone Number *
                     </label>
-                    <Input
+                    <PhoneInput
+                      id="inq-convert-phone"
                       value={convertPhone}
-                      onChange={(e) => setConvertPhone(e.target.value)}
-                      placeholder="+971501234567"
+                      callingCode={convertCallingCode}
+                      onValueChange={(val) => {
+                        setConvertPhone(val);
+                        if (convertPhoneError) {
+                          setConvertPhoneError(null);
+                        }
+                      }}
+                      onCallingCodeChange={(code) => {
+                        setConvertCallingCode(code);
+                        if (convertPhoneError) {
+                          setConvertPhoneError(null);
+                        }
+                      }}
+                      error={convertPhoneError}
+                      required
                     />
                   </div>
                 </div>
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <Button
                     type="button"
                     variant="secondary"
@@ -470,15 +564,25 @@ export function InquiryDetailDialog({
                   </Button>
                   <Button
                     type="button"
+                    variant={canEnroll ? 'secondary' : 'primary'}
                     size="sm"
                     disabled={!convertBranchId || convertMutation.isPending}
-                    onClick={() => convertMutation.mutate()}
+                    onClick={() => triggerConvert(false)}
                   >
                     <UserPlus className="h-3.5 w-3.5" />
-                    {convertMutation.isPending
-                      ? 'Converting…'
-                      : 'Confirm Conversion'}
+                    {convertMutation.isPending ? 'Converting…' : 'Convert only'}
                   </Button>
+                  {canEnroll && onConvertedAndEnroll ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!convertBranchId || convertMutation.isPending}
+                      onClick={() => triggerConvert(true)}
+                    >
+                      <Dumbbell className="h-3.5 w-3.5" />
+                      Convert &amp; Enroll
+                    </Button>
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -496,7 +600,11 @@ export function InquiryDetailDialog({
                     onChange={(e) =>
                       setCommChannel(
                         e.target.value as
-                          'phone' | 'whatsapp' | 'email' | 'in_person' | 'note'
+                          | 'phone'
+                          | 'whatsapp'
+                          | 'email'
+                          | 'in_person'
+                          | 'note'
                       )
                     }
                   >
@@ -514,6 +622,7 @@ export function InquiryDetailDialog({
                   />
                 </div>
                 <Textarea
+                  aria-label="Communication summary"
                   rows={2}
                   value={commSummary}
                   onChange={(e) => setCommSummary(e.target.value)}
@@ -547,7 +656,7 @@ export function InquiryDetailDialog({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <Badge tone="neutral">
-                        {entry.channel.replace('_', ' ')}
+                        {formatStatusLabel(entry.channel)}
                       </Badge>
                       <span className="text-[11px] text-slate-500">
                         {entry.actorLabel ?? entry.actorUid} ·{' '}

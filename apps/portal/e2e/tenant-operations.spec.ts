@@ -78,7 +78,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       page.getByRole('heading', { name: 'Operations Overview' })
     ).toBeVisible();
 
-    await page.getByRole('link', { name: 'Branches' }).click();
+    await page.getByRole('link', { name: 'Branches', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: 'Branches', exact: true })
     ).toBeVisible();
@@ -87,10 +87,12 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       .first()
       .click();
     await page.getByLabel('Branch Name').fill(branchName);
-    await page.getByLabel(/Code/).fill(`marina-${uniqueSuffix}`);
+    await page
+      .getByLabel('Branch Code (optional)')
+      .fill(`marina-${uniqueSuffix}`);
     await page.getByLabel('Location / Address').fill('Dubai Marina Walk 12');
-    await page.getByLabel('Timezone (IANA)').fill('Asia/Dubai');
-    await page.getByLabel('Currency (ISO-4217)').fill('AED');
+    await page.getByLabel('Timezone').fill('Asia/Dubai');
+    await page.getByLabel('Billing Currency').fill('AED');
     await page.getByLabel('Locale').fill('en-AE');
     await page.getByRole('button', { name: 'Create branch' }).click();
     await expect(page.locator('table').getByText(branchName)).toBeVisible();
@@ -126,7 +128,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       .click();
     await page.getByLabel('Branch', { exact: true }).selectOption(branchValue!);
     await page.getByLabel('Full name').fill(customerName);
-    await page.getByLabel('Phone (E.164)').fill(customerPhone);
+    await page.getByLabel('Phone number').fill(customerPhone);
     await page.getByLabel('Email').fill(`layla.${uniqueSuffix}@example.com`);
     await page.getByRole('button', { name: 'Create customer' }).click();
     await expect(page.locator('table').getByText(customerName)).toBeVisible();
@@ -195,7 +197,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     ).toBeVisible();
     await page.getByRole('button', { name: /new role/i }).click();
     await page.getByLabel('Role Name').fill(roleName);
-    await page.getByText('tenant:customers:read').click();
+    await page.getByRole('button', { name: 'Front Desk' }).click();
     await page.getByRole('button', { name: 'Save role' }).click();
     await page.getByRole('button', { name: 'Roles & Permissions' }).click();
     await expect(page.getByText(roleName)).toBeVisible();
@@ -243,16 +245,16 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(page).toHaveURL(/\/workspaces/);
     await page.locator(`a[href="/t/${TENANT_ID}"]`).first().click();
 
-    await page.getByRole('link', { name: 'Branches' }).click();
+    await page.getByRole('link', { name: 'Branches', exact: true }).click();
     await page
       .getByRole('button', { name: /add branch/i })
       .first()
       .click();
     await page.getByLabel('Branch Name').fill(branchName);
-    await page.getByLabel(/Code/).fill(`jlt-${uniqueSuffix}`);
+    await page.getByLabel('Branch Code (optional)').fill(`jlt-${uniqueSuffix}`);
     await page.getByLabel('Location / Address').fill('JLT Cluster D');
-    await page.getByLabel('Timezone (IANA)').fill('Asia/Dubai');
-    await page.getByLabel('Currency (ISO-4217)').fill('AED');
+    await page.getByLabel('Timezone').fill('Asia/Dubai');
+    await page.getByLabel('Billing Currency').fill('AED');
     await page.getByLabel('Locale').fill('en-AE');
     await page.getByRole('button', { name: 'Create branch' }).click();
     await expect(page.locator('table').getByText(branchName)).toBeVisible();
@@ -280,7 +282,7 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       .click();
     await page.getByLabel('Branch', { exact: true }).selectOption(branchValue!);
     await page.getByLabel('Full name').fill(customerName);
-    await page.getByLabel('Phone (E.164)').fill(customerPhone);
+    await page.getByLabel('Phone number').fill(customerPhone);
     await page.getByRole('button', { name: 'Create customer' }).click();
     await page.getByRole('link', { name: customerName }).click();
 
@@ -321,11 +323,9 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
 
     await page.getByRole('link', { name: 'Invoices' }).first().click();
     await page.getByRole('button', { name: /issue invoice/i }).click();
-    const invCustomerSelect = page.getByLabel('Customer', { exact: true });
-    const custOptionVal = await invCustomerSelect
-      .locator('option', { hasText: customerName })
-      .getAttribute('value');
-    await invCustomerSelect.selectOption(custOptionVal!);
+    await page.getByRole('dialog').getByRole('combobox').first().click();
+    await page.getByLabel('Search members').fill(customerName);
+    await page.getByRole('option', { name: new RegExp(customerName) }).click();
     await page.getByLabel('Line 1 description').fill('Locker Rental');
     await page.getByLabel('Line 1 unit price').fill('40');
     await page.getByRole('button', { name: 'Issue invoice' }).click();
@@ -589,14 +589,9 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
     await expect(page.getByText('Open Receivables')).toHaveCount(0);
     await expect(page.getByText('Ledger Integrity')).toHaveCount(0);
 
-    const branchSelect = page.locator('header select').first();
-    const branchOptions = await branchSelect
-      .locator('option')
-      .allTextContents();
-    expect(
-      branchOptions.some((o) => o.includes(allowedBranchName))
-    ).toBeTruthy();
-    expect(branchOptions.some((o) => o.includes(hiddenBranchName))).toBeFalsy();
+    const headerText = (await page.locator('header').textContent()) ?? '';
+    expect(headerText.includes(allowedBranchName)).toBeTruthy();
+    expect(headerText.includes(hiddenBranchName)).toBeFalsy();
 
     await page.goto(`/t/${TENANT_ID}/customers?new=1`);
     await expect(
@@ -745,13 +740,15 @@ test.describe('Tenant Operations Portal — End-to-End Workflow', () => {
       page.getByText('Notifications & WhatsApp Settings')
     ).toBeVisible();
     await expect(
-      page.getByText('External WhatsApp Provider: Disabled (Pending Approval)')
+      page.getByText('WhatsApp Business API: Pending Activation')
     ).toBeVisible();
-    await expect(page.getByText('Renewal Reminder Schedule')).toBeVisible();
+    await expect(
+      page.getByText('Renewal Reminder Schedule', { exact: true })
+    ).toBeVisible();
 
     await page.goto(`/t/${TENANT_ID}/gym/reminders`);
     await expect(
-      page.getByRole('heading', { name: 'Renewal Reminders & Delivery Queue' })
+      page.getByRole('heading', { name: 'Renewal Reminders' })
     ).toBeVisible();
 
     await page.goto(

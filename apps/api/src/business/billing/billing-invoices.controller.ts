@@ -84,6 +84,9 @@ export class BillingInvoicesController {
       branchId: query.branchId,
       customerId: query.customerId,
       status: query.status,
+      q: query.q,
+      from: query.from,
+      to: query.to,
       limit: query.limit,
       cursor: query.cursor,
     });

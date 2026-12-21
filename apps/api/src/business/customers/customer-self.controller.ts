@@ -12,6 +12,7 @@ import {
   CurrentCustomerSelfContext,
   RequireCustomerSelfAccess,
 } from '../../foundation/tenants/tenant-context.guard';
+import { BranchRepository } from '../../infrastructure/firebase/branch.repository';
 import { CustomerRepository } from '../../infrastructure/firebase/customer.repository';
 import type { CustomerRecord } from './customers.types';
 
@@ -21,7 +22,9 @@ import type { CustomerRecord } from './customers.types';
 export class CustomerSelfController {
   constructor(
     @Inject(CustomerRepository)
-    private readonly customerRepository: CustomerRepository
+    private readonly customerRepository: CustomerRepository,
+    @Inject(BranchRepository)
+    private readonly branchRepository: BranchRepository
   ) {}
 
   @Get()
@@ -37,14 +40,44 @@ export class CustomerSelfController {
     @CurrentCustomerSelfContext() ctx: CustomerSelfContext
   ): Promise<{
     customer: CustomerRecord;
+    tenantName: string;
+    branch: {
+      branchId: string;
+      name: string;
+      location: string;
+      phone: string | null;
+    } | null;
     subscriptionWarning: boolean;
   }> {
     const customer = await this.customerRepository.getCustomerById({
       tenantId: ctx.tenant.tenantId,
       customerId: ctx.customerId,
     });
+    let branch: {
+      branchId: string;
+      name: string;
+      location: string;
+      phone: string | null;
+    } | null;
+    try {
+      const b = await this.branchRepository.getBranch({
+        tenantId: ctx.tenant.tenantId,
+        branchId: customer.branchId,
+        actorScope: { type: 'tenant' },
+      });
+      branch = {
+        branchId: b.branchId,
+        name: b.name,
+        location: b.location,
+        phone: b.phone,
+      };
+    } catch {
+      branch = null;
+    }
     return {
       customer,
+      tenantName: ctx.tenant.name,
+      branch,
       subscriptionWarning: ctx.subscriptionWarning,
     };
   }

@@ -2469,6 +2469,19 @@ export interface components {
             createdByUid: string;
             createdAt: string;
             updatedAt: string;
+            subscription?: {
+                /** @enum {string} */
+                subscriptionId: "current";
+                tenantId: string;
+                planCode: string;
+                /** @enum {string} */
+                status: "trial" | "active" | "past_due" | "suspended" | "canceled";
+                enabledProducts: string[];
+                effectiveFrom: string;
+                effectiveUntil: string | null;
+                updatedByUid: string;
+                updatedAt: string;
+            } | null;
         };
         TenantSettingsRecord: {
             /** @enum {string} */
@@ -2478,6 +2491,7 @@ export interface components {
             timezone: string;
             currency: string;
             locale: string;
+            defaultCountryCallingCode?: string | null;
             updatedByUid: string;
             updatedAt: string;
         };
@@ -2519,6 +2533,8 @@ export interface components {
                 branchIds: string[];
             };
             invitedByUid: string | null;
+            displayName?: string | null;
+            email?: string | null;
             createdAt: string;
             updatedAt: string;
         };
@@ -2545,10 +2561,13 @@ export interface components {
         AuditLogRecord: {
             eventId: string;
             actorUid: string;
+            actorDisplayName?: string | null;
+            actorEmail?: string | null;
             action: string;
             targetType: string;
             targetId: string;
             tenantId: string | null;
+            tenantName?: string | null;
             requestId: string;
             metadata: {
                 [key: string]: string | number | boolean | (null);
@@ -2566,6 +2585,19 @@ export interface components {
                 createdByUid: string;
                 createdAt: string;
                 updatedAt: string;
+                subscription?: {
+                    /** @enum {string} */
+                    subscriptionId: "current";
+                    tenantId: string;
+                    planCode: string;
+                    /** @enum {string} */
+                    status: "trial" | "active" | "past_due" | "suspended" | "canceled";
+                    enabledProducts: string[];
+                    effectiveFrom: string;
+                    effectiveUntil: string | null;
+                    updatedByUid: string;
+                    updatedAt: string;
+                } | null;
             }[];
             page: {
                 nextCursor: string | null;
@@ -2604,6 +2636,19 @@ export interface components {
                 createdByUid: string;
                 createdAt: string;
                 updatedAt: string;
+                subscription?: {
+                    /** @enum {string} */
+                    subscriptionId: "current";
+                    tenantId: string;
+                    planCode: string;
+                    /** @enum {string} */
+                    status: "trial" | "active" | "past_due" | "suspended" | "canceled";
+                    enabledProducts: string[];
+                    effectiveFrom: string;
+                    effectiveUntil: string | null;
+                    updatedByUid: string;
+                    updatedAt: string;
+                } | null;
             };
             settings: {
                 /** @enum {string} */
@@ -2613,6 +2658,7 @@ export interface components {
                 timezone: string;
                 currency: string;
                 locale: string;
+                defaultCountryCallingCode?: string | null;
                 updatedByUid: string;
                 updatedAt: string;
             };
@@ -2661,6 +2707,19 @@ export interface components {
                 createdByUid: string;
                 createdAt: string;
                 updatedAt: string;
+                subscription?: {
+                    /** @enum {string} */
+                    subscriptionId: "current";
+                    tenantId: string;
+                    planCode: string;
+                    /** @enum {string} */
+                    status: "trial" | "active" | "past_due" | "suspended" | "canceled";
+                    enabledProducts: string[];
+                    effectiveFrom: string;
+                    effectiveUntil: string | null;
+                    updatedByUid: string;
+                    updatedAt: string;
+                } | null;
             };
             settings: {
                 /** @enum {string} */
@@ -2670,6 +2729,7 @@ export interface components {
                 timezone: string;
                 currency: string;
                 locale: string;
+                defaultCountryCallingCode?: string | null;
                 updatedByUid: string;
                 updatedAt: string;
             } | null;
@@ -2703,6 +2763,19 @@ export interface components {
                 createdByUid: string;
                 createdAt: string;
                 updatedAt: string;
+                subscription?: {
+                    /** @enum {string} */
+                    subscriptionId: "current";
+                    tenantId: string;
+                    planCode: string;
+                    /** @enum {string} */
+                    status: "trial" | "active" | "past_due" | "suspended" | "canceled";
+                    enabledProducts: string[];
+                    effectiveFrom: string;
+                    effectiveUntil: string | null;
+                    updatedByUid: string;
+                    updatedAt: string;
+                } | null;
             };
         };
         SetTenantSubscriptionRequest: {
@@ -2761,10 +2834,13 @@ export interface components {
             data: {
                 eventId: string;
                 actorUid: string;
+                actorDisplayName?: string | null;
+                actorEmail?: string | null;
                 action: string;
                 targetType: string;
                 targetId: string;
                 tenantId: string | null;
+                tenantName?: string | null;
                 requestId: string;
                 metadata: {
                     [key: string]: string | number | boolean | (null);
@@ -2798,6 +2874,8 @@ export interface components {
                     branchIds: string[];
                 };
                 invitedByUid: string | null;
+                displayName?: string | null;
+                email?: string | null;
                 createdAt: string;
                 updatedAt: string;
             };
@@ -2813,6 +2891,19 @@ export interface components {
                 createdByUid: string;
                 createdAt: string;
                 updatedAt: string;
+                subscription?: {
+                    /** @enum {string} */
+                    subscriptionId: "current";
+                    tenantId: string;
+                    planCode: string;
+                    /** @enum {string} */
+                    status: "trial" | "active" | "past_due" | "suspended" | "canceled";
+                    enabledProducts: string[];
+                    effectiveFrom: string;
+                    effectiveUntil: string | null;
+                    updatedByUid: string;
+                    updatedAt: string;
+                } | null;
             };
             settings: {
                 /** @enum {string} */
@@ -2822,6 +2913,7 @@ export interface components {
                 timezone: string;
                 currency: string;
                 locale: string;
+                defaultCountryCallingCode?: string | null;
                 updatedByUid: string;
                 updatedAt: string;
             } | null;
@@ -2834,6 +2926,7 @@ export interface components {
                 slug: string;
                 /** @enum {string} */
                 status: "pending" | "active" | "suspended" | "archived";
+                defaultCountryCallingCode?: string | null;
             };
             enabledProducts: string[];
             membership: {
@@ -2853,6 +2946,7 @@ export interface components {
                 branchId: string;
                 name: string;
                 currency: string;
+                defaultCountryCallingCode?: string | null;
             }[];
             subscriptionWarning: boolean;
         };
@@ -2861,6 +2955,7 @@ export interface components {
             timezone?: string;
             currency?: string;
             locale?: string;
+            defaultCountryCallingCode?: string | null;
         };
         UpdateTenantSettingsResponse: {
             settings: {
@@ -2871,6 +2966,7 @@ export interface components {
                 timezone: string;
                 currency: string;
                 locale: string;
+                defaultCountryCallingCode?: string | null;
                 updatedByUid: string;
                 updatedAt: string;
             };
@@ -2898,10 +2994,13 @@ export interface components {
             data: {
                 eventId: string;
                 actorUid: string;
+                actorDisplayName?: string | null;
+                actorEmail?: string | null;
                 action: string;
                 targetType: string;
                 targetId: string;
                 tenantId: string | null;
+                tenantName?: string | null;
                 requestId: string;
                 metadata: {
                     [key: string]: string | number | boolean | (null);
@@ -2986,6 +3085,8 @@ export interface components {
                     branchIds: string[];
                 };
                 invitedByUid: string | null;
+                displayName?: string | null;
+                email?: string | null;
                 createdAt: string;
                 updatedAt: string;
             }[];
@@ -3024,6 +3125,8 @@ export interface components {
                     branchIds: string[];
                 };
                 invitedByUid: string | null;
+                displayName?: string | null;
+                email?: string | null;
                 createdAt: string;
                 updatedAt: string;
             };
@@ -3083,6 +3186,7 @@ export interface components {
             timezone: string;
             currency: string;
             locale: string;
+            defaultCountryCallingCode?: string | null;
             logoAssetPath: string | null;
             /** @enum {string} */
             status: "active" | "archived";
@@ -3103,6 +3207,7 @@ export interface components {
                 timezone: string;
                 currency: string;
                 locale: string;
+                defaultCountryCallingCode?: string | null;
                 logoAssetPath: string | null;
                 /** @enum {string} */
                 status: "active" | "archived";
@@ -3126,6 +3231,7 @@ export interface components {
             timezone?: string;
             currency?: string;
             locale?: string;
+            defaultCountryCallingCode?: string | null;
         };
         UpdateBranchRequest: {
             name?: string;
@@ -3136,6 +3242,7 @@ export interface components {
             timezone?: string;
             currency?: string;
             locale?: string;
+            defaultCountryCallingCode?: string | null;
         };
         BranchResponse: {
             branch: {
@@ -3149,6 +3256,7 @@ export interface components {
                 timezone: string;
                 currency: string;
                 locale: string;
+                defaultCountryCallingCode?: string | null;
                 logoAssetPath: string | null;
                 /** @enum {string} */
                 status: "active" | "archived";
@@ -3286,6 +3394,8 @@ export interface components {
             archivedByUid: string | null;
             linkedUid: string | null;
             linkedAt: string | null;
+            openReceivableMinor?: number | null;
+            openReceivableCurrency?: string | null;
             createdByUid: string;
             updatedByUid: string;
             createdAt: string;
@@ -3319,6 +3429,8 @@ export interface components {
                 archivedByUid: string | null;
                 linkedUid: string | null;
                 linkedAt: string | null;
+                openReceivableMinor?: number | null;
+                openReceivableCurrency?: string | null;
                 createdByUid: string;
                 updatedByUid: string;
                 createdAt: string;
@@ -3388,11 +3500,20 @@ export interface components {
                 archivedByUid: string | null;
                 linkedUid: string | null;
                 linkedAt: string | null;
+                openReceivableMinor?: number | null;
+                openReceivableCurrency?: string | null;
                 createdByUid: string;
                 updatedByUid: string;
                 createdAt: string;
                 updatedAt: string;
             };
+            tenantName?: string | null;
+            branch?: {
+                branchId: string;
+                name: string;
+                location: string;
+                phone: string | null;
+            } | null;
             subscriptionWarning: boolean;
         };
         CustomerLinkInvitationSummary: {
@@ -3455,6 +3576,8 @@ export interface components {
                 archivedByUid: string | null;
                 linkedUid: string | null;
                 linkedAt: string | null;
+                openReceivableMinor?: number | null;
+                openReceivableCurrency?: string | null;
                 createdByUid: string;
                 updatedByUid: string;
                 createdAt: string;
@@ -4213,6 +4336,7 @@ export interface components {
             tenantId: string;
             branchId: string;
             customerId: string;
+            customerName?: string | null;
             accountKey: string;
             currency: string;
             sequence: number;
@@ -4243,6 +4367,7 @@ export interface components {
                 tenantId: string;
                 branchId: string;
                 customerId: string;
+                customerName?: string | null;
                 accountKey: string;
                 currency: string;
                 sequence: number;
@@ -4328,8 +4453,11 @@ export interface components {
             paymentId: string;
             tenantId: string;
             branchId: string;
+            branchName?: string | null;
             branchTimeZone: string;
             customerId: string;
+            customerName?: string | null;
+            customerPhone?: string | null;
             accountKey: string;
             currency: string;
             amountMinor: number;
@@ -4379,8 +4507,11 @@ export interface components {
                 paymentId: string;
                 tenantId: string;
                 branchId: string;
+                branchName?: string | null;
                 branchTimeZone: string;
                 customerId: string;
+                customerName?: string | null;
+                customerPhone?: string | null;
                 accountKey: string;
                 currency: string;
                 amountMinor: number;
@@ -4428,8 +4559,11 @@ export interface components {
                 paymentId: string;
                 tenantId: string;
                 branchId: string;
+                branchName?: string | null;
                 branchTimeZone: string;
                 customerId: string;
+                customerName?: string | null;
+                customerPhone?: string | null;
                 accountKey: string;
                 currency: string;
                 amountMinor: number;
@@ -4464,11 +4598,14 @@ export interface components {
             receiptId: string;
             tenantId: string;
             branchId: string;
+            branchName?: string | null;
             currency: string;
             sourceSystem: string;
             legacyPaymentId: string;
             legacyTransactionId: string | null;
             customerId: string | null;
+            customerName?: string | null;
+            customerPhone?: string | null;
             legacyCustomerId: string;
             /** @enum {string} */
             resolutionStatus: "linked" | "unresolved_orphan_customer" | "unresolved_quarantined_customer";
@@ -4498,11 +4635,14 @@ export interface components {
                 receiptId: string;
                 tenantId: string;
                 branchId: string;
+                branchName?: string | null;
                 currency: string;
                 sourceSystem: string;
                 legacyPaymentId: string;
                 legacyTransactionId: string | null;
                 customerId: string | null;
+                customerName?: string | null;
+                customerPhone?: string | null;
                 legacyCustomerId: string;
                 /** @enum {string} */
                 resolutionStatus: "linked" | "unresolved_orphan_customer" | "unresolved_quarantined_customer";
@@ -4592,8 +4732,11 @@ export interface components {
             creditNoteNumber: string;
             tenantId: string;
             branchId: string;
+            branchName?: string | null;
             branchTimeZone: string;
             customerId: string;
+            customerName?: string | null;
+            customerPhone?: string | null;
             accountKey: string;
             currency: string;
             originalInvoiceId: string;
@@ -4628,8 +4771,11 @@ export interface components {
                 creditNoteNumber: string;
                 tenantId: string;
                 branchId: string;
+                branchName?: string | null;
                 branchTimeZone: string;
                 customerId: string;
+                customerName?: string | null;
+                customerPhone?: string | null;
                 accountKey: string;
                 currency: string;
                 originalInvoiceId: string;
@@ -4661,8 +4807,11 @@ export interface components {
                 creditNoteNumber: string;
                 tenantId: string;
                 branchId: string;
+                branchName?: string | null;
                 branchTimeZone: string;
                 customerId: string;
+                customerName?: string | null;
+                customerPhone?: string | null;
                 accountKey: string;
                 currency: string;
                 originalInvoiceId: string;
@@ -4694,8 +4843,11 @@ export interface components {
             refundId: string;
             tenantId: string;
             branchId: string;
+            branchName?: string | null;
             branchTimeZone: string;
             customerId: string;
+            customerName?: string | null;
+            customerPhone?: string | null;
             accountKey: string;
             currency: string;
             paymentId: string;
@@ -4730,8 +4882,11 @@ export interface components {
                 refundId: string;
                 tenantId: string;
                 branchId: string;
+                branchName?: string | null;
                 branchTimeZone: string;
                 customerId: string;
+                customerName?: string | null;
+                customerPhone?: string | null;
                 accountKey: string;
                 currency: string;
                 paymentId: string;
@@ -4758,8 +4913,11 @@ export interface components {
                 refundId: string;
                 tenantId: string;
                 branchId: string;
+                branchName?: string | null;
                 branchTimeZone: string;
                 customerId: string;
+                customerName?: string | null;
+                customerPhone?: string | null;
                 accountKey: string;
                 currency: string;
                 paymentId: string;
@@ -5770,7 +5928,7 @@ export interface components {
             branchId: string | null;
             branchName: string | null;
             /** @enum {string} */
-            source: "website" | "walk_in" | "phone";
+            source: "website" | "walk_in" | "phone" | "whatsapp" | "instagram" | "referral";
             /** @enum {string} */
             status: "new" | "contacted" | "follow_up" | "converted" | "closed";
             fullName: string;
@@ -5821,7 +5979,7 @@ export interface components {
         };
         CreatePortalInquiryBody: {
             /** @enum {string} */
-            source: "walk_in" | "phone";
+            source: "walk_in" | "phone" | "whatsapp" | "instagram" | "referral";
             branchId?: string | null;
             fullName: string;
             phone: string;
@@ -5862,7 +6020,7 @@ export interface components {
                 branchId: string | null;
                 branchName: string | null;
                 /** @enum {string} */
-                source: "website" | "walk_in" | "phone";
+                source: "website" | "walk_in" | "phone" | "whatsapp" | "instagram" | "referral";
                 /** @enum {string} */
                 status: "new" | "contacted" | "follow_up" | "converted" | "closed";
                 fullName: string;
@@ -5908,7 +6066,7 @@ export interface components {
                 branchId: string | null;
                 branchName: string | null;
                 /** @enum {string} */
-                source: "website" | "walk_in" | "phone";
+                source: "website" | "walk_in" | "phone" | "whatsapp" | "instagram" | "referral";
                 /** @enum {string} */
                 status: "new" | "contacted" | "follow_up" | "converted" | "closed";
                 fullName: string;
@@ -5948,7 +6106,7 @@ export interface components {
                 branchId: string | null;
                 branchName: string | null;
                 /** @enum {string} */
-                source: "website" | "walk_in" | "phone";
+                source: "website" | "walk_in" | "phone" | "whatsapp" | "instagram" | "referral";
                 /** @enum {string} */
                 status: "new" | "contacted" | "follow_up" | "converted" | "closed";
                 fullName: string;
@@ -6168,8 +6326,11 @@ export interface components {
                 paymentId: string;
                 tenantId: string;
                 branchId: string;
+                branchName?: string | null;
                 branchTimeZone: string;
                 customerId: string;
+                customerName?: string | null;
+                customerPhone?: string | null;
                 accountKey: string;
                 currency: string;
                 amountMinor: number;
@@ -6431,6 +6592,8 @@ export interface components {
             byPlan: {
                 planId: string;
                 planName: string;
+                branchId: string | null;
+                branchName: string | null;
                 currency: string;
                 durationMonths: number;
                 activeCount: number;
@@ -7402,6 +7565,8 @@ export interface operations {
         parameters: {
             query?: {
                 status?: "pending" | "active" | "suspended" | "archived";
+                subscriptionStatus?: "trial" | "active" | "past_due" | "suspended" | "canceled";
+                planCode?: string;
                 search?: string;
                 limit?: number;
                 cursor?: string;
@@ -8521,6 +8686,10 @@ export interface operations {
         parameters: {
             query?: {
                 action?: string;
+                actorUid?: string;
+                from?: string;
+                to?: string;
+                search?: string;
                 limit?: number;
                 cursor?: string;
             };
@@ -10152,6 +10321,7 @@ export interface operations {
                 status?: "active" | "archived";
                 phone?: string;
                 q?: string;
+                includeBalances?: "true" | "false";
                 limit?: number;
                 cursor?: string;
             };
@@ -11709,7 +11879,10 @@ export interface operations {
             query?: {
                 branchId?: string;
                 customerId?: string;
-                status?: "issued" | "partially_paid" | "paid" | "void";
+                status?: "issued" | "partially_paid" | "paid" | "void" | "open";
+                q?: string;
+                from?: string;
+                to?: string;
                 limit?: number;
                 cursor?: string;
             };
@@ -12101,6 +12274,10 @@ export interface operations {
                 branchId?: string;
                 customerId?: string;
                 status?: "posted" | "reversed";
+                method?: "cash" | "upi" | "card" | "bank_transfer" | "other";
+                from?: string;
+                to?: string;
+                q?: string;
                 limit?: number;
                 cursor?: string;
             };
@@ -12243,6 +12420,9 @@ export interface operations {
                 customerId?: string;
                 method?: "cash" | "upi" | "card" | "bank_transfer" | "other";
                 resolutionStatus?: "linked" | "unresolved_orphan_customer" | "unresolved_quarantined_customer";
+                from?: string;
+                to?: string;
+                q?: string;
                 limit?: number;
                 cursor?: string;
             };
@@ -14735,7 +14915,7 @@ export interface operations {
             query?: {
                 branchId?: string;
                 status?: "new" | "contacted" | "follow_up" | "converted" | "closed";
-                source?: "website" | "walk_in" | "phone";
+                source?: "website" | "walk_in" | "phone" | "whatsapp" | "instagram" | "referral";
                 assignedStaffUid?: string;
                 dueOnly?: "true" | "false";
                 q?: string;
@@ -15948,9 +16128,12 @@ export interface operations {
                 branchId?: string;
                 customerId?: string;
                 customerIds?: string;
+                planId?: string;
+                q?: string;
                 status?: "scheduled" | "active" | "canceled";
                 effectiveStatus?: "scheduled" | "active" | "expired" | "canceled" | "archived";
                 expiringWithinDays?: number;
+                expiryWindow?: "today" | "tomorrow" | "7d" | "30d" | "this_month";
                 limit?: number;
                 cursor?: string;
             };

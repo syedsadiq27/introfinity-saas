@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   keepPreviousData,
   useMutation,
@@ -17,6 +17,9 @@ import {
   MessageSquare,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Search,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -34,10 +37,12 @@ import {
   ErrorAlert,
   Input,
   Label,
+  Select,
   Skeleton,
   formatCalendarDate,
   formatDateTime,
   formatMinorCurrency,
+  formatStatusLabel,
 } from '@saas/ui';
 import { MembershipBillingDialog } from '@/components/membership-billing-dialog';
 import { WhatsAppShareDialog } from '@/components/whatsapp-share-dialog';
@@ -48,24 +53,48 @@ import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 type MembershipFilter =
   | 'all'
   | 'active'
+  | 'expiring_today'
+  | 'expiring_tomorrow'
   | 'expiring7'
   | 'expiring30'
+  | 'expiring_month'
   | 'scheduled'
   | 'expired'
   | 'archived'
   | 'canceled';
 
-function parseInitialFilter(raw: string | null): MembershipFilter {
+function parseInitialFilter(
+  filterParam: string | null,
+  expiryWindowParam: string | null
+): MembershipFilter {
+  if (expiryWindowParam === 'today') {
+    return 'expiring_today';
+  }
+  if (expiryWindowParam === 'tomorrow') {
+    return 'expiring_tomorrow';
+  }
+  if (expiryWindowParam === '7d') {
+    return 'expiring7';
+  }
+  if (expiryWindowParam === '30d') {
+    return 'expiring30';
+  }
+  if (expiryWindowParam === 'this_month') {
+    return 'expiring_month';
+  }
   if (
-    raw === 'active' ||
-    raw === 'expiring7' ||
-    raw === 'expiring30' ||
-    raw === 'scheduled' ||
-    raw === 'expired' ||
-    raw === 'archived' ||
-    raw === 'canceled'
+    filterParam === 'active' ||
+    filterParam === 'expiring_today' ||
+    filterParam === 'expiring_tomorrow' ||
+    filterParam === 'expiring7' ||
+    filterParam === 'expiring30' ||
+    filterParam === 'expiring_month' ||
+    filterParam === 'scheduled' ||
+    filterParam === 'expired' ||
+    filterParam === 'archived' ||
+    filterParam === 'canceled'
   ) {
-    return raw;
+    return filterParam;
   }
   return 'all';
 }
@@ -86,16 +115,48 @@ function statusBadgeTone(
   return 'neutral';
 }
 
+function formatMembershipBadge(
+  effectiveStatus: string,
+  daysRemaining: number
+): string {
+  if (effectiveStatus === 'active') {
+    if (daysRemaining === 0) {
+      return 'Expires today';
+    }
+    if (daysRemaining === 1) {
+      return 'Expires tomorrow';
+    }
+    if (daysRemaining <= 7) {
+      return `Expiring · ${daysRemaining}d`;
+    }
+    return 'Active';
+  }
+  return formatStatusLabel(effectiveStatus);
+}
+
 export default function GymMembershipsPage() {
   const { apiClient } = useAuth();
+  const router = useRouter();
   const { tenantId, selectedBranchId } = useTenantWorkspace();
-  const { can } = useTenantPermissions();
+  const { can, authorizedBranches } = useTenantPermissions();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
 
   const [filter, setFilter] = React.useState<MembershipFilter>(() =>
-    parseInitialFilter(searchParams.get('filter'))
+    parseInitialFilter(
+      searchParams.get('filter'),
+      searchParams.get('expiryWindow')
+    )
+  );
+  const [planIdFilter, setPlanIdFilter] = React.useState(
+    () => searchParams.get('planId') ?? ''
+  );
+  const [searchInput, setSearchInput] = React.useState(
+    () => searchParams.get('q') ?? ''
+  );
+  const [appliedSearch, setAppliedSearch] = React.useState(
+    () => (searchParams.get('q') ?? '').trim()
   );
   const [cursorStack, setCursorStack] = React.useState<string[]>([]);
   const [enrollOpen, setEnrollOpen] = React.useState(false);
@@ -137,27 +198,65 @@ export default function GymMembershipsPage() {
   }
 
   React.useEffect(() => {
-    const paramFilter = searchParams.get('filter');
-    if (paramFilter) {
-      setFilter(parseInitialFilter(paramFilter));
+    const timer = window.setTimeout(() => {
+      setAppliedSearch(searchInput.trim());
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams();
+    if (filter === 'expiring_today') {
+      params.set('expiryWindow', 'today');
+    } else if (filter === 'expiring_tomorrow') {
+      params.set('expiryWindow', 'tomorrow');
+    } else if (filter === 'expiring7') {
+      params.set('expiryWindow', '7d');
+    } else if (filter === 'expiring30') {
+      params.set('expiryWindow', '30d');
+    } else if (filter === 'expiring_month') {
+      params.set('expiryWindow', 'this_month');
+    } else if (filter !== 'all') {
+      params.set('filter', filter);
     }
-  }, [searchParams]);
+    if (planIdFilter) {
+      params.set('planId', planIdFilter);
+    }
+    if (appliedSearch) {
+      params.set('q', appliedSearch);
+    }
+    const qs = params.toString();
+    router.replace(
+      qs
+        ? `/t/${tenantId}/gym/memberships?${qs}`
+        : `/t/${tenantId}/gym/memberships`,
+      { scroll: false }
+    );
+  }, [filter, planIdFilter, appliedSearch, router, tenantId]);
 
   const currentCursor =
     cursorStack.length > 0 ? cursorStack[cursorStack.length - 1] : undefined;
 
   React.useEffect(() => {
     setCursorStack([]);
-  }, [selectedBranchId, filter]);
+  }, [selectedBranchId, filter, planIdFilter, appliedSearch]);
 
-  const branchesQuery = useQuery({
-    queryKey: keys.branches({ status: 'active' }),
+  const plansQuery = useQuery({
+    queryKey: keys.gymPlans({
+      branchId: selectedBranchId ?? undefined,
+      status: 'active',
+      limit: 100,
+    }),
     queryFn: async () =>
       unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/branches', {
+        await apiClient.GET('/v1/tenants/{tenantId}/gym/plans', {
           params: {
             path: { tenantId },
-            query: { status: 'active', limit: 50 },
+            query: {
+              branchId: selectedBranchId ?? undefined,
+              status: 'active',
+              limit: 100,
+            },
           },
         })
       ),
@@ -186,14 +285,27 @@ export default function GymMembershipsPage() {
     filter === 'canceled'
       ? filter
       : undefined;
-  const apiExpiringWithinDays =
-    filter === 'expiring7' ? 7 : filter === 'expiring30' ? 30 : undefined;
+
+  const apiExpiryWindow =
+    filter === 'expiring_today'
+      ? ('today' as const)
+      : filter === 'expiring_tomorrow'
+        ? ('tomorrow' as const)
+        : filter === 'expiring7'
+          ? ('7d' as const)
+          : filter === 'expiring30'
+            ? ('30d' as const)
+            : filter === 'expiring_month'
+              ? ('this_month' as const)
+              : undefined;
 
   const membershipsQuery = useQuery({
     queryKey: keys.gymMemberships({
       branchId: selectedBranchId ?? undefined,
       effectiveStatus: apiEffectiveStatus,
-      expiringWithinDays: apiExpiringWithinDays,
+      expiryWindow: apiExpiryWindow,
+      planId: planIdFilter || undefined,
+      q: appliedSearch || undefined,
       cursor: currentCursor,
       limit: 20,
     }),
@@ -206,7 +318,9 @@ export default function GymMembershipsPage() {
             query: {
               branchId: selectedBranchId ?? undefined,
               effectiveStatus: apiEffectiveStatus,
-              expiringWithinDays: apiExpiringWithinDays,
+              expiryWindow: apiExpiryWindow,
+              planId: planIdFilter || undefined,
+              q: appliedSearch || undefined,
               cursor: currentCursor,
               limit: 20,
             },
@@ -251,11 +365,8 @@ export default function GymMembershipsPage() {
   });
 
   const branchNameById = React.useMemo(
-    () =>
-      new Map(
-        (branchesQuery.data?.data ?? []).map((b) => [b.branchId, b.name])
-      ),
-    [branchesQuery.data]
+    () => new Map(authorizedBranches.map((b) => [b.branchId, b.name])),
+    [authorizedBranches]
   );
 
   const memberships = membershipsQuery.data?.data ?? [];
@@ -263,6 +374,7 @@ export default function GymMembershipsPage() {
   const summary = summaryQuery.data?.summary;
   const base = `/t/${tenantId}`;
   const canWrite = can('gym:memberships:write');
+  const plans = plansQuery.data?.data ?? [];
 
   const filterTabs: Array<{
     id: MembershipFilter;
@@ -271,6 +383,8 @@ export default function GymMembershipsPage() {
   }> = [
     { id: 'all', label: 'All', count: summary?.totalCount },
     { id: 'active', label: 'Active', count: summary?.activeCount },
+    { id: 'expiring_today', label: 'Expiring Today' },
+    { id: 'expiring_tomorrow', label: 'Tomorrow' },
     {
       id: 'expiring7',
       label: 'Expiring 7d',
@@ -281,14 +395,18 @@ export default function GymMembershipsPage() {
       label: 'Expiring 30d',
       count: summary?.expiringIn30DaysCount,
     },
+    { id: 'expiring_month', label: 'This Month' },
     { id: 'scheduled', label: 'Scheduled', count: summary?.scheduledCount },
     { id: 'expired', label: 'Expired', count: summary?.expiredCount },
     { id: 'archived', label: 'Archived', count: summary?.archivedCount },
     { id: 'canceled', label: 'Canceled', count: summary?.canceledCount },
   ];
 
+  const hasFilters =
+    filter !== 'all' || Boolean(planIdFilter) || Boolean(appliedSearch);
+
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
@@ -307,28 +425,90 @@ export default function GymMembershipsPage() {
         ) : null}
       </div>
 
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 py-3">
-          <div className="flex flex-wrap gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5">
-            {filterTabs.map((tab) => (
-              <button
-                key={tab.id}
+      <Card className="min-w-0 overflow-hidden">
+        <div className="space-y-3 border-b border-[var(--border-hairline)] px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5">
+              {filterTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    filter === tab.id
+                      ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-2xs'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  {tab.label}
+                  {typeof tab.count === 'number' ? (
+                    <span className="ml-1.5 tabular-nums text-[var(--ink-muted)]">
+                      {tab.count}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[var(--ink-muted)]" />
+              <Input
+                aria-label="Search memberships by member name or phone"
+                placeholder="Search member name or phone…"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                className="h-8 pl-8 pr-7 text-xs"
+              />
+              {searchInput ? (
+                <button
+                  type="button"
+                  aria-label="Clear membership search"
+                  onClick={() => {
+                    setSearchInput('');
+                    setAppliedSearch('');
+                  }}
+                  className="absolute right-2 top-2 cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+
+            <Select
+              aria-label="Filter by membership plan"
+              value={planIdFilter}
+              onChange={(e) => setPlanIdFilter(e.target.value)}
+              className="h-8 w-full text-xs sm:w-52"
+            >
+              <option value="">All plans</option>
+              {plans.map((p) => (
+                <option key={p.planId} value={p.planId}>
+                  {p.name}
+                  {p.branchId && branchNameById.get(p.branchId)
+                    ? ` (${branchNameById.get(p.branchId)})`
+                    : ''}
+                </option>
+              ))}
+            </Select>
+
+            {hasFilters ? (
+              <Button
                 type="button"
-                onClick={() => setFilter(tab.id)}
-                className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                  filter === tab.id
-                    ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-2xs'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setFilter('all');
+                  setPlanIdFilter('');
+                  setSearchInput('');
+                  setAppliedSearch('');
+                }}
               >
-                {tab.label}
-                {typeof tab.count === 'number' ? (
-                  <span className="ml-1.5 tabular-nums text-[var(--ink-muted)]">
-                    {tab.count}
-                  </span>
-                ) : null}
-              </button>
-            ))}
+                <RotateCcw className="h-3.5 w-3.5" />
+                Clear filters
+              </Button>
+            ) : null}
           </div>
         </div>
 
@@ -356,12 +536,12 @@ export default function GymMembershipsPage() {
               icon={<Activity className="h-5 w-5" />}
               title="No memberships found"
               description={
-                filter === 'all'
-                  ? 'Enroll a customer into an active plan to start tracking membership cycles.'
-                  : 'No memberships match this filter in the current branch scope.'
+                hasFilters
+                  ? 'No memberships match your current filters in this branch scope.'
+                  : 'Enroll a customer into an active plan to start tracking membership cycles.'
               }
               action={
-                canWrite && filter === 'all' ? (
+                canWrite && !hasFilters ? (
                   <Button size="sm" onClick={() => setEnrollOpen(true)}>
                     <Plus className="h-4 w-4" />
                     Enroll & Bill
@@ -409,12 +589,12 @@ export default function GymMembershipsPage() {
                         </p>
                       </td>
                       <td className="px-4 py-3.5">
-                        <Badge tone="neutral">
+                        <Badge tone="neutral" className="whitespace-nowrap">
                           {branchNameById.get(m.branchId) ?? m.branchId}
                         </Badge>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-[var(--ink-secondary)]">
-                        <p className="tabular-nums">
+                        <p className="whitespace-nowrap tabular-nums">
                           {formatCalendarDate(m.startDate)} →{' '}
                           {formatCalendarDate(m.endDate)}
                         </p>
@@ -425,7 +605,7 @@ export default function GymMembershipsPage() {
                           Renewals: {m.renewalCount}
                         </p>
                       </td>
-                      <td className="px-4 py-3.5 text-xs font-medium tabular-nums">
+                      <td className="whitespace-nowrap px-4 py-3.5 text-xs font-medium tabular-nums">
                         {formatMinorCurrency(
                           m.planSnapshot.priceMinor,
                           m.planSnapshot.currency
@@ -433,19 +613,20 @@ export default function GymMembershipsPage() {
                       </td>
                       <td className="px-4 py-3.5">
                         <Badge
+                          className="whitespace-nowrap"
                           tone={statusBadgeTone(
                             m.effectiveStatus,
                             m.daysRemaining
                           )}
                         >
-                          {m.effectiveStatus === 'active' &&
-                          m.daysRemaining <= 7
-                            ? `expiring (${m.daysRemaining}d)`
-                            : m.effectiveStatus}
+                          {formatMembershipBadge(
+                            m.effectiveStatus,
+                            m.daysRemaining
+                          )}
                         </Badge>
                       </td>
                       <td className="px-5 py-3.5 text-right">
-                        <div className="inline-flex flex-wrap justify-end gap-1">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1">
                           <Button
                             variant="ghost"
                             size="sm"
@@ -497,9 +678,14 @@ export default function GymMembershipsPage() {
                                   WhatsApp
                                 </Button>
                               ) : null}
+                              <span
+                                aria-hidden="true"
+                                className="mx-1 h-4 w-px bg-[var(--border-hairline)]"
+                              />
                               <Button
                                 variant="ghost"
                                 size="sm"
+                                className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
                                 onClick={() => {
                                   cancelMutation.reset();
                                   setCancelTargetId(m.membershipId);
@@ -539,11 +725,12 @@ export default function GymMembershipsPage() {
                     </div>
                     <Badge
                       tone={statusBadgeTone(m.effectiveStatus, m.daysRemaining)}
-                      className="shrink-0"
+                      className="shrink-0 whitespace-nowrap"
                     >
-                      {m.effectiveStatus === 'active' && m.daysRemaining <= 7
-                        ? `${m.daysRemaining}d left`
-                        : m.effectiveStatus}
+                      {formatMembershipBadge(
+                        m.effectiveStatus,
+                        m.daysRemaining
+                      )}
                     </Badge>
                   </div>
 
@@ -555,70 +742,77 @@ export default function GymMembershipsPage() {
                     <span>{branchNameById.get(m.branchId) ?? m.branchId}</span>
                   </div>
 
-                  <div className="flex flex-wrap justify-end gap-1.5">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setHistoryTargetId(m.membershipId)}
-                    >
-                      <History className="h-3.5 w-3.5" />
-                      History
-                    </Button>
-                    {canWrite &&
-                    m.effectiveStatus !== 'canceled' &&
-                    m.effectiveStatus !== 'archived' ? (
-                      <>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() =>
-                            setRenewTarget({
-                              membershipId: m.membershipId,
-                              customerId: m.customerId,
-                              customerFullName: m.customerFullName,
-                              branchId: m.branchId,
-                              planId: m.planId,
-                              renewalCount: m.renewalCount,
-                              effectiveStatus: m.effectiveStatus,
-                            })
-                          }
-                        >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                          Renew
-                        </Button>
-                        {can('tenant:notifications:send') ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setHistoryTargetId(m.membershipId)}
+                      >
+                        <History className="h-3.5 w-3.5" />
+                        History
+                      </Button>
+                      {canWrite &&
+                      m.effectiveStatus !== 'canceled' &&
+                      m.effectiveStatus !== 'archived' ? (
+                        <>
                           <Button
-                            variant="ghost"
+                            variant="secondary"
                             size="sm"
                             onClick={() =>
-                              setWaReminderTarget({
-                                customerId: m.customerId,
+                              setRenewTarget({
                                 membershipId: m.membershipId,
-                                planName: m.planSnapshot.name,
-                                endDate: m.endDate,
-                                timingPhrase: buildTimingPhrase(
-                                  m.effectiveStatus,
-                                  m.daysRemaining
-                                ),
+                                customerId: m.customerId,
+                                customerFullName: m.customerFullName,
+                                branchId: m.branchId,
+                                planId: m.planId,
+                                renewalCount: m.renewalCount,
+                                effectiveStatus: m.effectiveStatus,
                               })
                             }
                           >
-                            <MessageSquare className="h-3.5 w-3.5" />
-                            WhatsApp
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            Renew
                           </Button>
-                        ) : null}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            cancelMutation.reset();
-                            setCancelTargetId(m.membershipId);
-                          }}
-                        >
-                          <XCircle className="h-3.5 w-3.5" />
-                          Cancel
-                        </Button>
-                      </>
+                          {can('tenant:notifications:send') ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() =>
+                                setWaReminderTarget({
+                                  customerId: m.customerId,
+                                  membershipId: m.membershipId,
+                                  planName: m.planSnapshot.name,
+                                  endDate: m.endDate,
+                                  timingPhrase: buildTimingPhrase(
+                                    m.effectiveStatus,
+                                    m.daysRemaining
+                                  ),
+                                })
+                              }
+                            >
+                              <MessageSquare className="h-3.5 w-3.5" />
+                              WhatsApp
+                            </Button>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </div>
+                    {canWrite &&
+                    m.effectiveStatus !== 'canceled' &&
+                    m.effectiveStatus !== 'archived' ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+                        onClick={() => {
+                          cancelMutation.reset();
+                          setCancelTargetId(m.membershipId);
+                        }}
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Cancel
+                      </Button>
                     ) : null}
                   </div>
                 </div>
@@ -689,7 +883,7 @@ export default function GymMembershipsPage() {
       >
         <DialogContent
           title="Cancel membership"
-          description="Marks the membership as canceled without altering immutable billing invoices."
+          description="Marks the membership as canceled without altering existing billing invoices."
         >
           <form
             onSubmit={(e) => {
@@ -761,7 +955,7 @@ export default function GymMembershipsPage() {
               {(historyQuery.data?.data ?? []).map((evt) => (
                 <li key={evt.eventId} className="py-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <Badge tone="neutral">{evt.kind.replace(/_/g, ' ')}</Badge>
+                    <Badge tone="neutral">{formatStatusLabel(evt.kind)}</Badge>
                     <span className="text-[var(--ink-muted)]">
                       {formatDateTime(evt.createdAt)}
                     </span>

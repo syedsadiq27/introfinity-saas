@@ -70,7 +70,7 @@ function kindLabel(kind: PlatformInquiry['kind']): string {
   }
 }
 
-export default function PlatformInquiriesPage() {
+function PlatformInquiriesContent() {
   const { apiClient, hasPermission } = useAdminAuth();
   const queryClient = useQueryClient();
 
@@ -144,7 +144,7 @@ export default function PlatformInquiriesPage() {
   const items = inquiriesQuery.data?.items ?? [];
 
   return (
-    <AdminShell requiredPermissions={['platform:inquiries:read']}>
+    <>
       <div className="space-y-6">
         <PageHeader
           title="Platform Onboarding Inquiries"
@@ -205,6 +205,7 @@ export default function PlatformInquiriesPage() {
                 <Input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
+                  aria-label="Search platform onboarding inquiries"
                   placeholder="Search business or contact..."
                   className="h-9 w-52 pl-8 text-xs"
                 />
@@ -407,7 +408,7 @@ export default function PlatformInquiriesPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                   {canCreateTenant ? (
                     <Button asChild variant="secondary" size="sm">
-                      <Link href="/tenants/new">
+                      <Link href="/tenants?new=1">
                         Proceed to Manual Onboarding
                         <ArrowUpRight className="h-3.5 w-3.5" />
                       </Link>
@@ -437,6 +438,14 @@ export default function PlatformInquiriesPage() {
           ) : null}
         </DialogContent>
       </Dialog>
+    </>
+  );
+}
+
+export default function PlatformInquiriesPage() {
+  return (
+    <AdminShell requiredPermissions={['platform:inquiries:read']}>
+      <PlatformInquiriesContent />
     </AdminShell>
   );
 }

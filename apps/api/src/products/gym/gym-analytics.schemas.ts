@@ -30,6 +30,8 @@ export const gymMembershipSnapshotMetricsSchema = z.object({
 export const gymMembershipPlanBreakdownSchema = z.object({
   planId: z.string(),
   planName: z.string(),
+  branchId: z.string().nullable(),
+  branchName: z.string().nullable(),
   currency: z.string(),
   durationMonths: z.number().int().min(1),
   activeCount: z.number().int().min(0),

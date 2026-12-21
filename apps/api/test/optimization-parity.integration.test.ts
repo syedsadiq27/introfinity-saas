@@ -136,6 +136,7 @@ test('Phase 8D database optimizations preserve exact financial, aggregation, sea
     'gym:memberships:read',
     'tenant:invoices:read',
     'tenant:payments:read',
+    'tenant:reports:read',
     'tenant:branches:read',
   ];
   batch.set(adminDb.doc(`tenants/${tenantId}/roles/owner`), {

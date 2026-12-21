@@ -87,6 +87,14 @@ export const BILLING_PERMISSION_ENTRIES: readonly PermissionCatalogEntry[] = [
       'Read immutable double-entry subledger entries and historical balances',
   },
   {
+    key: 'tenant:reports:read',
+    scope: 'tenant',
+    productKey: null,
+    delegable: true,
+    description:
+      'Read financial performance reports, collections trends, and branch revenue comparisons',
+  },
+  {
     key: 'tenant:billing_reconciliation:read',
     scope: 'tenant',
     productKey: null,

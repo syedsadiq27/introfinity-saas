@@ -15,6 +15,8 @@ export type GymMembershipSnapshotMetrics = {
 export type GymMembershipPlanBreakdown = {
   planId: string;
   planName: string;
+  branchId: string | null;
+  branchName: string | null;
   currency: string;
   durationMonths: number;
   activeCount: number;

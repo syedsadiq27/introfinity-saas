@@ -64,56 +64,67 @@ export function CollectionTrendChart({
       </div>
 
       <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 p-3">
-        <div
-          className="flex h-40 items-end gap-1"
-          role="img"
-          aria-label={`Collection trend chart in ${currency}`}
-        >
-          {points.map((point) => {
-            const totalHeightPct =
-              maxMinor > 0
-                ? Math.max(
-                    point.grossCollectionsMinor > 0 ? 4 : 0,
-                    Math.round((point.grossCollectionsMinor / maxMinor) * 100)
-                  )
-                : 0;
-            const opPct =
-              point.grossCollectionsMinor > 0
-                ? Math.round(
-                    (point.operationalCollectionsMinor /
-                      point.grossCollectionsMinor) *
-                      100
-                  )
-                : 0;
-            const histPct = 100 - opPct;
-            const tooltip = `${point.bucket}: Gross ${formatMinorCurrency(point.grossCollectionsMinor, currency)} (Operational ${formatMinorCurrency(point.operationalCollectionsMinor, currency)}, Historical ${formatMinorCurrency(point.historicalCollectionsMinor, currency)}, Refunds ${formatMinorCurrency(point.refundsMinor, currency)})`;
+        <div className="relative">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 flex flex-col justify-between"
+          >
+            <div className="border-t border-dashed border-[var(--border-hairline)]" />
+            <div className="border-t border-dashed border-[var(--border-hairline)]" />
+            <div className="border-t border-[var(--border-hairline)]" />
+          </div>
 
-            return (
-              <div
-                key={point.bucket}
-                title={tooltip}
-                className="group relative flex h-full min-w-0 flex-1 flex-col justify-end"
-              >
+          <div
+            className="relative flex h-40 items-end justify-center gap-1.5"
+            role="img"
+            aria-label={`Collection trend chart in ${currency}`}
+          >
+            {points.map((point) => {
+              const totalHeightPct =
+                maxMinor > 0
+                  ? Math.max(
+                      point.grossCollectionsMinor > 0 ? 6 : 0,
+                      Math.round((point.grossCollectionsMinor / maxMinor) * 100)
+                    )
+                  : 0;
+              const opPct =
+                point.grossCollectionsMinor > 0
+                  ? Math.round(
+                      (point.operationalCollectionsMinor /
+                        point.grossCollectionsMinor) *
+                        100
+                    )
+                  : 0;
+              const histPct = 100 - opPct;
+              const tooltip = `${point.bucket}: Gross ${formatMinorCurrency(point.grossCollectionsMinor, currency)} (Operational ${formatMinorCurrency(point.operationalCollectionsMinor, currency)}, Historical ${formatMinorCurrency(point.historicalCollectionsMinor, currency)}, Refunds ${formatMinorCurrency(point.refundsMinor, currency)})`;
+
+              return (
                 <div
-                  className="flex w-full flex-col justify-end overflow-hidden rounded-t-sm transition-opacity group-hover:opacity-80"
-                  style={{ height: `${totalHeightPct}%` }}
+                  key={point.bucket}
+                  title={tooltip}
+                  className="group relative flex h-full min-w-0 flex-1 flex-col items-center justify-end"
                 >
-                  {point.historicalCollectionsMinor > 0 ? (
-                    <div
-                      className="w-full bg-amber-500"
-                      style={{ height: `${histPct}%` }}
-                    />
-                  ) : null}
-                  {point.operationalCollectionsMinor > 0 ? (
-                    <div
-                      className="w-full bg-emerald-600"
-                      style={{ height: `${opPct}%` }}
-                    />
-                  ) : null}
+                  <div
+                    className="flex w-full max-w-14 flex-col justify-end overflow-hidden rounded-t-md transition-opacity group-hover:opacity-85"
+                    style={{ height: `${totalHeightPct}%` }}
+                  >
+                    {point.historicalCollectionsMinor > 0 ? (
+                      <div
+                        className="w-full bg-amber-500"
+                        style={{ height: `${histPct}%` }}
+                      />
+                    ) : null}
+                    {point.operationalCollectionsMinor > 0 ? (
+                      <div
+                        className="w-full bg-emerald-600"
+                        style={{ height: `${opPct}%` }}
+                      />
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
 
         <div className="mt-2 flex items-center justify-between gap-1 text-[10px] text-muted-foreground">

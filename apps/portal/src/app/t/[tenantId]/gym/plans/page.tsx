@@ -12,6 +12,7 @@ import {
   Badge,
   Button,
   Card,
+  ConfirmDialog,
   Dialog,
   DialogContent,
   EmptyState,
@@ -68,6 +69,10 @@ export default function GymPlansPage() {
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [form, setForm] = React.useState<PlanFormState>(EMPTY_FORM);
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [archiveTarget, setArchiveTarget] = React.useState<{
+    planId: string;
+    name: string;
+  } | null>(null);
 
   const overviewQuery = useQuery({
     queryKey: keys.overview(),
@@ -231,6 +236,7 @@ export default function GymPlansPage() {
       );
     },
     onSuccess: async () => {
+      setArchiveTarget(null);
       await queryClient.invalidateQueries({ queryKey: keys.all });
     },
   });
@@ -245,8 +251,8 @@ export default function GymPlansPage() {
             Membership Plans
           </h1>
           <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
-            Branch-scoped or tenant-wide plans with immutable currency
-            resolution and duration pricing.
+            Configure branch-specific or all-branch membership plans, durations,
+            and pricing.
           </p>
         </div>
         {can('gym:plans:write') ? (
@@ -320,7 +326,7 @@ export default function GymPlansPage() {
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
                   <th className="px-5 py-3">Plan</th>
-                  <th className="px-4 py-3">Scope</th>
+                  <th className="px-4 py-3">Branch Scope</th>
                   <th className="px-4 py-3">Duration</th>
                   <th className="px-4 py-3">Price</th>
                   <th className="px-5 py-3 text-right">Actions</th>
@@ -349,7 +355,7 @@ export default function GymPlansPage() {
                         {plan.branchId
                           ? (branchMap.get(plan.branchId)?.name ??
                             plan.branchId)
-                          : 'Tenant-wide'}
+                          : 'All branches'}
                       </Badge>
                     </td>
                     <td className="px-4 py-3.5 text-xs text-[var(--ink-secondary)]">
@@ -372,14 +378,19 @@ export default function GymPlansPage() {
                                 <Pencil className="h-3.5 w-3.5" />
                                 Edit
                               </Button>
+                              <span
+                                aria-hidden="true"
+                                className="mx-1 h-4 w-px bg-[var(--border-hairline)]"
+                              />
                               <Button
                                 variant="ghost"
                                 size="sm"
+                                className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
                                 disabled={transitionMutation.isPending}
                                 onClick={() =>
-                                  transitionMutation.mutate({
+                                  setArchiveTarget({
                                     planId: plan.planId,
-                                    action: 'archive',
+                                    name: plan.name,
                                   })
                                 }
                               >
@@ -419,7 +430,7 @@ export default function GymPlansPage() {
           title={
             form.planId ? 'Edit Membership Plan' : 'Create Membership Plan'
           }
-          description="Plan snapshots are copied onto each enrollment so later edits never alter historical memberships."
+          description="Changes apply only to new enrollments and renewals—existing member cycles keep their original pricing."
         >
           <form
             onSubmit={(e) => {
@@ -451,7 +462,7 @@ export default function GymPlansPage() {
                     setForm((f) => ({ ...f, branchId: e.target.value }))
                   }
                 >
-                  <option value="">Tenant-wide ({tenantCurrency})</option>
+                  <option value="">All branches ({tenantCurrency})</option>
                   {branches.map((b) => (
                     <option key={b.branchId} value={b.branchId}>
                       {b.name} ({b.currency})
@@ -567,6 +578,30 @@ export default function GymPlansPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(archiveTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setArchiveTarget(null);
+          }
+        }}
+        title={`Archive "${archiveTarget?.name ?? 'plan'}"?`}
+        description="Archived plans cannot be selected for new enrollments. Existing active memberships on this plan continue unaffected."
+        confirmLabel="Archive plan"
+        loading={transitionMutation.isPending}
+        error={
+          transitionMutation.isError ? transitionMutation.error.message : null
+        }
+        onConfirm={() => {
+          if (archiveTarget) {
+            transitionMutation.mutate({
+              planId: archiveTarget.planId,
+              action: 'archive',
+            });
+          }
+        }}
+      />
     </div>
   );
 }

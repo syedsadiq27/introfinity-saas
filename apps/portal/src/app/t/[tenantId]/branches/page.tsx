@@ -11,19 +11,36 @@ import {
 import {
   Badge,
   Button,
+  COUNTRY_CALLING_CODES,
   Card,
+  ConfirmDialog,
   Dialog,
   DialogContent,
   EmptyState,
   ErrorAlert,
   Input,
   Label,
+  Select,
   Skeleton,
 } from '@saas/ui';
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
+
+const COMMON_TIMEZONES = [
+  'Asia/Kolkata',
+  'Asia/Dubai',
+  'Asia/Riyadh',
+  'Asia/Singapore',
+  'Europe/London',
+  'America/New_York',
+  'America/Los_Angeles',
+  'Australia/Sydney',
+  'UTC',
+];
+
+const COMMON_CURRENCIES = ['INR', 'USD', 'AED', 'GBP', 'EUR', 'SGD', 'SAR', 'AUD', 'CAD'];
 
 type BranchFormState = {
   branchId: string | null;
@@ -35,6 +52,7 @@ type BranchFormState = {
   timezone: string;
   currency: string;
   locale: string;
+  defaultCountryCallingCode: string;
 };
 
 const EMPTY_BRANCH: BranchFormState = {
@@ -47,6 +65,7 @@ const EMPTY_BRANCH: BranchFormState = {
   timezone: 'UTC',
   currency: 'USD',
   locale: 'en-US',
+  defaultCountryCallingCode: '',
 };
 
 export default function BranchesPage() {
@@ -62,6 +81,10 @@ export default function BranchesPage() {
   );
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [form, setForm] = React.useState<BranchFormState>(EMPTY_BRANCH);
+  const [archiveTarget, setArchiveTarget] = React.useState<{
+    branchId: string;
+    name: string;
+  } | null>(null);
 
   const overviewQuery = useQuery({
     queryKey: keys.overview(),
@@ -96,6 +119,7 @@ export default function BranchesPage() {
       timezone: defaults?.timezone ?? 'UTC',
       currency: defaults?.currency ?? 'USD',
       locale: defaults?.locale ?? 'en-US',
+      defaultCountryCallingCode: defaults?.defaultCountryCallingCode ?? '',
     });
     setDialogOpen(true);
   };
@@ -114,6 +138,7 @@ export default function BranchesPage() {
       timezone: b.timezone,
       currency: b.currency,
       locale: b.locale,
+      defaultCountryCallingCode: b.defaultCountryCallingCode ?? '',
     });
     setDialogOpen(true);
   };
@@ -129,6 +154,7 @@ export default function BranchesPage() {
         timezone: form.timezone.trim(),
         currency: form.currency.trim().toUpperCase(),
         locale: form.locale.trim(),
+        defaultCountryCallingCode: form.defaultCountryCallingCode.trim() || null,
       };
       if (form.branchId) {
         return unwrapApiResponse(
@@ -177,6 +203,7 @@ export default function BranchesPage() {
       );
     },
     onSuccess: async () => {
+      setArchiveTarget(null);
       await queryClient.invalidateQueries({ queryKey: keys.all });
     },
   });
@@ -191,8 +218,8 @@ export default function BranchesPage() {
             Branches
           </h1>
           <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
-            Manage physical locations, timezones, and ISO-4217 billing
-            currencies.
+            Manage physical locations, local timezones, currencies, and phone
+            country defaults.
           </p>
         </div>
         {can('tenant:branches:write') ? (
@@ -248,7 +275,7 @@ export default function BranchesPage() {
             <EmptyState
               icon={<MapPin className="h-5 w-5" />}
               title={`No ${statusFilter} branches`}
-              description="Add a branch location to configure customers, plans, and billing."
+              description="Add a branch location to configure members, plans, and billing."
               action={
                 can('tenant:branches:write') && statusFilter === 'active' ? (
                   <Button size="sm" onClick={openCreate}>
@@ -267,7 +294,7 @@ export default function BranchesPage() {
                   <th className="px-5 py-3">Branch</th>
                   <th className="px-4 py-3">Location</th>
                   <th className="hidden px-4 py-3 md:table-cell">
-                    Timezone & Locale
+                    Timezone &amp; Defaults
                   </th>
                   <th className="px-4 py-3">Currency</th>
                   <th className="px-5 py-3 text-right">Actions</th>
@@ -294,7 +321,12 @@ export default function BranchesPage() {
                     </td>
                     <td className="hidden px-4 py-3.5 text-xs text-[var(--ink-muted)] md:table-cell">
                       <p>{branch.timezone}</p>
-                      <p>{branch.locale}</p>
+                      <p>
+                        {branch.locale}
+                        {branch.defaultCountryCallingCode
+                          ? ` · Phone ${branch.defaultCountryCallingCode}`
+                          : ''}
+                      </p>
                     </td>
                     <td className="px-4 py-3.5">
                       <Badge tone="neutral">{branch.currency}</Badge>
@@ -312,14 +344,19 @@ export default function BranchesPage() {
                                 <Pencil className="h-3.5 w-3.5" />
                                 Edit
                               </Button>
+                              <span
+                                aria-hidden="true"
+                                className="mx-1 h-4 w-px bg-[var(--border-hairline)]"
+                              />
                               <Button
                                 variant="ghost"
                                 size="sm"
+                                className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
                                 disabled={transitionMutation.isPending}
                                 onClick={() =>
-                                  transitionMutation.mutate({
+                                  setArchiveTarget({
                                     branchId: branch.branchId,
-                                    action: 'archive',
+                                    name: branch.name,
                                   })
                                 }
                               >
@@ -357,7 +394,7 @@ export default function BranchesPage() {
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent
           title={form.branchId ? 'Edit Branch' : 'Add Branch'}
-          description="Branch timezone governs membership day boundaries and branch currency governs local billing."
+          description="Branch timezone determines daily membership boundaries and branch currency governs local billing."
         >
           <form
             onSubmit={(e) => {
@@ -390,7 +427,7 @@ export default function BranchesPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="br-code">Code (optional, lowercase slug)</Label>
+                <Label htmlFor="br-code">Branch Code (optional)</Label>
                 <Input
                   id="br-code"
                   value={form.code}
@@ -409,7 +446,7 @@ export default function BranchesPage() {
                 onChange={(e) =>
                   setForm((f) => ({ ...f, location: e.target.value }))
                 }
-                placeholder="123 Sheikh Zayed Rd, Dubai"
+                placeholder="123 Main Street, City"
                 required
               />
             </div>
@@ -425,7 +462,7 @@ export default function BranchesPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="br-phone">Phone (optional)</Label>
+                <Label htmlFor="br-phone">Branch Phone (optional)</Label>
                 <Input
                   id="br-phone"
                   value={form.phone}
@@ -437,21 +474,28 @@ export default function BranchesPage() {
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="space-y-1.5">
-                <Label htmlFor="br-tz">Timezone (IANA)</Label>
+                <Label htmlFor="br-tz">Timezone</Label>
                 <Input
                   id="br-tz"
+                  list="branch-tz-list"
                   value={form.timezone}
                   onChange={(e) =>
                     setForm((f) => ({ ...f, timezone: e.target.value }))
                   }
-                  placeholder="Asia/Dubai"
+                  placeholder="Asia/Kolkata"
                   required
                 />
+                <datalist id="branch-tz-list">
+                  {COMMON_TIMEZONES.map((tz) => (
+                    <option key={tz} value={tz} />
+                  ))}
+                </datalist>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="br-currency">Currency (ISO-4217)</Label>
+                <Label htmlFor="br-currency">Billing Currency</Label>
                 <Input
                   id="br-currency"
+                  list="branch-currency-list"
                   value={form.currency}
                   onChange={(e) =>
                     setForm((f) => ({
@@ -460,9 +504,14 @@ export default function BranchesPage() {
                     }))
                   }
                   maxLength={3}
-                  placeholder="AED"
+                  placeholder="INR"
                   required
                 />
+                <datalist id="branch-currency-list">
+                  {COMMON_CURRENCIES.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="br-locale">Locale</Label>
@@ -472,10 +521,37 @@ export default function BranchesPage() {
                   onChange={(e) =>
                     setForm((f) => ({ ...f, locale: e.target.value }))
                   }
-                  placeholder="en-AE"
+                  placeholder="en-IN"
                   required
                 />
               </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="br-calling-code">
+                Default Phone Country Code (optional override)
+              </Label>
+              <Select
+                id="br-calling-code"
+                value={form.defaultCountryCallingCode}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    defaultCountryCallingCode: e.target.value,
+                  }))
+                }
+              >
+                <option value="">
+                  Use business default
+                  {defaults?.defaultCountryCallingCode
+                    ? ` (${defaults.defaultCountryCallingCode})`
+                    : ''}
+                </option>
+                {COUNTRY_CALLING_CODES.map((c) => (
+                  <option key={`${c.country}-${c.code}`} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </Select>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button
@@ -497,6 +573,30 @@ export default function BranchesPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(archiveTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setArchiveTarget(null);
+          }
+        }}
+        title={`Archive branch "${archiveTarget?.name ?? ''}"?`}
+        description="Archived branches cannot accept new member enrollments. Historical records remain intact and you can reactivate the branch later."
+        confirmLabel="Archive branch"
+        loading={transitionMutation.isPending}
+        error={
+          transitionMutation.isError ? transitionMutation.error.message : null
+        }
+        onConfirm={() => {
+          if (archiveTarget) {
+            transitionMutation.mutate({
+              branchId: archiveTarget.branchId,
+              action: 'archive',
+            });
+          }
+        }}
+      />
     </div>
   );
 }

@@ -229,13 +229,24 @@ export const gymMembershipRecordSchema = z.object({
   updatedAt: z.string(),
 });
 
+export const MEMBERSHIP_EXPIRY_WINDOWS = [
+  'today',
+  'tomorrow',
+  '7d',
+  '30d',
+  'this_month',
+] as const;
+
 export const listGymMembershipsQuerySchema = z.object({
   branchId: resourceIdSchema.optional(),
   customerId: resourceIdSchema.optional(),
   customerIds: z.string().trim().min(1).max(2000).optional(),
+  planId: resourceIdSchema.optional(),
+  q: z.string().trim().min(1).max(120).optional(),
   status: z.enum(STORED_MEMBERSHIP_STATUSES).optional(),
   effectiveStatus: z.enum(EFFECTIVE_MEMBERSHIP_STATUSES).optional(),
-  expiringWithinDays: z.coerce.number().int().min(1).max(365).optional(),
+  expiringWithinDays: z.coerce.number().int().min(0).max(365).optional(),
+  expiryWindow: z.enum(MEMBERSHIP_EXPIRY_WINDOWS).optional(),
   ...cursorPaginationQueryShape,
 });
 

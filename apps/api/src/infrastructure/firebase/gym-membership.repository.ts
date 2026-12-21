@@ -23,6 +23,10 @@ import {
 } from '../../business/billing/billing-reporting-policy';
 import type { InvoiceStatus } from '../../business/billing/billing.types';
 import { todayInTimeZone } from '../../business/branches/branch-policy';
+import {
+  CUSTOMER_SEARCH_INDEX_VERSION,
+  selectCustomerSearchTrigram,
+} from '../../business/customers/customer-policy';
 import { scopeCovers } from '../../foundation/access-control/access-policy';
 import type { TenantScope } from '../../foundation/tenants/tenant.types';
 import {
@@ -514,9 +518,12 @@ export class GymMembershipRepository {
     branchId?: string;
     customerId?: string;
     customerIds?: string[];
+    planId?: string;
+    q?: string;
     status?: StoredMembershipStatus;
     effectiveStatus?: EffectiveMembershipStatus;
     expiringWithinDays?: number;
+    expiryWindow?: 'today' | 'tomorrow' | '7d' | '30d' | 'this_month';
     limit: number;
     cursor?: string;
   }): Promise<{ items: GymMembershipRecord[]; nextCursor: string | null }> {
@@ -533,12 +540,86 @@ export class GymMembershipRepository {
       });
     }
 
-    const customerIdSet =
+    const db = this.firebase.firestore;
+    let customerIdSet =
       params.customerIds && params.customerIds.length > 0
         ? new Set(params.customerIds.slice(0, 50))
         : null;
 
-    const db = this.firebase.firestore;
+    const searchLower = params.q?.trim().toLowerCase() ?? '';
+    if (searchLower.length > 0 && !params.customerId) {
+      const searchDigits = searchLower.replace(/\D/g, '');
+      const custPath = `tenants/${params.tenantId}/customers`;
+      const custCol = db.collection(custPath);
+      const effectiveBranch =
+        params.branchId ??
+        (params.actorScope.type === 'branches' &&
+        params.actorScope.branchIds.length === 1
+          ? params.actorScope.branchIds[0]
+          : undefined);
+      const trigram = selectCustomerSearchTrigram(searchLower);
+      let custQuery: FirebaseFirestore.Query = custCol;
+      if (effectiveBranch) {
+        custQuery = custQuery.where('branchId', '==', effectiveBranch);
+      }
+      if (trigram) {
+        const [totalSnap, indexedSnap] = await Promise.all([
+          custQuery.count().get(),
+          custQuery
+            .where('searchIndexVersion', '==', CUSTOMER_SEARCH_INDEX_VERSION)
+            .count()
+            .get(),
+        ]);
+        const total = Number(totalSnap.data().count ?? 0);
+        const indexed = Number(indexedSnap.data().count ?? 0);
+        if (total > 0 && indexed === total) {
+          custQuery = custQuery.where(
+            'searchTrigrams',
+            'array-contains',
+            trigram
+          );
+        }
+      }
+      const custSnap = await custQuery.limit(200).get();
+      const matchedIds: string[] = [];
+      for (const doc of custSnap.docs) {
+        const data = doc.data() as Record<string, unknown>;
+        const bId = String(data.branchId ?? '');
+        if (
+          !scopeCovers(params.actorScope, {
+            type: 'branches',
+            branchIds: [bId],
+          })
+        ) {
+          continue;
+        }
+        const name = String(data.fullName ?? '').toLowerCase();
+        const phone = String(data.phone ?? '').toLowerCase();
+        const email = String(data.email ?? '').toLowerCase();
+        const phoneDigits = phone.replace(/\D/g, '');
+        if (
+          name.includes(searchLower) ||
+          phone.includes(searchLower) ||
+          email.includes(searchLower) ||
+          (searchDigits.length >= 3 && phoneDigits.includes(searchDigits))
+        ) {
+          matchedIds.push(doc.id);
+          if (matchedIds.length >= 50) {
+            break;
+          }
+        }
+      }
+      if (matchedIds.length === 0) {
+        return { items: [], nextCursor: null };
+      }
+      customerIdSet = customerIdSet
+        ? new Set(matchedIds.filter((id) => customerIdSet!.has(id)))
+        : new Set(matchedIds);
+      if (customerIdSet.size === 0) {
+        return { items: [], nextCursor: null };
+      }
+    }
+
     const collectionPath = `tenants/${params.tenantId}/gymMemberships`;
     let query: FirebaseFirestore.Query = db.collection(collectionPath);
 
@@ -547,6 +628,9 @@ export class GymMembershipRepository {
     }
     if (params.customerId) {
       query = query.where('customerId', '==', params.customerId);
+    }
+    if (params.planId) {
+      query = query.where('planId', '==', params.planId);
     }
     if (params.status) {
       query = query.where('status', '==', params.status);
@@ -576,6 +660,9 @@ export class GymMembershipRepository {
         if (customerIdSet && !customerIdSet.has(membership.customerId)) {
           return false;
         }
+        if (params.planId && membership.planId !== params.planId) {
+          return false;
+        }
         if (params.status && membership.status !== params.status) {
           return false;
         }
@@ -588,9 +675,48 @@ export class GymMembershipRepository {
         if (
           params.expiringWithinDays !== undefined &&
           (membership.effectiveStatus !== 'active' ||
+            membership.daysRemaining < 0 ||
             membership.daysRemaining > params.expiringWithinDays)
         ) {
           return false;
+        }
+        if (params.expiryWindow) {
+          if (membership.effectiveStatus !== 'active') {
+            return false;
+          }
+          if (
+            params.expiryWindow === 'today' &&
+            membership.daysRemaining !== 0
+          ) {
+            return false;
+          }
+          if (
+            params.expiryWindow === 'tomorrow' &&
+            membership.daysRemaining !== 1
+          ) {
+            return false;
+          }
+          if (
+            params.expiryWindow === '7d' &&
+            (membership.daysRemaining < 0 || membership.daysRemaining > 7)
+          ) {
+            return false;
+          }
+          if (
+            params.expiryWindow === '30d' &&
+            (membership.daysRemaining < 0 || membership.daysRemaining > 30)
+          ) {
+            return false;
+          }
+          if (params.expiryWindow === 'this_month') {
+            const todayIso = todayInTimeZone(membership.branchTimeZone, now);
+            if (
+              membership.daysRemaining < 0 ||
+              membership.endDate.slice(0, 7) !== todayIso.slice(0, 7)
+            ) {
+              return false;
+            }
+          }
         }
         return true;
       },
@@ -598,6 +724,7 @@ export class GymMembershipRepository {
       exactBatchSize:
         !customerIdSet &&
         !params.effectiveStatus &&
+        !params.expiryWindow &&
         params.expiringWithinDays === undefined &&
         (params.actorScope.type === 'tenant' || Boolean(params.branchId)),
     });

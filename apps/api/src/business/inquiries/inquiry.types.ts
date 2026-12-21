@@ -1,4 +1,11 @@
-export const TENANT_INQUIRY_SOURCES = ['website', 'walk_in', 'phone'] as const;
+export const TENANT_INQUIRY_SOURCES = [
+  'website',
+  'walk_in',
+  'phone',
+  'whatsapp',
+  'instagram',
+  'referral',
+] as const;
 
 export type TenantInquirySource = (typeof TENANT_INQUIRY_SOURCES)[number];
 

@@ -70,6 +70,8 @@ export const customerRecordSchema = z.object({
   archivedByUid: z.string().nullable(),
   linkedUid: z.string().nullable(),
   linkedAt: z.string().nullable(),
+  openReceivableMinor: z.number().int().min(0).nullable().optional(),
+  openReceivableCurrency: z.string().nullable().optional(),
   createdByUid: z.string(),
   updatedByUid: z.string(),
   createdAt: z.string(),
@@ -81,6 +83,10 @@ export const listCustomersQuerySchema = z.object({
   status: z.enum(CUSTOMER_STATUSES).optional(),
   phone: e164PhoneInputSchema.optional(),
   q: z.string().trim().min(1).max(120).optional(),
+  includeBalances: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
   ...cursorPaginationQueryShape,
 });
 
@@ -131,6 +137,16 @@ export const updateCustomerBodySchema = z
 
 export const customerResponseSchema = z.object({
   customer: customerRecordSchema,
+  tenantName: z.string().nullable().optional(),
+  branch: z
+    .object({
+      branchId: z.string(),
+      name: z.string(),
+      location: z.string(),
+      phone: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
   subscriptionWarning: z.boolean(),
 });
 

@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowDownRight,
@@ -63,14 +64,23 @@ function formatMethodLabel(method: string): string {
   return method.replace(/_/g, ' ').toUpperCase();
 }
 
+function parsePeriod(raw: string | null): PeriodKey {
+  if (raw === 'daily' || raw === 'weekly' || raw === 'monthly' || raw === 'custom') {
+    return raw;
+  }
+  return 'monthly';
+}
+
 export default function ReportsPage() {
   const { apiClient } = useAuth();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const { tenantId, selectedBranchId } = useTenantWorkspace();
   const { enabledProducts, can } = useTenantPermissions();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
 
   const hasGymProduct = enabledProducts.includes('gym');
-  const canReadFinancials = can('tenant:payments:read');
+  const canReadFinancials = can('tenant:reports:read');
   const canReadMemberships = hasGymProduct && can('gym:memberships:read');
 
   const todayIso = React.useMemo(
@@ -82,10 +92,35 @@ export default function ReportsPage() {
     [todayIso]
   );
 
-  const [period, setPeriod] = React.useState<PeriodKey>('monthly');
-  const [customFrom, setCustomFrom] = React.useState(monthStartIso);
-  const [customTo, setCustomTo] = React.useState(todayIso);
+  const [period, setPeriod] = React.useState<PeriodKey>(() =>
+    parsePeriod(searchParams.get('period'))
+  );
+  const [customFrom, setCustomFrom] = React.useState(
+    () => searchParams.get('from') || monthStartIso
+  );
+  const [customTo, setCustomTo] = React.useState(
+    () => searchParams.get('to') || todayIso
+  );
   const [includeHistorical, setIncludeHistorical] = React.useState(true);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams();
+    if (period !== 'monthly') {
+      params.set('period', period);
+    }
+    if (period === 'custom') {
+      if (customFrom) {
+        params.set('from', customFrom);
+      }
+      if (customTo) {
+        params.set('to', customTo);
+      }
+    }
+    const qs = params.toString();
+    router.replace(qs ? `/t/${tenantId}/reports?${qs}` : `/t/${tenantId}/reports`, {
+      scroll: false,
+    });
+  }, [period, customFrom, customTo, router, tenantId]);
 
   const queryParams = React.useMemo(
     () => ({
@@ -324,8 +359,8 @@ export default function ReportsPage() {
                         hint={`Recognized earned (pre-tax) · Invoiced gross: ${formatMinorCurrency(summary.current.invoicedMinor, summary.currency)}`}
                       />
                       <Link
-                        href={`/t/${tenantId}/billing/invoices`}
-                        className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        href={`/t/${tenantId}/billing/invoices?status=open`}
+                        className="group block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <StatCard
                           label="Outstanding Dues"
@@ -333,7 +368,8 @@ export default function ReportsPage() {
                             summary.outstandingDuesMinor,
                             summary.currency
                           )}
-                          hint={`${summary.openInvoiceCount} open invoice(s) across scope`}
+                          hint={`${summary.openInvoiceCount} open invoice(s) — view dues →`}
+                          className="transition-colors group-hover:border-[var(--brand-primary)]/40"
                         />
                       </Link>
                     </div>
@@ -556,8 +592,16 @@ export default function ReportsPage() {
               <div className="flex items-start gap-2 rounded-xl border border-[var(--border-hairline)] bg-muted/30 p-3 text-xs text-muted-foreground">
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-foreground/70" />
                 <div className="space-y-1">
-                  <p>{financial.notes.collectionsVsEarnedRevenue}</p>
-                  <p>{financial.notes.historicalReceiptsSource}</p>
+                  <p>
+                    Collections reflect payments received in this period; earned
+                    revenue reflects pre-tax invoiced services net of credit
+                    notes.
+                  </p>
+                  <p>
+                    Migrated historical receipts are included only when the
+                    toggle above is enabled and remain separate from live
+                    receivables.
+                  </p>
                 </div>
               </div>
             </div>
@@ -616,25 +660,42 @@ export default function ReportsPage() {
                   }
                 />
                 <Link
-                  href={`/t/${tenantId}/gym/memberships?status=active`}
-                  className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  href={`/t/${tenantId}/gym/memberships?filter=active`}
+                  className="group block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <StatCard
                     label="Active Memberships"
                     value={memberships.snapshot.activeCount}
-                    hint={`${memberships.snapshot.expiredCount} expired · ${memberships.snapshot.archivedCount} archived`}
+                    hint={`${memberships.snapshot.expiredCount} expired · ${memberships.snapshot.archivedCount} archived →`}
+                    className="transition-colors group-hover:border-[var(--brand-primary)]/40"
                   />
                 </Link>
-                <Link
-                  href={`/t/${tenantId}/gym/memberships?filter=expiring7`}
-                  className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <StatCard
-                    label="Expiring Radar"
-                    value={`${memberships.snapshot.expiringTodayCount} today`}
-                    hint={`${memberships.snapshot.expiringIn7DaysCount} within 7d · ${memberships.snapshot.expiringIn30DaysCount} within 30d`}
-                  />
-                </Link>
+                <Card className="p-4">
+                  <p className="text-xs font-medium text-[var(--ink-muted)]">
+                    Expiring Radar
+                  </p>
+                  <Link
+                    href={`/t/${tenantId}/gym/memberships?expiryWindow=today`}
+                    className="mt-1 inline-block text-2xl font-semibold tracking-tight text-[var(--ink-primary)] hover:text-[var(--brand-primary)] hover:underline"
+                  >
+                    {memberships.snapshot.expiringTodayCount} today
+                  </Link>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-muted)]">
+                    <Link
+                      href={`/t/${tenantId}/gym/memberships?expiryWindow=7d`}
+                      className="font-medium text-[var(--brand-primary)] hover:underline"
+                    >
+                      {memberships.snapshot.expiringIn7DaysCount} within 7d
+                    </Link>
+                    <span>·</span>
+                    <Link
+                      href={`/t/${tenantId}/gym/memberships?expiryWindow=30d`}
+                      className="font-medium text-[var(--brand-primary)] hover:underline"
+                    >
+                      {memberships.snapshot.expiringIn30DaysCount} within 30d
+                    </Link>
+                  </div>
+                </Card>
               </div>
 
               {memberships.dataQuality.excludedMissingStartDateCount > 0 ||
@@ -663,13 +724,21 @@ export default function ReportsPage() {
                     ) : (
                       <div className="space-y-2">
                         {memberships.byPlan.map((plan) => (
-                          <div
+                          <Link
                             key={plan.planId}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] px-3 py-2.5 text-sm"
+                            href={`/t/${tenantId}/gym/memberships?planId=${encodeURIComponent(plan.planId)}`}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] px-3 py-2.5 text-sm transition-colors hover:border-[var(--brand-primary)]/40 hover:bg-[var(--surface-canvas)]/60"
                           >
                             <div className="min-w-0">
-                              <div className="truncate font-medium">
-                                {plan.planName}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate font-medium">
+                                  {plan.planName}
+                                </span>
+                                {plan.branchName ? (
+                                  <Badge tone="neutral" className="text-[10px]">
+                                    {plan.branchName}
+                                  </Badge>
+                                ) : null}
                               </div>
                               <div className="text-xs text-muted-foreground">
                                 {plan.durationMonths} mo ·{' '}
@@ -689,7 +758,7 @@ export default function ReportsPage() {
                                   : ''}
                               </div>
                             </div>
-                          </div>
+                          </Link>
                         ))}
                       </div>
                     )}

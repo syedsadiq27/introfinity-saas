@@ -4,7 +4,15 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, Building2, Plus, Search } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Database,
+  Plus,
+  RotateCcw,
+  Search,
+} from 'lucide-react';
 import {
   ApiClientError,
   createIdempotencyKey,
@@ -30,6 +38,8 @@ import {
 import { AdminShell } from '@/components/admin-shell';
 import {
   slugifyName,
+  subscriptionStatusLabel,
+  subscriptionStatusTone,
   tenantStatusLabel,
   tenantStatusTone,
 } from '@/lib/formatters';
@@ -37,6 +47,7 @@ import { useAdminAuth } from '@/providers/admin-auth-provider';
 
 type ListTenantsResponse = components['schemas']['ListTenantsResponse'];
 type TenantStatus = 'pending' | 'active' | 'suspended' | 'archived';
+type SubStatus = 'trial' | 'active' | 'past_due' | 'suspended' | 'canceled';
 
 const PAGE_LIMIT = 20;
 
@@ -62,13 +73,45 @@ function TenantsDirectoryContent() {
     useAdminAuth();
 
   const canCreate = hasPermission('platform:tenants:create');
+  const canReadData =
+    hasPermission('platform:data:import') ||
+    hasPermission('platform:data:export');
   const registeredProducts = platformMe?.registeredProducts ?? [];
 
+  const initialStatus = searchParams.get('status');
+  const validStatuses: TenantStatus[] = [
+    'pending',
+    'active',
+    'suspended',
+    'archived',
+  ];
+  const initialSubStatus = searchParams.get('subscriptionStatus');
+  const validSubStatuses: SubStatus[] = [
+    'trial',
+    'active',
+    'past_due',
+    'suspended',
+    'canceled',
+  ];
+
   const [statusFilter, setStatusFilter] = React.useState<TenantStatus | 'all'>(
-    'all'
+    initialStatus && validStatuses.includes(initialStatus as TenantStatus)
+      ? (initialStatus as TenantStatus)
+      : 'all'
   );
-  const [searchInput, setSearchInput] = React.useState('');
-  const [debouncedSearch, setDebouncedSearch] = React.useState('');
+  const [subscriptionStatusFilter, setSubscriptionStatusFilter] =
+    React.useState<SubStatus | 'all'>(
+      initialSubStatus &&
+        validSubStatuses.includes(initialSubStatus as SubStatus)
+        ? (initialSubStatus as SubStatus)
+        : 'all'
+    );
+  const [searchInput, setSearchInput] = React.useState(
+    searchParams.get('search') ?? ''
+  );
+  const [debouncedSearch, setDebouncedSearch] = React.useState(
+    (searchParams.get('search') ?? '').trim()
+  );
   const [cursorStack, setCursorStack] = React.useState<
     Array<string | undefined>
   >([undefined]);
@@ -105,11 +148,27 @@ function TenantsDirectoryContent() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
+  React.useEffect(() => {
+    const params = new URLSearchParams();
+    if (statusFilter !== 'all') {
+      params.set('status', statusFilter);
+    }
+    if (subscriptionStatusFilter !== 'all') {
+      params.set('subscriptionStatus', subscriptionStatusFilter);
+    }
+    if (debouncedSearch) {
+      params.set('search', debouncedSearch);
+    }
+    const qs = params.toString();
+    router.replace(qs ? `/tenants?${qs}` : '/tenants', { scroll: false });
+  }, [statusFilter, subscriptionStatusFilter, debouncedSearch, router]);
+
   const currentCursor = cursorStack[cursorStack.length - 1];
 
   const tenantsQuery = useQuery<ListTenantsResponse, ApiClientError>({
     queryKey: platformQueryKeys.tenants({
       status: statusFilter,
+      subscriptionStatus: subscriptionStatusFilter,
       search: debouncedSearch,
       cursor: currentCursor ?? null,
     }),
@@ -120,6 +179,9 @@ function TenantsDirectoryContent() {
             query: {
               limit: PAGE_LIMIT,
               ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
+              ...(subscriptionStatusFilter !== 'all'
+                ? { subscriptionStatus: subscriptionStatusFilter }
+                : {}),
               ...(debouncedSearch ? { search: debouncedSearch } : {}),
               ...(currentCursor ? { cursor: currentCursor } : {}),
             },
@@ -244,16 +306,57 @@ function TenantsDirectoryContent() {
 
       <Card>
         <CardContent className="space-y-4 pt-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative w-full sm:max-w-sm">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
-              <Input
-                value={searchInput}
-                onChange={(event) => setSearchInput(event.target.value)}
-                placeholder="Search by name, web address, or ID…"
-                className="pl-9"
-                aria-label="Search tenants"
-              />
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-1 flex-wrap items-center gap-2">
+              <div className="relative w-full sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
+                <Input
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  placeholder="Search by name, web address, or ID…"
+                  className="pl-9"
+                  aria-label="Search tenants"
+                />
+              </div>
+
+              <Select
+                aria-label="Filter by subscription status"
+                value={subscriptionStatusFilter}
+                onChange={(event) => {
+                  setSubscriptionStatusFilter(
+                    event.target.value as SubStatus | 'all'
+                  );
+                  setCursorStack([undefined]);
+                }}
+                className="w-44"
+              >
+                <option value="all">All subscriptions</option>
+                <option value="active">Subscription: Active</option>
+                <option value="trial">Subscription: Trial</option>
+                <option value="past_due">Subscription: Past Due</option>
+                <option value="suspended">Subscription: Suspended</option>
+                <option value="canceled">Subscription: Canceled</option>
+              </Select>
+
+              {statusFilter !== 'all' ||
+              subscriptionStatusFilter !== 'all' ||
+              debouncedSearch ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setStatusFilter('all');
+                    setSubscriptionStatusFilter('all');
+                    setSearchInput('');
+                    setDebouncedSearch('');
+                    setCursorStack([undefined]);
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Clear filters
+                </Button>
+              ) : null}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -330,9 +433,11 @@ function TenantsDirectoryContent() {
                     <tr className="border-b border-[var(--border-hairline)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
                       <th className="pb-2.5 pr-4">Organization</th>
                       <th className="pb-2.5 pr-4">Status</th>
-                      <th className="pb-2.5 pr-4">Active Owners</th>
-                      <th className="pb-2.5 pr-4">Created</th>
-                      <th className="pb-2.5 text-right">Details</th>
+                      <th className="pb-2.5 pr-4">Plan</th>
+                      <th className="pb-2.5 pr-4">Subscription</th>
+                      <th className="pb-2.5 pr-4">Valid Until</th>
+                      <th className="pb-2.5 pr-4">Products</th>
+                      <th className="pb-2.5 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -349,28 +454,77 @@ function TenantsDirectoryContent() {
                             {tenant.name}
                           </Link>
                           <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                            {tenant.slug}
+                            {tenant.slug} · {tenant.activeOwnerCount} owner
+                            {tenant.activeOwnerCount === 1 ? '' : 's'}
                           </p>
                         </td>
-                        <td className="py-3.5 pr-4">
+                        <td className="whitespace-nowrap py-3.5 pr-4">
                           <Badge tone={tenantStatusTone(tenant.status)}>
                             {tenantStatusLabel(tenant.status)}
                           </Badge>
                         </td>
-                        <td className="py-3.5 pr-4 text-xs tabular-nums text-[var(--ink-secondary)]">
-                          {tenant.activeOwnerCount}
+                        <td className="whitespace-nowrap py-3.5 pr-4 text-xs font-medium uppercase text-[var(--ink-secondary)]">
+                          {tenant.subscription?.planCode ?? '—'}
+                        </td>
+                        <td className="whitespace-nowrap py-3.5 pr-4">
+                          {tenant.subscription ? (
+                            <Badge
+                              tone={subscriptionStatusTone(
+                                tenant.subscription.status
+                              )}
+                            >
+                              {subscriptionStatusLabel(
+                                tenant.subscription.status
+                              )}
+                            </Badge>
+                          ) : (
+                            <span className="text-xs text-[var(--ink-muted)]">
+                              Unconfigured
+                            </span>
+                          )}
                         </td>
                         <td className="whitespace-nowrap py-3.5 pr-4 text-xs text-[var(--ink-muted)]">
-                          {formatDateTime(tenant.createdAt)}
+                          {tenant.subscription?.effectiveUntil
+                            ? formatDateTime(tenant.subscription.effectiveUntil)
+                            : 'Open-ended'}
                         </td>
-                        <td className="py-3.5 text-right">
-                          <Link
-                            href={`/tenants/${tenant.tenantId}`}
-                            className="inline-flex items-center gap-1 text-xs font-medium text-slate-800 hover:underline"
-                          >
-                            Manage
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </Link>
+                        <td className="py-3.5 pr-4">
+                          <div className="flex flex-wrap gap-1">
+                            {(tenant.subscription?.enabledProducts ?? [])
+                              .length > 0 ? (
+                              tenant.subscription!.enabledProducts.map(
+                                (prod) => (
+                                  <Badge key={prod} tone="brand">
+                                    {prod}
+                                  </Badge>
+                                )
+                              )
+                            ) : (
+                              <span className="text-xs text-[var(--ink-muted)]">
+                                Core only
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap py-3.5 text-right">
+                          <div className="inline-flex items-center gap-3">
+                            {canReadData ? (
+                              <Link
+                                href={`/tenants/${tenant.tenantId}/data`}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
+                              >
+                                <Database className="h-3.5 w-3.5" />
+                                Data
+                              </Link>
+                            ) : null}
+                            <Link
+                              href={`/tenants/${tenant.tenantId}`}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-slate-800 hover:underline"
+                            >
+                              Manage
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </Link>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -567,9 +721,15 @@ function TenantsDirectoryContent() {
                   Enabled Product Modules
                 </p>
                 <p className="text-[11px] text-[var(--ink-muted)]">
-                  Select which registered platform products this tenant can
-                  access upon onboarding.
+                  Explicitly select which registered platform product modules
+                  this organization should have enabled upon onboarding.
                 </p>
+                {enabledProducts.length === 0 ? (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+                    No product modules selected yet. Leave unchecked for core
+                    platform features only, or select one or more modules below.
+                  </p>
+                ) : null}
                 <div className="grid gap-2 pt-1 sm:grid-cols-2">
                   {registeredProducts.map((product) => {
                     const checked = enabledProducts.includes(product.key);

@@ -86,6 +86,7 @@ export class TenantController {
       name: string;
       slug: string;
       status: TenantRecord['status'];
+      defaultCountryCallingCode?: string | null;
     };
     enabledProducts: string[];
     membership: {
@@ -98,6 +99,7 @@ export class TenantController {
       branchId: string;
       name: string;
       currency: string;
+      defaultCountryCallingCode?: string | null;
     }>;
     subscriptionWarning: boolean;
   }> {
@@ -118,12 +120,15 @@ export class TenantController {
       effectivePermissions,
       permissionLookup,
     });
-    const branchResult = await this.branchRepository.listBranches({
-      tenantId: ctx.tenant.tenantId,
-      actorScope: ctx.membership.scope,
-      status: 'active',
-      limit: 50,
-    });
+    const [branchResult, tenantSettings] = await Promise.all([
+      this.branchRepository.listBranches({
+        tenantId: ctx.tenant.tenantId,
+        actorScope: ctx.membership.scope,
+        status: 'active',
+        limit: 50,
+      }),
+      this.tenantRepository.getTenantSettings(ctx.tenant.tenantId),
+    ]);
 
     return {
       tenant: {
@@ -131,6 +136,8 @@ export class TenantController {
         name: ctx.tenant.name,
         slug: ctx.tenant.slug,
         status: ctx.tenant.status,
+        defaultCountryCallingCode:
+          tenantSettings?.defaultCountryCallingCode ?? null,
       },
       enabledProducts,
       membership: {
@@ -143,6 +150,7 @@ export class TenantController {
         branchId: branch.branchId,
         name: branch.name,
         currency: branch.currency,
+        defaultCountryCallingCode: branch.defaultCountryCallingCode ?? null,
       })),
       subscriptionWarning: ctx.subscriptionWarning,
     };
@@ -262,6 +270,10 @@ export class TenantController {
     const result = await this.tenantRepository.listTenantAuditLogs({
       tenantId: ctx.tenant.tenantId,
       action: query.action,
+      actorUid: query.actorUid,
+      from: query.from,
+      to: query.to,
+      search: query.search,
       limit: query.limit,
       cursor: query.cursor,
     });

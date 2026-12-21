@@ -27,6 +27,7 @@ import {
 } from '../../foundation/tenants/tenant.types';
 import { FirebaseService } from './firebase.service';
 import {
+  loadUserIdentityMap,
   mapMembership,
   mapRole,
   mapScope,
@@ -531,7 +532,7 @@ export class AccessControlRepository {
     }
     baseQuery = baseQuery.orderBy('createdAt', 'desc');
 
-    return paginateFilteredFirestoreQuery({
+    const paged = await paginateFilteredFirestoreQuery({
       firestore: this.firebase.firestore,
       baseQuery,
       collectionPath,
@@ -544,6 +545,27 @@ export class AccessControlRepository {
         !params.status || member.status === params.status,
       getItemId: (member) => member.uid,
     });
+
+    if (paged.items.length === 0) {
+      return paged;
+    }
+
+    const identityMap = await loadUserIdentityMap(
+      this.firebase.firestore,
+      paged.items.map((member) => member.uid)
+    );
+
+    return {
+      items: paged.items.map((member) => {
+        const identity = identityMap.get(member.uid);
+        return {
+          ...member,
+          displayName: identity?.displayName ?? null,
+          email: identity?.email ?? null,
+        };
+      }),
+      nextCursor: paged.nextCursor,
+    };
   }
 
   async updateMembership(input: {

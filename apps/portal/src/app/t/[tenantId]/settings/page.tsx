@@ -11,6 +11,7 @@ import {
 import {
   Badge,
   Button,
+  COUNTRY_CALLING_CODES,
   Card,
   CardContent,
   CardDescription,
@@ -19,11 +20,36 @@ import {
   ErrorAlert,
   Input,
   Label,
+  Select,
   Skeleton,
 } from '@saas/ui';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
+
+const REMINDER_OFFSET_OPTIONS = [
+  { value: -14, label: '14 days before' },
+  { value: -7, label: '7 days before' },
+  { value: -3, label: '3 days before' },
+  { value: -1, label: '1 day before' },
+  { value: 0, label: 'Expiry day' },
+  { value: 3, label: '3 days after' },
+  { value: 7, label: '7 days after' },
+];
+
+const COMMON_TIMEZONES = [
+  'Asia/Kolkata',
+  'Asia/Dubai',
+  'Asia/Riyadh',
+  'Asia/Singapore',
+  'Europe/London',
+  'America/New_York',
+  'America/Los_Angeles',
+  'Australia/Sydney',
+  'UTC',
+];
+
+const COMMON_CURRENCIES = ['INR', 'USD', 'AED', 'GBP', 'EUR', 'SGD', 'SAR', 'AUD', 'CAD'];
 
 export default function TenantSettingsPage() {
   const { apiClient } = useAuth();
@@ -81,6 +107,8 @@ export default function TenantSettingsPage() {
   const [timezone, setTimezone] = React.useState('');
   const [currency, setCurrency] = React.useState('');
   const [locale, setLocale] = React.useState('');
+  const [defaultCountryCallingCode, setDefaultCountryCallingCode] =
+    React.useState('');
   const [generalSaved, setGeneralSaved] = React.useState(false);
 
   const [brandTagline, setBrandTagline] = React.useState('');
@@ -91,8 +119,9 @@ export default function TenantSettingsPage() {
   const [receiptPrefix, setReceiptPrefix] = React.useState('');
   const [receiptFooter, setReceiptFooter] = React.useState('');
   const [remindersEnabled, setRemindersEnabled] = React.useState(true);
-  const [reminderOffsetsInput, setReminderOffsetsInput] =
-    React.useState('-7, -3, 0, 3');
+  const [selectedOffsets, setSelectedOffsets] = React.useState<number[]>([
+    -7, -3, 0, 3,
+  ]);
   const [gymAutoDispatch, setGymAutoDispatch] = React.useState(false);
   const [gymSaved, setGymSaved] = React.useState(false);
 
@@ -112,6 +141,7 @@ export default function TenantSettingsPage() {
       setTimezone(s.timezone);
       setCurrency(s.currency);
       setLocale(s.locale);
+      setDefaultCountryCallingCode(s.defaultCountryCallingCode ?? '');
     }
   }, [overviewQuery.data]);
 
@@ -130,7 +160,11 @@ export default function TenantSettingsPage() {
       setReceiptPrefix(s.receipt.prefix);
       setReceiptFooter(s.receipt.footerNote ?? '');
       setRemindersEnabled(s.reminders.enabled);
-      setReminderOffsetsInput(s.reminders.offsetsDays.join(', '));
+      setSelectedOffsets(
+        s.reminders.offsetsDays.length > 0
+          ? s.reminders.offsetsDays
+          : [-7, -3, 0, 3]
+      );
       setGymAutoDispatch(s.reminders.automatedDispatchEnabled);
     }
   }, [gymQuery.data]);
@@ -156,12 +190,16 @@ export default function TenantSettingsPage() {
             timezone: timezone.trim(),
             currency: currency.trim().toUpperCase(),
             locale: locale.trim(),
+            defaultCountryCallingCode: defaultCountryCallingCode.trim() || null,
           },
         })
       ),
     onSuccess: async () => {
       setGeneralSaved(true);
-      await queryClient.invalidateQueries({ queryKey: keys.overview() });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: keys.overview() }),
+        queryClient.invalidateQueries({ queryKey: keys.context() }),
+      ]);
     },
   });
 
@@ -187,10 +225,7 @@ export default function TenantSettingsPage() {
 
   const saveGymMutation = useMutation({
     mutationFn: async () => {
-      const parsedOffsets = reminderOffsetsInput
-        .split(',')
-        .map((part) => Number.parseInt(part.trim(), 10))
-        .filter((n) => Number.isInteger(n) && n >= -60 && n <= 60);
+      const sortedOffsets = [...selectedOffsets].sort((a, b) => a - b);
       return unwrapApiResponse(
         await apiClient.PATCH('/v1/tenants/{tenantId}/gym/settings', {
           params: { path: { tenantId } },
@@ -201,8 +236,8 @@ export default function TenantSettingsPage() {
             },
             reminders: {
               enabled: remindersEnabled,
-              ...(parsedOffsets.length > 0
-                ? { offsetsDays: parsedOffsets }
+              ...(sortedOffsets.length > 0
+                ? { offsetsDays: sortedOffsets }
                 : {}),
               automatedDispatchEnabled: gymAutoDispatch,
             },
@@ -244,15 +279,21 @@ export default function TenantSettingsPage() {
     },
   });
 
+  function toggleReminderOffset(value: number) {
+    setSelectedOffsets((prev) =>
+      prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-          Business & Gym Settings
+          Business &amp; Gym Settings
         </h1>
         <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
-          Configure tenant defaults, business contact identity, and gym receipt
-          preferences.
+          Configure business defaults, phone country code, contact details,
+          receipts, and renewal reminder schedules.
         </p>
       </div>
 
@@ -261,11 +302,11 @@ export default function TenantSettingsPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Globe className="h-4 w-4 text-[var(--brand-primary)]" />
-              Tenant Defaults
+              Business Defaults
             </CardTitle>
             <CardDescription>
-              Default display name, timezone, currency, and locale inherited by
-              new branches
+              Default workspace name, timezone, currency, locale, and phone
+              country code inherited by branches
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -292,11 +333,11 @@ export default function TenantSettingsPage() {
                 ) : null}
                 {generalSaved ? (
                   <p className="text-xs font-medium text-emerald-700">
-                    Tenant defaults saved.
+                    Business defaults saved.
                   </p>
                 ) : null}
                 <div className="space-y-1.5">
-                  <Label htmlFor="set-display-name">Display Name</Label>
+                  <Label htmlFor="set-display-name">Business Name</Label>
                   <Input
                     id="set-display-name"
                     value={displayName}
@@ -310,16 +351,23 @@ export default function TenantSettingsPage() {
                     <Label htmlFor="set-tz">Timezone</Label>
                     <Input
                       id="set-tz"
+                      list="settings-tz-list"
                       value={timezone}
                       onChange={(e) => setTimezone(e.target.value)}
                       disabled={!can('tenant:settings:write')}
                       required
                     />
+                    <datalist id="settings-tz-list">
+                      {COMMON_TIMEZONES.map((tz) => (
+                        <option key={tz} value={tz} />
+                      ))}
+                    </datalist>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="set-currency">Currency</Label>
                     <Input
                       id="set-currency"
+                      list="settings-currency-list"
                       value={currency}
                       maxLength={3}
                       onChange={(e) =>
@@ -328,6 +376,11 @@ export default function TenantSettingsPage() {
                       disabled={!can('tenant:settings:write')}
                       required
                     />
+                    <datalist id="settings-currency-list">
+                      {COMMON_CURRENCIES.map((c) => (
+                        <option key={c} value={c} />
+                      ))}
+                    </datalist>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="set-locale">Locale</Label>
@@ -339,6 +392,33 @@ export default function TenantSettingsPage() {
                       required
                     />
                   </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-calling-code">
+                    Default Phone Country Code
+                  </Label>
+                  <Select
+                    id="set-calling-code"
+                    value={defaultCountryCallingCode}
+                    onChange={(e) =>
+                      setDefaultCountryCallingCode(e.target.value)
+                    }
+                    disabled={!can('tenant:settings:write')}
+                  >
+                    <option value="">
+                      Not set (staff choose country code when entering local
+                      numbers)
+                    </option>
+                    {COUNTRY_CALLING_CODES.map((c) => (
+                      <option key={`${c.country}-${c.code}`} value={c.code}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </Select>
+                  <p className="text-[11px] text-[var(--ink-muted)]">
+                    Used when entering local member phone numbers. International
+                    numbers starting with + are always preserved as entered.
+                  </p>
                 </div>
                 {can('tenant:settings:write') ? (
                   <div className="pt-1">
@@ -411,7 +491,7 @@ export default function TenantSettingsPage() {
                     id="biz-phone"
                     value={supportPhone}
                     onChange={(e) => setSupportPhone(e.target.value)}
-                    placeholder="+971 4 555 0100"
+                    placeholder="+91 98765 43210"
                     disabled={!can('tenant:settings:write')}
                   />
                 </div>
@@ -448,10 +528,11 @@ export default function TenantSettingsPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Dumbbell className="h-4 w-4 text-[var(--brand-primary)]" />
-              Gym Product Settings
+              Gym Receipts &amp; Renewal Reminders
             </CardTitle>
             <CardDescription>
-              Receipt numbering prefix and footer notes for gym memberships
+              Receipt numbering prefix, footer notes, and automatic renewal
+              reminder days
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -466,7 +547,7 @@ export default function TenantSettingsPage() {
                   setGymSaved(false);
                   saveGymMutation.mutate();
                 }}
-                className="space-y-3"
+                className="space-y-4"
               >
                 {saveGymMutation.isError ? (
                   <ErrorAlert
@@ -486,7 +567,7 @@ export default function TenantSettingsPage() {
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="gym-prefix">
-                      Receipt Prefix (2–8 uppercase chars)
+                      Receipt Prefix (2–8 uppercase letters)
                     </Label>
                     <Input
                       id="gym-prefix"
@@ -512,19 +593,18 @@ export default function TenantSettingsPage() {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 p-3.5 space-y-3">
+                <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)]/70 p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-xs font-semibold text-[var(--ink-primary)]">
                         Renewal Reminder Schedule
                       </p>
                       <p className="text-[11px] text-[var(--ink-muted)]">
-                        Offsets in days relative to membership expiry (negative
-                        = before expiry, 0 = expiry day, positive = after
-                        expiry). Defaults: -7, -3, 0, 3.
+                        Choose when members appear in your renewal reminders
+                        queue relative to their membership end date.
                       </p>
                     </div>
-                    <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-primary)]">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
                       <input
                         type="checkbox"
                         checked={remindersEnabled}
@@ -535,34 +615,38 @@ export default function TenantSettingsPage() {
                       Reminders enabled
                     </label>
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="gym-reminder-offsets">
-                        Reminder Intervals (days, comma-separated)
-                      </Label>
-                      <Input
-                        id="gym-reminder-offsets"
-                        value={reminderOffsetsInput}
-                        onChange={(e) =>
-                          setReminderOffsetsInput(e.target.value)
-                        }
-                        placeholder="-7, -3, 0, 3"
-                        disabled={!can('gym:settings:write')}
-                      />
-                    </div>
-                    <div className="flex items-end pb-2">
-                      <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-secondary)]">
-                        <input
-                          type="checkbox"
-                          checked={gymAutoDispatch}
-                          onChange={(e) => setGymAutoDispatch(e.target.checked)}
+
+                  <div className="flex flex-wrap gap-2">
+                    {REMINDER_OFFSET_OPTIONS.map((opt) => {
+                      const active = selectedOffsets.includes(opt.value);
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
                           disabled={!can('gym:settings:write')}
-                          className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
-                        />
-                        Allow automated gym renewal dispatch (local adapter)
-                      </label>
-                    </div>
+                          onClick={() => toggleReminderOffset(opt.value)}
+                          className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-60 ${
+                            active
+                              ? 'border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white'
+                              : 'border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
+
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-secondary)]">
+                    <input
+                      type="checkbox"
+                      checked={gymAutoDispatch}
+                      onChange={(e) => setGymAutoDispatch(e.target.checked)}
+                      disabled={!can('gym:settings:write')}
+                      className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
+                    />
+                    Allow scheduled renewal dispatch
+                  </label>
                 </div>
 
                 {can('gym:settings:write') ? (
@@ -589,16 +673,15 @@ export default function TenantSettingsPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2">
                   <BellRing className="h-4 w-4 text-[var(--brand-primary)]" />
-                  Notifications & WhatsApp Settings
+                  Notifications &amp; WhatsApp Settings
                 </CardTitle>
                 <Badge tone="warning">
-                  External WhatsApp Provider: Disabled (Pending Approval)
+                  WhatsApp Business API: Pending Activation
                 </Badge>
               </div>
               <CardDescription>
-                Control user-initiated WhatsApp sharing, deterministic local
-                automated delivery, retry bounds, and temporary PDF share link
-                expiration
+                Control staff-initiated WhatsApp sharing, scheduled dispatch
+                retries, and PDF share link expiration
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -633,7 +716,7 @@ export default function TenantSettingsPage() {
                   ) : null}
 
                   <div className="flex flex-wrap gap-6">
-                    <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-primary)]">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
                       <input
                         type="checkbox"
                         checked={whatsappManualEnabled}
@@ -643,9 +726,9 @@ export default function TenantSettingsPage() {
                         disabled={!can('tenant:settings:write')}
                         className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
                       />
-                      Enable manual WhatsApp sharing (user-initiated wa.me)
+                      Enable manual WhatsApp sharing
                     </label>
-                    <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-primary)]">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-primary)]">
                       <input
                         type="checkbox"
                         checked={whatsappAutomatedEnabled}
@@ -655,8 +738,7 @@ export default function TenantSettingsPage() {
                         disabled={!can('tenant:settings:write')}
                         className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
                       />
-                      Enable automated local adapter delivery (no real external
-                      messages)
+                      Enable scheduled delivery simulation (sandbox mode)
                     </label>
                   </div>
 
@@ -669,7 +751,7 @@ export default function TenantSettingsPage() {
                         id="notif-sender"
                         value={defaultSenderName}
                         onChange={(e) => setDefaultSenderName(e.target.value)}
-                        placeholder="Uses tenant display name"
+                        placeholder="Uses business name"
                         disabled={!can('tenant:settings:write')}
                       />
                     </div>

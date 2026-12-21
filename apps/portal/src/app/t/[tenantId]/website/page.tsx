@@ -30,6 +30,8 @@ import {
   PageHeader,
   Skeleton,
   Textarea,
+  getContrastRatio,
+  getReadableContrastText,
 } from '@saas/ui';
 import {
   buildTenantPortalEntryUrl,
@@ -636,6 +638,7 @@ export default function TenantWebsiteManagementPage() {
                           className="h-9 w-12 cursor-pointer rounded-lg border border-slate-200 p-1"
                         />
                         <Input
+                          aria-label="Primary header color hex code"
                           disabled={!canWrite}
                           value={primaryColor}
                           onChange={(e) => setPrimaryColor(e.target.value)}
@@ -660,6 +663,7 @@ export default function TenantWebsiteManagementPage() {
                           className="h-9 w-12 cursor-pointer rounded-lg border border-slate-200 p-1"
                         />
                         <Input
+                          aria-label="Accent and button color hex code"
                           disabled={!canWrite}
                           value={accentColor}
                           onChange={(e) => setAccentColor(e.target.value)}
@@ -668,6 +672,43 @@ export default function TenantWebsiteManagementPage() {
                       </div>
                     </div>
                   </div>
+                  {(() => {
+                    const whiteContrast = getContrastRatio(
+                      accentColor,
+                      '#ffffff'
+                    );
+                    const autoText = getReadableContrastText(accentColor);
+                    const autoContrast = getContrastRatio(
+                      accentColor,
+                      autoText
+                    );
+                    if (whiteContrast !== null && whiteContrast < 4.5) {
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                          <span>
+                            Light accent color detected ({whiteContrast.toFixed(1)}
+                            :1 with white). Your live site automatically uses
+                            high-contrast{' '}
+                            <strong>
+                              {autoText === '#ffffff' ? 'white' : 'dark'}
+                            </strong>{' '}
+                            button text ({autoContrast?.toFixed(1) ?? '7.0'}:1
+                            WCAG AA).
+                          </span>
+                          <span
+                            className="rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                            style={{
+                              backgroundColor: accentColor,
+                              color: autoText,
+                            }}
+                          >
+                            Button Preview
+                          </span>
+                        </div>
+                      );
+                    }
+                    return null;
+                  })()}
 
                   <div className="space-y-3 border-t border-slate-200 pt-4">
                     <div className="flex items-center justify-between">
@@ -698,6 +739,7 @@ export default function TenantWebsiteManagementPage() {
                       >
                         <div className="sm:col-span-4">
                           <Input
+                            aria-label={`Highlight ${idx + 1} title`}
                             disabled={!canWrite}
                             value={item.title}
                             onChange={(e) =>
@@ -714,6 +756,7 @@ export default function TenantWebsiteManagementPage() {
                         </div>
                         <div className="sm:col-span-7">
                           <Input
+                            aria-label={`Highlight ${idx + 1} description`}
                             disabled={!canWrite}
                             value={item.description}
                             onChange={(e) =>
@@ -1065,6 +1108,7 @@ export default function TenantWebsiteManagementPage() {
                       />
                     </label>
                     <Input
+                      aria-label="Public phone number"
                       disabled={!canWrite}
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
@@ -1084,6 +1128,7 @@ export default function TenantWebsiteManagementPage() {
                       />
                     </label>
                     <Input
+                      aria-label="Public WhatsApp number"
                       disabled={!canWrite}
                       value={whatsappNumber}
                       onChange={(e) => setWhatsappNumber(e.target.value)}
@@ -1103,6 +1148,7 @@ export default function TenantWebsiteManagementPage() {
                       />
                     </label>
                     <Input
+                      aria-label="Public email address"
                       type="email"
                       disabled={!canWrite}
                       value={email}
@@ -1123,6 +1169,7 @@ export default function TenantWebsiteManagementPage() {
                       />
                     </label>
                     <Input
+                      aria-label="Public business address"
                       disabled={!canWrite}
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}

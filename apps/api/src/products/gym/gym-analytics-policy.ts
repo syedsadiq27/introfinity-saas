@@ -143,6 +143,8 @@ export function aggregateGymMembershipAnalytics(params: {
       planRow = {
         planId: m.planId,
         planName: m.planName || m.planId,
+        branchId: m.branchId || null,
+        branchName: branchRow.branchName || null,
         currency: m.planCurrency || 'USD',
         durationMonths: m.planDurationMonths || 1,
         activeCount: 0,

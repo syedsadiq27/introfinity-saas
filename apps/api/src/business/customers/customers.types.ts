@@ -32,6 +32,8 @@ export type CustomerRecord = {
   archivedByUid: string | null;
   linkedUid: string | null;
   linkedAt: string | null;
+  openReceivableMinor?: number | null;
+  openReceivableCurrency?: string | null;
   createdByUid: string;
   updatedByUid: string;
   createdAt: string;
