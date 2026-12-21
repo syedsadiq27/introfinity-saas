@@ -19,8 +19,8 @@ on:
           - staging
           - production-lean
           - production-scaled
-      image_tag:
-        description: Existing immutable image tag to promote (leave empty to build from current commit SHA)
+      image_digests_json:
+        description: 'JSON map of immutable sha256 digests for api, website, portal, admin (REQUIRED for production; leave empty on staging to build from current commit SHA)'
         required: false
         default: ''
         type: string
@@ -44,10 +44,30 @@ jobs:
     environment: ${{ inputs.environment }}
     env:
       GCP_REGION: asia-south1
-      RESOLVED_IMAGE_TAG: ${{ inputs.image_tag != '' && inputs.image_tag || github.sha }}
+      BUILD_COMMIT_TAG: ${{ github.sha }}
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Enforce immutable digest promotion policy for production
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+          IMAGE_DIGESTS_JSON: ${{ inputs.image_digests_json }}
+        run: |
+          if [ "${TARGET_ENV}" = "production" ] && [ -z "${IMAGE_DIGESTS_JSON}" ]; then
+            echo "ERROR: Production deployments MUST promote immutable @sha256 image digests verified on staging via image_digests_json."
+            exit 1
+          fi
+          if [ -n "${IMAGE_DIGESTS_JSON}" ]; then
+            echo "${IMAGE_DIGESTS_JSON}" | jq -e '
+              . as $root |
+              ($root | type == "object") and
+              (["api", "website", "portal", "admin"] | all(. as $k | ($root | has($k)) and ($root[$k] | type == "string") and ($root[$k] | test("^sha256:[a-f0-9]{64}$"))))
+            ' > /dev/null || {
+              echo "ERROR: image_digests_json must map api, website, portal, and admin to valid sha256:<64-hex> digests (mutable tags are rejected)."
+              exit 1
+            }
+          fi
 
       - name: Authenticate to Google Cloud via Workload Identity Federation
         uses: google-github-actions/auth@v2
@@ -59,20 +79,63 @@ jobs:
         uses: google-github-actions/setup-gcloud@v2
 
       - name: Configure Artifact Registry Docker auth
-        if: ${{ inputs.image_tag == '' }}
+        if: ${{ inputs.environment == 'staging' && inputs.image_digests_json == '' }}
         run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
 
-      - name: Build and push environment-agnostic immutable container images
-        if: ${{ inputs.image_tag == '' }}
+      - name: Build, push, and resolve immutable sha256 image digests (staging only)
+        id: build_images
+        if: ${{ inputs.environment == 'staging' && inputs.image_digests_json == '' }}
         run: |
           REGISTRY="${GCP_REGION}-docker.pkg.dev/${{ vars.ARTIFACT_REGISTRY_PROJECT_ID }}/${{ vars.ARTIFACT_REGISTRY_REPO }}"
+          DIGESTS_JSON="{}"
           for APP in api website portal admin; do
+            IMAGE_TAG_REF="${REGISTRY}/${APP}:${BUILD_COMMIT_TAG}"
             docker build -f "infrastructure/docker/${APP}.Dockerfile" \
-              -t "${REGISTRY}/${APP}:${RESOLVED_IMAGE_TAG}" .
-            docker push "${REGISTRY}/${APP}:${RESOLVED_IMAGE_TAG}"
+              -t "${IMAGE_TAG_REF}" .
+            docker push "${IMAGE_TAG_REF}"
+            DIGEST=$(gcloud artifacts docker images describe "${IMAGE_TAG_REF}" \
+              --format='value(image_summary.digest)')
+            if ! echo "${DIGEST}" | grep -Eq '^sha256:[a-f0-9]{64}$'; then
+              echo "ERROR: Failed to resolve immutable sha256 digest for ${IMAGE_TAG_REF} (got: ${DIGEST})"
+              exit 1
+            fi
+            DIGESTS_JSON=$(echo "${DIGESTS_JSON}" | jq -c --arg k "${APP}" --arg v "${DIGEST}" '. + {($k): $v}')
           done
+          echo "digests_json=${DIGESTS_JSON}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "### Built Immutable Image Digests (${BUILD_COMMIT_TAG})"
+            echo '```json'
+            echo "${DIGESTS_JSON}" | jq .
+            echo '```'
+            echo "Promote to production by passing the JSON above as \`image_digests_json\`."
+          } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Deploy Cloud Run services with runtime environment configuration and origin protection
+      - name: Verify immutable image digests exist in Artifact Registry
+        id: resolve_digests
+        env:
+          INPUT_DIGESTS_JSON: ${{ inputs.image_digests_json }}
+          BUILT_DIGESTS_JSON: ${{ steps.build_images.outputs.digests_json }}
+        run: |
+          REGISTRY="${GCP_REGION}-docker.pkg.dev/${{ vars.ARTIFACT_REGISTRY_PROJECT_ID }}/${{ vars.ARTIFACT_REGISTRY_REPO }}"
+          RESOLVED="${INPUT_DIGESTS_JSON:-${BUILT_DIGESTS_JSON}}"
+          if [ -z "${RESOLVED}" ]; then
+            echo "ERROR: No immutable image digest manifest resolved."
+            exit 1
+          fi
+          for APP in api website portal admin; do
+            DIGEST=$(echo "${RESOLVED}" | jq -r --arg k "${APP}" '.[$k]')
+            if ! echo "${DIGEST}" | grep -Eq '^sha256:[a-f0-9]{64}$'; then
+              echo "ERROR: Invalid digest for ${APP}: ${DIGEST}"
+              exit 1
+            fi
+            gcloud artifacts docker images describe "${REGISTRY}/${APP}@${DIGEST}" \
+              --format='value(image_summary.digest)' > /dev/null
+          done
+          echo "digests_json=${RESOLVED}" >> "${GITHUB_OUTPUT}"
+
+      - name: Deploy Cloud Run services by immutable @sha256 digest with runtime config and origin protection
+        env:
+          RESOLVED_DIGESTS_JSON: ${{ steps.resolve_digests.outputs.digests_json }}
         run: |
           REGISTRY="${GCP_REGION}-docker.pkg.dev/${{ vars.ARTIFACT_REGISTRY_PROJECT_ID }}/${{ vars.ARTIFACT_REGISTRY_REPO }}"
           PROFILE="${{ inputs.scaling_profile }}"
@@ -84,6 +147,8 @@ jobs:
             SERVICE="$1"
             RUNTIME_SA="$2"
             EXTRA_ARGS="$3"
+            DIGEST=$(echo "${RESOLVED_DIGESTS_JSON}" | jq -r --arg k "${SERVICE}" '.[$k]')
+            IMAGE_REF="${REGISTRY}/${SERVICE}@${DIGEST}"
             CPU=$(jq -r ".profiles[\"${PROFILE}\"].${SERVICE}.cpu" infrastructure/gcp/cloud-run/service-limits.json)
             MEM=$(jq -r ".profiles[\"${PROFILE}\"].${SERVICE}.memory" infrastructure/gcp/cloud-run/service-limits.json)
             MIN=$(jq -r ".profiles[\"${PROFILE}\"].${SERVICE}.minInstances" infrastructure/gcp/cloud-run/service-limits.json)
@@ -94,7 +159,7 @@ jobs:
             gcloud run deploy "saas-${SERVICE}" \
               --project "${{ vars.GCP_PROJECT_ID }}" \
               --region "${GCP_REGION}" \
-              --image "${REGISTRY}/${SERVICE}:${RESOLVED_IMAGE_TAG}" \
+              --image "${IMAGE_REF}" \
               --service-account "${RUNTIME_SA}@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
               --cpu "${CPU}" \
               --memory "${MEM}" \
@@ -128,9 +193,23 @@ jobs:
             --project "${{ vars.GCP_PROJECT_ID }}" \
             --only firestore:rules,firestore:indexes
 
-      - name: Post-deploy smoke and origin-protection verification
+      - name: Post-deploy smoke, digest match, and origin-protection verification
+        env:
+          RESOLVED_DIGESTS_JSON: ${{ steps.resolve_digests.outputs.digests_json }}
         run: |
           for SERVICE in api website portal admin; do
+            EXPECTED_DIGEST=$(echo "${RESOLVED_DIGESTS_JSON}" | jq -r --arg k "${SERVICE}" '.[$k]')
+            RUNNING_IMAGE=$(gcloud run services describe "saas-${SERVICE}" \
+              --project "${{ vars.GCP_PROJECT_ID }}" \
+              --region "${GCP_REGION}" \
+              --format='value(spec.template.spec.containers[0].image)')
+            case "${RUNNING_IMAGE}" in
+              *"@${EXPECTED_DIGEST}") ;;
+              *)
+                echo "ERROR: Deployed image for saas-${SERVICE} (${RUNNING_IMAGE}) does not match expected immutable digest ${EXPECTED_DIGEST}"
+                exit 1
+                ;;
+            esac
             URL=$(gcloud run services describe "saas-${SERVICE}" --project "${{ vars.GCP_PROJECT_ID }}" --region "${GCP_REGION}" --format='value(status.url)')
             HEALTH_PATH="/api/health"
             CHECK_PATH="/"

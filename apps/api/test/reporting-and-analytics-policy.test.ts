@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   aggregateFinancialReport,
+  computeInvoiceRecognitionEndDate,
   resolveReportDateRange,
 } from '../src/business/billing/billing-reporting-policy';
 import { aggregateGymMembershipAnalytics } from '../src/products/gym/gym-analytics-policy';
@@ -401,5 +402,112 @@ describe('Phase 6E reporting and analytics pure policies', () => {
     assert.equal(analytics.activity.newEnrollments, 1);
     assert.equal(analytics.activity.renewals, 1);
     assert.equal(analytics.dataQuality.excludedMissingStartDateCount, 1);
+  });
+
+  it('computes immutable recognitionEndDate and preserves exact parity for aggregated open receivables', () => {
+    assert.equal(
+      computeInvoiceRecognitionEndDate({
+        effectiveDate: '2026-06-01',
+        sourceRef: {
+          productKey: 'gym',
+          resourceType: 'membership_cycle',
+          resourceId: 'mem-1',
+          periodStart: '2026-06-01',
+          periodEnd: '2027-05-31',
+        },
+        lineItems: [],
+      }),
+      '2027-05-31'
+    );
+
+    assert.equal(
+      computeInvoiceRecognitionEndDate({
+        effectiveDate: '2026-12-15',
+        sourceRef: null,
+        lineItems: [
+          {
+            sourceRef: {
+              productKey: 'gym',
+              resourceType: 'membership_cycle',
+              resourceId: 'li-1',
+              periodStart: '2026-12-01',
+              periodEnd: '2026-12-10',
+            },
+          },
+          {
+            sourceRef: {
+              productKey: 'gym',
+              resourceType: 'membership_cycle',
+              resourceId: 'li-2',
+              periodStart: '2026-12-15',
+              periodEnd: '2027-03-14',
+            },
+          },
+        ],
+      }),
+      '2027-03-14'
+    );
+
+    const window = resolveReportDateRange({
+      period: 'monthly',
+      timeZone: 'Asia/Kolkata',
+      now: new Date('2026-12-20T06:00:00.000Z'),
+    });
+    const baseInput = {
+      window,
+      branchId: null,
+      includeHistorical: false,
+      branches: [
+        {
+          branchId: 'br-1',
+          name: 'Main',
+          code: 'MAIN',
+          currency: 'INR',
+          timezone: 'Asia/Kolkata',
+        },
+      ],
+      invoices: [],
+      payments: [],
+      refunds: [],
+      creditNotes: [],
+      historicalReceipts: [],
+      generatedAt: '2026-12-20T06:00:00.000Z',
+    };
+
+    const individual = aggregateFinancialReport({
+      ...baseInput,
+      openInvoices: [
+        {
+          invoiceId: 'inv-1',
+          branchId: 'br-1',
+          currency: 'INR',
+          status: 'issued',
+          balanceDueMinor: 150000,
+        },
+        {
+          invoiceId: 'inv-2',
+          branchId: 'br-1',
+          currency: 'INR',
+          status: 'partially_paid',
+          balanceDueMinor: 250000,
+        },
+      ],
+    });
+    const aggregated = aggregateFinancialReport({
+      ...baseInput,
+      openInvoices: [
+        {
+          invoiceId: 'agg:br-1:INR',
+          branchId: 'br-1',
+          currency: 'INR',
+          status: 'issued',
+          balanceDueMinor: 400000,
+          openInvoiceCount: 2,
+        },
+      ],
+    });
+
+    assert.deepEqual(aggregated.byCurrency, individual.byCurrency);
+    assert.deepEqual(aggregated.byBranch, individual.byBranch);
   });
 });

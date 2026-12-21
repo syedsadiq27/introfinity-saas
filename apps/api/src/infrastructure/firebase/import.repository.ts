@@ -14,7 +14,10 @@ import {
   safeAddMinor,
 } from '../../business/billing/billing-policy';
 import { todayInTimeZone } from '../../business/branches/branch-policy';
-import { DEFAULT_PHOTO_CROP } from '../../business/customers/customer-policy';
+import {
+  buildCustomerSearchIndexFields,
+  DEFAULT_PHOTO_CROP,
+} from '../../business/customers/customer-policy';
 import {
   CORE_IMPORT_FIELD_SPECS,
   computeImportFileFingerprint,
@@ -1595,6 +1598,11 @@ export class ImportRepository {
             fullName: norm.fullName,
             phone: norm.phone,
             email: norm.email,
+            ...buildCustomerSearchIndexFields({
+              fullName: norm.fullName,
+              phone: norm.phone,
+              email: norm.email,
+            }),
             photoAssetPath: null,
             photoCrop: norm.photoCrop ?? DEFAULT_PHOTO_CROP,
             legacyHasImage: norm.legacyHasImage,
@@ -2279,6 +2287,11 @@ export class ImportRepository {
               fullName: norm.customer.fullName,
               phone: norm.customer.phone,
               email: norm.customer.email,
+              ...buildCustomerSearchIndexFields({
+                fullName: norm.customer.fullName,
+                phone: norm.customer.phone,
+                email: norm.customer.email,
+              }),
               photoAssetPath: null,
               photoCrop: norm.customer.photoCrop ?? DEFAULT_PHOTO_CROP,
               legacyHasImage: norm.customer.legacyHasImage,

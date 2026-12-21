@@ -17,6 +17,10 @@ import {
   formatSequentialInvoiceNumber,
   safeAddMinor,
 } from '../../business/billing/billing-policy';
+import {
+  addCalendarDays,
+  computeInvoiceRecognitionEndDate,
+} from '../../business/billing/billing-reporting-policy';
 import type { InvoiceStatus } from '../../business/billing/billing.types';
 import { todayInTimeZone } from '../../business/branches/branch-policy';
 import { scopeCovers } from '../../foundation/access-control/access-policy';
@@ -47,6 +51,8 @@ import type {
 } from '../../products/gym/gym.types';
 import { FirebaseService } from './firebase.service';
 import {
+  buildBranchScopedQueries,
+  countAcrossQueries,
   IDEMPOTENCY_TTL_MS,
   isActiveIdempotencyRecord,
   paginateFilteredFirestoreQuery,
@@ -178,6 +184,12 @@ async function prepareStandaloneReceivableInvoice(params: {
     invoiceNumber,
     effectiveDate: datePolicy.effectiveDate,
     dueDate: datePolicy.effectiveDate,
+    recognitionEndDate: computeInvoiceRecognitionEndDate({
+      effectiveDate: datePolicy.effectiveDate,
+      sourceRef,
+      lineItems: totals.lineItems,
+    }),
+    hasRecognitionEndDate: true,
     issuerSnapshot: {
       tenantName: params.tenantName,
       branchName: params.branchName,
@@ -583,6 +595,11 @@ export class GymMembershipRepository {
         return true;
       },
       getItemId: (membership) => membership.membershipId,
+      exactBatchSize:
+        !customerIdSet &&
+        !params.effectiveStatus &&
+        params.expiringWithinDays === undefined &&
+        (params.actorScope.type === 'tenant' || Boolean(params.branchId)),
     });
 
     if (paged.items.length === 0) {
@@ -647,15 +664,7 @@ export class GymMembershipRepository {
       });
     }
 
-    let query: FirebaseFirestore.Query = this.firebase.firestore.collection(
-      `tenants/${params.tenantId}/gymMemberships`
-    );
-    if (params.branchId) {
-      query = query.where('branchId', '==', params.branchId);
-    }
-
-    const snap = await query.get();
-    const now = new Date();
+    const db = this.firebase.firestore;
     const summary: GymMembershipsSummary = {
       activeCount: 0,
       expiringIn7DaysCount: 0,
@@ -667,39 +676,229 @@ export class GymMembershipRepository {
       totalCount: 0,
     };
 
-    for (const doc of snap.docs) {
-      const record = mapGymMembership(
-        params.tenantId,
-        doc.id,
-        doc.data() as Record<string, unknown>,
-        now
-      );
+    const now = new Date();
+    const branchesSnap = await db
+      .collection(`tenants/${params.tenantId}/branches`)
+      .get();
+
+    const groupsByToday = new Map<string, string[]>();
+    let totalBranchesCount = 0;
+    let authorizedBranchesCount = 0;
+    for (const doc of branchesSnap.docs) {
+      totalBranchesCount += 1;
+      if (params.branchId && doc.id !== params.branchId) {
+        continue;
+      }
       if (
         !scopeCovers(params.actorScope, {
           type: 'branches',
-          branchIds: [record.branchId],
+          branchIds: [doc.id],
         })
       ) {
         continue;
       }
-      summary.totalCount += 1;
-      if (record.effectiveStatus === 'active') {
-        summary.activeCount += 1;
-        if (record.daysRemaining <= 7) {
-          summary.expiringIn7DaysCount += 1;
+      authorizedBranchesCount += 1;
+      const rawTz = doc.get('timezone');
+      const tz =
+        typeof rawTz === 'string' && rawTz.trim() ? rawTz.trim() : 'UTC';
+      const today = todayInTimeZone(tz, now);
+      const list = groupsByToday.get(today) ?? [];
+      list.push(doc.id);
+      groupsByToday.set(today, list);
+    }
+
+    if (authorizedBranchesCount === 0) {
+      return summary;
+    }
+
+    const collectionRef = db.collection(
+      `tenants/${params.tenantId}/gymMemberships`
+    );
+
+    const accumulateFromScan = async (
+      queries: FirebaseFirestore.Query[]
+    ): Promise<void> => {
+      const snaps = await Promise.all(queries.map((q) => q.get()));
+      for (const snap of snaps) {
+        for (const doc of snap.docs) {
+          const record = mapGymMembership(
+            params.tenantId,
+            doc.id,
+            doc.data() as Record<string, unknown>,
+            now
+          );
+          if (
+            !scopeCovers(params.actorScope, {
+              type: 'branches',
+              branchIds: [record.branchId],
+            })
+          ) {
+            continue;
+          }
+          summary.totalCount += 1;
+          if (record.effectiveStatus === 'active') {
+            summary.activeCount += 1;
+            if (record.daysRemaining <= 7) {
+              summary.expiringIn7DaysCount += 1;
+            }
+            if (record.daysRemaining <= 30) {
+              summary.expiringIn30DaysCount += 1;
+            }
+          } else if (record.effectiveStatus === 'scheduled') {
+            summary.scheduledCount += 1;
+          } else if (record.effectiveStatus === 'expired') {
+            summary.expiredCount += 1;
+          } else if (record.effectiveStatus === 'archived') {
+            summary.archivedCount += 1;
+          } else if (record.effectiveStatus === 'canceled') {
+            summary.canceledCount += 1;
+          }
         }
-        if (record.daysRemaining <= 30) {
-          summary.expiringIn30DaysCount += 1;
-        }
-      } else if (record.effectiveStatus === 'scheduled') {
-        summary.scheduledCount += 1;
-      } else if (record.effectiveStatus === 'expired') {
-        summary.expiredCount += 1;
-      } else if (record.effectiveStatus === 'archived') {
-        summary.archivedCount += 1;
-      } else if (record.effectiveStatus === 'canceled') {
-        summary.canceledCount += 1;
       }
+    };
+
+    const singleTenantWideGroup =
+      groupsByToday.size === 1 &&
+      params.actorScope.type === 'tenant' &&
+      !params.branchId &&
+      authorizedBranchesCount === totalBranchesCount;
+
+    for (const [today, branchIds] of groupsByToday.entries()) {
+      const todayPlus7 = addCalendarDays(today, 7);
+      const todayPlus30 = addCalendarDays(today, 30);
+
+      const baseQueries = singleTenantWideGroup
+        ? [collectionRef]
+        : buildBranchScopedQueries({
+            baseQuery: collectionRef,
+            actorScope: { type: 'branches', branchIds },
+            useEqualityPerBranch: true,
+          });
+      if (baseQueries.length === 0) {
+        continue;
+      }
+
+      const nonCanceledQueries = baseQueries.map((q) =>
+        q.where('status', 'in', ['active', 'scheduled'])
+      );
+
+      const [
+        total,
+        canceled,
+        knownNonCanceled,
+        archived,
+        rawScheduled,
+        rawExpired,
+        rawExp7,
+        rawExp30,
+      ] = await Promise.all([
+        countAcrossQueries(baseQueries),
+        countAcrossQueries(
+          baseQueries.map((q) => q.where('status', '==', 'canceled'))
+        ),
+        countAcrossQueries(nonCanceledQueries),
+        countAcrossQueries(
+          nonCanceledQueries.map((q) => q.where('customerArchived', '==', true))
+        ),
+        countAcrossQueries(
+          nonCanceledQueries.map((q) => q.where('startDate', '>', today))
+        ),
+        countAcrossQueries(
+          nonCanceledQueries.map((q) => q.where('endDate', '<', today))
+        ),
+        countAcrossQueries(
+          nonCanceledQueries.map((q) =>
+            q.where('endDate', '>=', today).where('endDate', '<=', todayPlus7)
+          )
+        ),
+        countAcrossQueries(
+          nonCanceledQueries.map((q) =>
+            q.where('endDate', '>=', today).where('endDate', '<=', todayPlus30)
+          )
+        ),
+      ]);
+
+      if (knownNonCanceled + canceled !== total) {
+        await accumulateFromScan(baseQueries);
+        continue;
+      }
+
+      let archivedScheduled = 0;
+      let archivedExpired = 0;
+      let archivedExp7 = 0;
+      let archivedExp30 = 0;
+      if (archived > 0) {
+        const archivedQueries = nonCanceledQueries.map((q) =>
+          q.where('customerArchived', '==', true)
+        );
+        [archivedScheduled, archivedExpired, archivedExp7, archivedExp30] =
+          await Promise.all([
+            countAcrossQueries(
+              archivedQueries.map((q) => q.where('startDate', '>', today))
+            ),
+            countAcrossQueries(
+              archivedQueries.map((q) => q.where('endDate', '<', today))
+            ),
+            countAcrossQueries(
+              archivedQueries.map((q) =>
+                q
+                  .where('endDate', '>=', today)
+                  .where('endDate', '<=', todayPlus7)
+              )
+            ),
+            countAcrossQueries(
+              archivedQueries.map((q) =>
+                q
+                  .where('endDate', '>=', today)
+                  .where('endDate', '<=', todayPlus30)
+              )
+            ),
+          ]);
+      }
+
+      const scheduled = Math.max(0, rawScheduled - archivedScheduled);
+      let scheduledExp7 = 0;
+      let scheduledExp30 = 0;
+      if (scheduled > 0) {
+        const schedSnaps = await Promise.all(
+          nonCanceledQueries.map((q) => q.where('startDate', '>', today).get())
+        );
+        for (const snap of schedSnaps) {
+          for (const doc of snap.docs) {
+            if (doc.get('customerArchived') === true) {
+              continue;
+            }
+            const endDate = String(doc.get('endDate') ?? '');
+            if (endDate >= today && endDate <= todayPlus7) {
+              scheduledExp7 += 1;
+            }
+            if (endDate >= today && endDate <= todayPlus30) {
+              scheduledExp30 += 1;
+            }
+          }
+        }
+      }
+
+      const expired = Math.max(0, rawExpired - archivedExpired);
+      const active = Math.max(
+        0,
+        total - canceled - archived - scheduled - expired
+      );
+
+      summary.totalCount += total;
+      summary.canceledCount += canceled;
+      summary.archivedCount += archived;
+      summary.scheduledCount += scheduled;
+      summary.expiredCount += expired;
+      summary.activeCount += active;
+      summary.expiringIn7DaysCount += Math.max(
+        0,
+        rawExp7 - archivedExp7 - scheduledExp7
+      );
+      summary.expiringIn30DaysCount += Math.max(
+        0,
+        rawExp30 - archivedExp30 - scheduledExp30
+      );
     }
 
     return summary;

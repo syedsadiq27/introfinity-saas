@@ -54,7 +54,30 @@ export type ReportOpenInvoiceInput = {
   currency: string;
   status: string;
   balanceDueMinor: number;
+  openInvoiceCount?: number;
 };
+
+export function computeInvoiceRecognitionEndDate(params: {
+  effectiveDate: string;
+  sourceRef?: InvoiceSourceRef | null;
+  lineItems?: ReadonlyArray<{ sourceRef?: InvoiceSourceRef | null }>;
+}): string {
+  let maxDate = params.effectiveDate;
+  const consider = (candidate: string | null | undefined) => {
+    if (
+      typeof candidate === 'string' &&
+      isValidCalendarDateOnly(candidate) &&
+      candidate > maxDate
+    ) {
+      maxDate = candidate;
+    }
+  };
+  consider(params.sourceRef?.periodEnd);
+  for (const line of params.lineItems ?? []) {
+    consider(line.sourceRef?.periodEnd);
+  }
+  return maxDate;
+}
 
 export type ReportPaymentInput = {
   paymentId: string;
@@ -767,18 +790,22 @@ export function aggregateFinancialReport(params: {
     if (openInv.status === 'void' || openInv.balanceDueMinor <= 0) {
       continue;
     }
+    const countDelta = openInv.openInvoiceCount ?? 1;
+    if (countDelta <= 0) {
+      continue;
+    }
     ensureCurrency(openInv.currency);
     ensureTrendForCurrency(openInv.currency);
     const due = duesByCurrency.get(openInv.currency)!;
     due.amountMinor = safeAddMinor(due.amountMinor, openInv.balanceDueMinor);
-    due.openInvoiceCount += 1;
+    due.openInvoiceCount += countDelta;
 
     const branchAcc = getBranchAcc(openInv.branchId, openInv.currency);
     branchAcc.outstandingDuesMinor = safeAddMinor(
       branchAcc.outstandingDuesMinor,
       openInv.balanceDueMinor
     );
-    branchAcc.openInvoiceCount += 1;
+    branchAcc.openInvoiceCount += countDelta;
   }
 
   const currencies = Array.from(currencySet).sort((a, b) => a.localeCompare(b));

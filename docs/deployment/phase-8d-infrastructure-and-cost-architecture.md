@@ -1,6 +1,6 @@
 # Phase 8D — Infrastructure, Deployment, Performance & Cost Architecture
 
-**Status:** Gate 8D corrections complete — local implementation, storage decoupling, realistic 600+ customer benchmarking, CDN/origin-protection verification, and immutable Docker configuration ready for Gate 8D review.  
+**Status:** Final Phase 8D database optimization pass & immutable digest promotion complete — local implementation, Firestore-native aggregations, financial reporting pushdown, indexed trigram customer search, exact batch membership pagination, 5,000-customer scale benchmarks, parity tests, and `@sha256:` image promotion ready for final Gate 8D review.  
 **Cloud Execution Policy:** Local preparation only. **Zero** cloud provisioning, paid subscriptions, DNS edits, external email dispatches, production data access, or deployments have been executed.
 
 ---
@@ -96,11 +96,14 @@ Verified via dual-replica integration test (`apps/api/test/security-hardening.in
 - **`apps/website`, `apps/portal`, `apps/admin`:** Each app implements `src/proxy.ts` using `@saas/ui/origin-protection` (`evaluateNextOriginProtection`, edge-safe constant-time comparison) rejecting direct `*.run.app` requests without `X-Edge-Origin-Secret` with `403 Forbidden` (`private, no-store`), while exempting `/api/health` (`src/app/api/health/route.ts`) for Cloud Run probes.
 - `.github/workflows/deploy.yml` binds `EDGE_ORIGIN_VERIFY_SECRET` from Secret Manager to **all 4 Cloud Run services** and runs post-deploy smoke checks confirming **both** `200 ok` on health routes and `403` on direct unauthenticated origin requests across all 4 apps.
 
-### 3.5 Immutable Docker Images (Staging → Production Promotion)
+### 3.5 Immutable Docker Images & `@sha256:` Staging → Production Promotion
 
 - Removed **all** build-time `ARG NEXT_PUBLIC_*` / `ENV NEXT_PUBLIC_*` baking from `infrastructure/docker/{website,portal,admin}.Dockerfile` and removed build-time `headers()` baking from all 3 `next.config.ts`.
 - All 3 Next.js root layouts (`layout.tsx`, `export const dynamic = 'force-dynamic'`) inject public runtime configuration at request time via XSS-escaped `<script id="__saas-runtime-config__" type="application/json">` (`@saas/ui/runtime-config`), and `proxy.ts` emits dynamic runtime CSP/HSTS headers (`@saas/ui/security-headers`) matching the target environment.
-- `.github/workflows/deploy.yml` builds each image once (`image_tag` empty) and promotes the **exact same immutable image tag** from `staging` → `production` by supplying `image_tag` and runtime `--set-env-vars` only. Verified via unit tests in `packages/ui/test/security-headers.test.ts`.
+- **Strict immutable digest promotion (`.github/workflows/deploy.yml` + `apps/api/src/config/security-policy.ts`):**
+  - On `staging` dispatch (`image_digests_json` empty): builds and pushes `api`, `website`, `portal`, and `admin` from `github.sha`, resolves each image's immutable `sha256:<64-lowercase-hex>` digest via `gcloud artifacts docker images describe ... --format='value(image_summary.digest)'`, deploys staging strictly via `${REGISTRY}/${SERVICE}@${DIGEST}`, and prints the verified JSON digest manifest to `$GITHUB_STEP_SUMMARY`.
+  - On `production` dispatch: **requires `image_digests_json`** containing valid `sha256:[a-f0-9]{64}` digests for all 4 services, **rejects mutable tags** (`latest`, branch names, commit tags without `@sha256:`), **never rebuilds images for production**, verifies every digest exists in Artifact Registry before deploying, deploys strictly by `@sha256:...` with production runtime `--set-env-vars`, and asserts post-deploy that each Cloud Run service's active container image ends with `@${EXPECTED_DIGEST}`.
+  - Contract verified via unit tests in `apps/api/test/security-hardening-policy.test.ts` and `packages/ui/test/security-headers.test.ts`.
 
 ---
 
@@ -116,70 +119,74 @@ Verified via dual-replica integration test (`apps/api/test/security-hardening.in
    - `86` reads were over-fetching inside `paginateFilteredFirestoreQuery` (`batchSize = Math.max(limit * 2, 50)`) for `GET /customers?status=active&limit=6` and `GET /billing/invoices?limit=6`. **Fixed in this pass via `exactBatchSize` when all filters are pushed to Firestore**, reducing those two dashboard endpoints to **12 reads** and **18 reads** even on 600-customer tenants!
    - The remaining reads came from full-collection scans on the 3 summary endpoints (`customers/summary`, `gym/memberships/summary`, `billing/invoices/summary`) plus `billing/reports/financial?period=monthly` (13-month invoice lookback + projection hydration) and 5 reads/request of live `TenantContextGuard` checks.
 
-### 4.2 Measured Endpoint-Level Benchmarks (614-Customer Migration Tenant & 600-Customer Operational Tenant)
+### 4.2 Final Phase 8D Database Optimization Pass — Architecture & Tradeoff Assessments
 
-Executed locally against Firebase Emulators via `pnpm --filter @saas/api exec tsx test/benchmark-phase-8d.ts` (all responses `200 OK`, zero double-counting):
+All optimizations use **native Firestore capabilities exclusively** (zero Redis, zero secondary databases, zero background aggregation workers, zero relaxed authorization/isolation):
 
-- **Tenant A — Sanitized 614-Customer Migration Tenant (`ten-mig-614`, loaded from `.local/clone/canonical-csv/`):** `2 branches, 19 gym plans, 614 customers, 602 memberships, 174 historical receipts, 0 operational invoices/payments`.
-- **Tenant B — Representative 600-Customer Operational Tenant (`ten-op-600`):** `2 branches, 600 customers, 600 memberships, 600 operational invoices + projections (3 months, ~15% open receivables), 540 operational payments + projections + allocations, 1,140 ledger entries`.
+1. **Firestore-Native Aggregation Queries (`AggregateField.count()` / `AggregateField.sum()`):**
+   - `GET /customers/summary`: Replaced full `customers` scan with 3 parallel branch-scoped `count()` aggregations (`total`, `status == 'archived'`, `linkedUid > ''`).
+   - `GET /gym/memberships/summary`: Replaced full `gymMemberships` scan with branch-timezone-grouped `count()` aggregations (`canceled`, `customerArchived`, `scheduled`, `expired`, `active`, `expiringIn7Days`, `expiringIn30Days`, including archived/scheduled overlap adjustments and an automatic scan fallback if unexpected status values appear).
+   - `GET /billing/invoices/summary`: Replaced full `invoiceProjections` scan with `count()` + `sum('balanceDueMinor')` per authorized branch currency, with completeness verification (`accountedOpenCount === openInvoiceCount`) falling back to scanning only `balanceDueMinor > 0` docs if an unexpected extra currency exists.
+2. **Financial Reporting Pushdown & Zero Unnecessary Document Hydration (`GET /billing/reports/financial`):**
+   - Pushed `branchId` scoping (`buildBranchScopedQueries`) onto all 7 reporting collections (`invoices`, `invoiceProjections`, `payments`, `paymentProjections`, `refunds`, `creditNotes`, `historicalReceipts`).
+   - **Immutable accounting records preserved:** `invoices` and `payments` remain 100% immutable after creation. Eliminated `batchGetDocs` hydration of `invoiceProjections` and `paymentProjections` by querying only the tiny exception subsets (`invoiceProjections` where `status == 'void'` within the lookback window; `paymentProjections` where `status == 'reversed'`).
+   - Replaced full `invoiceProjections.where('balanceDueMinor', '>', 0).get()` scan with Firestore-native `count()` + `sum('balanceDueMinor')` per `(branchId, currency)`.
+   - Added immutable `recognitionEndDate` (`max(effectiveDate, max(periodEnd))`) + `hasRecognitionEndDate: true` at invoice creation (`billing-invoice.repository.ts`, `gym-billing.repository.ts`, `gym-membership.repository.ts`). When 2 cheap `count()` queries confirm 100% of lookback invoices have `hasRecognitionEndDate == true`, the report queries `where('recognitionEndDate', '>=', window.previousFrom)` — pruning expired historical invoices at the Firestore index level while retaining 100% of active annual/multi-month invoices required for exact GAAP daily pro-rata earned revenue recognition (falling back automatically to `effectiveDate` lookback for legacy unindexed invoices).
+   - Historical receipts (`historicalReceipts`) remain strictly separated and opt-in (`includeHistorical`), and reconciliation guarantees are unchanged.
+3. **Indexed Customer Substring Search (`searchTrigrams` — Index Storage & Write Amplification Assessment):**
+   - **Design:** Compact deduplicated 3-character trigrams (`buildCustomerSearchIndexFields` in `customer-policy.ts`) generated across normalized `fullName`, stripped `phone` digits (preserving E.164 phone normalization), and `email`, capped at `MAX_CUSTOMER_SEARCH_TRIGRAMS = 120` with `searchIndexVersion = 1` (sets `searchIndexVersion = 0` if truncated so fallback never misses a match). On query (`?q=...`), `selectCustomerSearchTrigram` picks the trailing 3 digits for numeric/phone queries (maximum selectivity across shared country codes like `+91`) or trailing 3 chars of the longest token ≥3 chars for text queries, runs `where('searchTrigrams', 'array-contains', trigram)` only when 2 cheap `count()` queries verify 100% of customers in scope have `searchIndexVersion == 1`, and applies exact in-memory `matchesFilter` on the small candidate set (0% false positives/negatives; 1–2 char queries and unindexed legacy tenants fall back seamlessly; exact `?phone=` lookup uses the single-field `phone` index directly).
+   - **Index storage & write amplification assessment:**
+     - Why compact 3-char trigrams instead of full prefix/all-substring arrays: an all-substring array on a 40-char name+phone+email generates ~600–800 entries/doc (~60–90 KB index entries/doc, high write amplification). Compact 3-char trigrams average **~25–40 unique 3-char tokens/doc** (hard-capped at 120), preserving full middle-of-string substring search (`q=shmuk`, `q=mumbai-fit`, `q=4556`, `q=+91 98200-44556`) at ~3.5–5.5 KB total index overhead per customer (~17–28 MB per 5,000 customers = `<$0.005/mo` in `asia-south1`).
+     - **Write amplification:** Only 2 composite indexes include `searchTrigrams` (`(searchTrigrams CONTAINS, createdAt DESC)` and `(branchId, searchTrigrams CONTAINS, createdAt DESC)`). `updateCustomer` recomputes `searchTrigrams` **only when `fullName`, `phone`, or `email` actually changed**, resulting in **0 extra index writes** on photo, crop, archive, or link updates; customer writes remain 1 billable Firestore write regardless of array size (Firestore bills writes per document, not per index entry, and index entries remain well below the 40,000 entries/doc limit).
+4. **Membership Pagination (`exactBatchSize`):**
+   - `listMemberships` now sets `exactBatchSize: true` when all requested filters (`branchId`, `customerId`, `status`) are pushed to Firestore, cutting `GET /gym/memberships?limit=25` from **80 → 56 reads (−30.0%)** regardless of tenant size.
+5. **Live Authorization & Tenant Isolation Preserved:**
+   - Zero changes to `TenantContextGuard`, live revocation, role permission checks, or branch scope enforcement; branch-scoped actors continue to receive `403` on unauthorized branches across all optimized summary, reporting, search, and pagination endpoints.
 
-| Endpoint / Flow | Tenant A: Migration (614 cust) | Tenant B: Operational (600 cust) | Breakdown & Notes |
-| --- | --- | --- | --- |
-| **Dashboard — `GET /customers/summary`** | **619 reads** (40 ms) | **605 reads** (44 ms) | 5 auth + full `customers` scan |
-| **Dashboard — `GET /gym/memberships/summary`** | **607 reads** (97 ms) | **605 reads** (122 ms) | 5 auth + full `gymMemberships` scan |
-| **Dashboard — `GET /billing/invoices/summary`** | **6 reads** (49 ms) | **605 reads** (37 ms) | 5 auth + full `invoiceProjections` scan |
-| **Dashboard — `GET /customers?status=active&limit=6`** | **12 reads** (27 ms) | **12 reads** (24 ms) | 5 auth + 7 docs (`exactBatchSize` fix) |
-| **Dashboard — `GET /billing/invoices?limit=6`** | **6 reads** (20 ms) | **18 reads** (19 ms) | 5 auth + 7 proj + 6 hydrated invoices |
-| **Dashboard — `GET /billing/reports/financial?period=monthly`** | **187 reads** (43 ms) | **2,091 reads** (123 ms) | 6 doc gets + 1,165 query docs + **920 `batchGet` projections** |
-| **Dashboard COLD Total (Post Phase 8D)** | **1,437 reads** | **3,936 reads** | **−57.8% (−5,398 reads)** vs Pre-8D on Tenant B (`9,334 reads`) |
-| **Dashboard WARM Total (within TanStack `staleTime`)** | **0 reads** | **0 reads** | Served from client cache (`60s` ops / `5m` reports; no focus refetch) |
-| Pre-8D removed: Auto `GET /billing/reconciliation` | 13 reads | **4,027 reads** (81 ms) | Moved to on-demand reconciliation page |
-| Pre-8D removed: Duplicate `period=daily` financial report | 14 reads | **1,371 reads** (62 ms) | Derived from `monthlyFinancial.trend` |
-| `GET /billing/reports/financial?period=monthly&branchId=...` | 187 reads (41 ms) | **1,631 reads** (61 ms) | Still queries 1,165 docs before branch filter |
-| `GET /customers?limit=25` (Directory) | **31 reads** (22 ms) | **31 reads** (17 ms) | 5 auth + 26 docs (`exactBatchSize` fix) |
-| `GET /customers?branchId=...&limit=25` | **31 reads** (22 ms) | **31 reads** (17 ms) | 5 auth + 26 docs |
-| `GET /customers?q=0050&limit=25` (Text search) | **619 reads** (208 ms) | **606 reads** (118 ms) | Full 13-batch scan (in-memory substring filter) |
-| `GET /gym/memberships?limit=25` | **80 reads** (40 ms) | **80 reads** (24 ms) | 5 auth + 50 query docs + 25 customer `batchGet` |
-| `GET /billing/payments?limit=25` | **6 reads** (23 ms) | **56 reads** (19 ms) | 5 auth + 26 proj + 25 hydrated payments |
-| `GET /billing/reconciliation` (tenant-wide) | 13 reads | **4,027 reads** (81 ms) | Full 8-collection ledger audit (on-demand only) |
-| `GET /billing/reconciliation?branchId=...` (1 of 2 branches) | 13 reads | **2,017 reads** (54 ms) | **−49.9%** via Firestore `branchId` pushdown |
-| `GET /billing/reconciliation?customerId=...` (1 of 600) | 13 reads | **13 reads** (24 ms) | **−99.7%** via Firestore `customerId` pushdown |
-| `GET /gym/analytics/memberships?period=monthly` | **611 reads** (138 ms) | **609 reads** (88 ms) | Full `gymMemberships` scan |
-| `GET /v1/me` (session bootstrap) | — | **8 reads, 0 tx** (13 ms) | Direct `ref.get()` (eliminated transaction) |
-| `GET /v1/public/sites/:slug` (COLD / WARM) | — | **1 read (3 ms) / 0 reads (1 ms)** | Snapshot + 30s instance cache + Cloudflare CDN |
+### 4.3 Measured BEFORE vs AFTER Benchmarks (614-Migration, 600-Operational, and 5,000-Customer Scale Tenant)
 
-### 4.3 Estimated Daily & Monthly Firestore Usage per Operational Gym (600 Customers)
+Executed locally against Firebase Emulators via `pnpm --filter @saas/api exec tsx test/benchmark-phase-8d.ts` with exact Firestore billing instrumentation (`AggregateQuery` billed at `Math.max(1, Math.ceil(matchedCount / 1000))`, single `doc.get() === 1` self-checked, zero double-counting):
 
-Based directly on the measured Tenant B operational numbers (assuming 3–4 front-desk/owner sessions per workday, TanStack Query `staleTime: 60s` / `5m` preventing focus bursts):
+- **Tenant A (`ten-mig-614`, real sanitized migration dataset):** 2 branches, 19 gym plans, 614 customers, 602 memberships, 174 historical receipts.
+- **Tenant B (`ten-op-600`, realistic operational dataset):** 2 branches, 600 customers, 600 memberships, 600 invoices over 12 months (incl. void/open/partial), 534 payments (incl. reversed), 1,134 ledger entries.
+- **Tenant C (`ten-scale-5000`, synthetic scale dataset — 8.3× larger):** 4 branches, 5,000 customers, 5,000 memberships, 5,000 invoices over 12 months, 4,450 payments, 9,450 ledger entries.
 
-| Daily Activity (per 600-customer gym) | Measured Reads / Action | Est. Actions / Day | Est. Reads / Day |
-| --- | --- | --- | --- |
-| Dashboard cold loads | 3,936 | 6 | 23,616 |
-| Customer directory pages (`limit=25`) | 31 | 30 | 930 |
-| Customer free-text searches (`?q=...`) | 606 | 15 | 9,090 |
-| Memberships list (`limit=25`) & Payments list (`limit=25`) | 80 / 56 | 25 | 1,700 |
-| Financial / Gym Analytics reports (reports page) | 2,091 / 609 | 2 | 2,700 |
-| Operational CRUD (enrollments, payments, profile views) | ~25 | 60 | 1,500 |
-| On-demand branch reconciliation (avg 0.3/day) | 2,017 | 0.3 | 605 |
-| Customer self-service portal (~150 MAUs, ~5 visits/mo) | ~15 | 25 | 375 |
-| Public website (snapshot + 30s API cache + Cloudflare CDN) | 1 (cold) | ~400 cold misses | 400 |
-| **Estimated Current Total (Post Phase 8D)** | — | — | **~40,916 reads/day (~1.23M reads/month)** |
-| **Estimated Total After Recommended Firestore-Native Optimizations (§4.4)** | — | — | **~11,500 reads/day (~0.35M reads/month, −72%)** |
+| Endpoint / Metric | `ten-mig-614` BEFORE → AFTER | `ten-op-600` BEFORE → AFTER | `ten-scale-5000` BEFORE → AFTER | Scaling Behavior (600 → 5,000) |
+| --- | --- | --- | --- | --- |
+| `GET /customers/summary` | 619 → **8** (−98.7%, 29 ms) | 605 → **8** (−98.7%, 34 ms) | 5,005 → **12** (−99.8%, 37 ms) | `O(ceil(N/1000))` |
+| `GET /gym/memberships/summary` | 607 → **15** (−97.5%, 78 ms) | 605 → **19** (−96.9%, 78 ms) | 5,005 → **32** (−99.4%, 213 ms) | `O(branches + ceil(N/1000))` |
+| `GET /billing/invoices/summary` | 6 → **10** (0 inv, 31 ms) | 605 → **11** (−98.2%, 37 ms) | 5,005 → **17** (−99.7%, 75 ms) | `O(branches + ceil(N/1000))` |
+| `GET /customers?status=active&limit=6` | 12 → **12** (31 ms) | 12 → **12** (25 ms) | 12 → **12** (37 ms) | `O(limit)` |
+| `GET /billing/invoices?limit=6` | 6 → **6** (27 ms) | 18 → **18** (33 ms) | 18 → **18** (36 ms) | `O(limit)` |
+| `GET /billing/reports/financial?period=monthly` | 187 → **189** (90 ms) | 1,471 → **559** (−62.0%, 141 ms) | 12,181 → **4,549** (−62.7%, 327 ms) | `O(active window docs)` (no hydration) |
+| **Dashboard COLD Total** | **1,437 → 240 (−83.3%)** | **3,316 → 627 (−81.1%)** | **27,226 → 4,640 (−83.0%)** | **>81% reduction at every scale** |
+| `GET /billing/reports/financial?branchId=...` | 187 → **188** (92 ms) | 1,181 → **302** (−74.4%, 101 ms) | 8,430 → **1,187** (−85.9%, 202 ms) | Scales with single-branch window |
+| `GET /customers?q=0050&limit=25` | 619 → **9** (−98.5%, 269→56 ms) | 606 → **20** (−96.7%, 211→63 ms) | 5,006 → **36** (−99.3%, 2,273→267 ms) | `O(matches + ceil(N/1000))` |
+| `GET /gym/memberships?limit=25` | 80 → **56** (−30.0%, 45 ms) | 80 → **56** (−30.0%, 43 ms) | 80 → **56** (−30.0%, 46 ms) | Exact `O(limit)` |
+| `GET /billing/payments?limit=25` | 6 → **6** (26 ms) | 56 → **56** (33 ms) | 56 → **56** (33 ms) | Exact `O(limit)` |
+| `GET /billing/reconciliation?branchId=...` | 13 → **13** (49 ms) | 1,927 → **1,927** (95 ms) | 8,007 → **8,007** (211 ms) | Full branch audit (on-demand) |
+| `GET /billing/reconciliation?customerId=...` | 13 → **13** (47 ms) | 13 → **13** (46 ms) | 13 → **13** (67 ms) | `O(customer ledger)` |
+| `GET /gym/analytics/memberships?period=monthly` | 611 → **611** (116 ms) | 609 → **609** (93 ms) | 5,011 → **5,011** (475 ms) | Remaining scan (reports tab only) |
+| **Estimated Daily Reads (Target ≥70%)** | **22,952 → 6,334 (−72.4%)** | **36,537 → 10,413 (−71.5%)** | **262,933 → 44,947 (−82.9%)** | **Target ≥70% exceeded on ALL 3 datasets** |
 
-### 4.4 Evidence-Backed Further Optimizations (Before Adding Redis or Extra Infrastructure)
+### 4.4 Remaining Bottlenecks & Composite Index Requirements
 
-All four high-impact optimizations use **native Firestore capabilities only ($0 extra infrastructure)**:
+**Remaining Bottlenecks (Deliberately Kept Simple Without Extra Infrastructure):**
+1. **Active multi-month invoices in `GET /billing/reports/financial`:** On `ten-scale-5000`, `4,525` documents are still read on a tenant-wide monthly report because 4/6 of the 5,000 invoices have service periods actively overlapping the current/previous month (required for exact GAAP daily pro-rata earned revenue recognition). Branch-scoped managers read only their branch (`1,187 reads` on a 4-branch 5,000-customer tenant, −85.9%).
+2. **`GET /gym/analytics/memberships?period=monthly` (`609` reads at 600 members; `5,011` reads at 5,000 members):** Infrequent reports-page view (cached 5m client-side). Still performs a full `gymMemberships` scan to compute plan-mix breakdowns and cohort metrics. Can be migrated to per-plan `count()` aggregations if a future tenant exceeds 2,000+ members and heavily uses the analytics tab.
+3. **Full-tenant / full-branch `GET /billing/reconciliation` (`1,927` reads branch / `8,007` at 5,000):** Intentional on-demand double-entry ledger invariant verification (never loaded automatically on dashboard); customer-scoped reconciliation is already **13 reads** at any scale.
+4. **Live `TenantContextGuard` (5 direct doc reads/API request):** Preserved intentionally to enforce instant tenant suspension, subscription gating, RBAC revocation, and branch-scope isolation without stale session caches.
 
-1. **Replace Full Scans in `/customers/summary`, `/billing/invoices/summary`, and `/gym/memberships/summary` with Firestore `count()` / `sum()` Aggregation Queries (`−1,800 reads/dashboard load`):**
-   - Firestore bills aggregation queries at **1 read per 1,000 index entries scanned** (instead of 1 read per document).
-   - `customers/summary` drops from **605 → ~8 reads**; `billing/invoices/summary` drops from **605 → ~10 reads**; `gym/memberships/summary` drops from **605 → ~12 reads** (total savings: **~1,785 reads per cold dashboard load**).
-2. **Optimize `GET /billing/reports/financial` (`2,091 → ~500 reads`):**
-   - Add composite index `(branchId, effectiveDate)` so branch-scoped financial reports push `branchId` into Firestore queries instead of filtering 1,165 docs in memory.
-   - Denormalize `status` onto `invoices` / `payments` (updated transactionally alongside projections) OR read `invoiceProjections` / `paymentProjections` directly for cash/receivable summaries, eliminating the **920 `batchGet` hydration reads**.
-3. **Indexed Prefix Search Tokens on `customers` (`searchPrefixes[]` + `array-contains`):**
-   - Cuts `?q=...` customer directory search from **606 reads → ~10–30 reads** (~8,500 reads/day saved per gym).
-4. **Apply `exactBatchSize` to `listMemberships` (`80 → 56 reads`):**
-   - Removes 24 wasted over-fetched documents per memberships directory page.
+**New Composite Indexes Added to `infrastructure/emulator/firestore.indexes.json` (26 new indexes):**
+- `customers` (4): `(branchId, linkedUid)`, `(branchId, searchIndexVersion)`, `(searchTrigrams CONTAINS, createdAt DESC)`, `(branchId, searchTrigrams CONTAINS, createdAt DESC)`
+- `gymMemberships` (10): `(status, customerArchived)`, `(status, startDate)`, `(status, endDate)`, `(status, customerArchived, startDate)`, `(status, customerArchived, endDate)`, plus `branchId`-prefixed equivalents for all 5
+- `invoiceProjections` (5): `(branchId, balanceDueMinor)`, `(currency, balanceDueMinor)`, `(branchId, currency, balanceDueMinor)`, `(status, effectiveDate)`, `(branchId, status, effectiveDate)`
+- `invoices` (4): `(hasRecognitionEndDate, effectiveDate)`, `(branchId, effectiveDate)`, `(branchId, hasRecognitionEndDate, effectiveDate)`, `(branchId, recognitionEndDate)`
+- `payments` (1): `(branchId, effectiveDate)`
+- `refunds` (1): `(branchId, effectiveDate)`
+- `creditNotes` (1): `(branchId, effectiveDate)`
+- `historicalReceipts` (1): `(branchId, effectiveDate)`
+*(Existing `(branchId, status, createdAt DESC)` on `customers`, `(branchId, status, issuedAt DESC)` on `invoiceProjections`, and `(branchId, status, postedAt DESC)` on `paymentProjections` already serve prefix equality queries without adding redundant indexes.)*
 
 ---
 
@@ -194,26 +201,26 @@ All four high-impact optimizations use **native Firestore capabilities only ($0 
 - **Cloudflare:** Free plan (`$0/mo`) includes DNS, Universal SSL (`*.introfinity.com`), CDN, and 100 free Cloudflare for SaaS custom hostnames. Workers Paid (`$5/mo`, 10M req/mo) when exceeding 100K req/day.
 - **Resend:** Free = 3,000 emails/mo (100/day cap); Pro = `$20/mo` (50,000 emails/mo).
 
-### 5.2 Monthly Infrastructure Cost Table (USD / Month)
+### 5.2 Revised Monthly Infrastructure Cost Table (USD / Month — Post Final Phase 8D Optimization)
 
-*Based on measured Tenant B consumption (~1.23M Firestore reads & ~20K writes per 600-customer gym/month; **estimated** traffic cadence).*
+*Based on measured AFTER Tenant B consumption (`10,413 reads/day` = `~312K Firestore reads/mo` & `~20K writes/mo` per 600-customer operational gym, −71.5% vs BEFORE; includes compact trigram index storage overhead).*
 
 | Cost Line Item | 1 Gym (600 members) | 10 Gyms (6,000 members) | 50 Gyms (30,000 members) | 100 Gyms (60,000 members) |
 | --- | --- | --- | --- | --- |
 | **Profile** | `production-lean` (`min=0`) | `production-lean` (`min=0`) | `production-scaled` (`min=1` API) | `production-scaled` (`min=1` API+Web) |
 | **Cloud Run Compute** (all 4 apps, `asia-south1`) | `$0.00` *(free tier)* | `$0.00–$1.50` | `$16.50` | `$30.00` |
 | **Origin Bandwidth / Egress** (API + GCS behind Cloudflare) | `$0.15` *(~1 GB)* | `$1.20` *(~10 GB)* | `$6.00` *(~50 GB)* | `$12.00` *(~100 GB)* |
-| **Firestore Reads & Writes** *(~1.23M R / 20K W per gym)* | `$0.00` *(within 1.5M free)* | `$3.89` *(10.8M paid R)* | `$22.04` *(60M paid R + 400K W)* | `$45.25` *(121.5M paid R + 1.4M W)* |
-| **Firestore Storage + 7-day PITR + Scheduled Backups** | `$0.05` *(~35 MB)* | `$0.30` *(~350 MB)* | `$1.10` *(~1.75 GB)* | `$2.30` *(~3.5 GB)* |
+| **Firestore Reads & Writes** *(~312K R / 20K W per gym)* | `$0.00` *(within 1.5M free)* | **`$0.58`** *(1.62M paid R)* | **`$5.51`** *(14.12M paid R + 400K W)* | **`$12.22`** *(29.74M paid R + 1.4M W)* |
+| **Firestore Storage + 7-day PITR + Backups** *(incl. trigrams)* | `$0.05` *(~38 MB)* | `$0.32` *(~380 MB)* | `$1.15` *(~1.9 GB)* | `$2.40` *(~3.8 GB)* |
 | **Independent GCS (`asia-south1`: media + backup buckets)** | `$0.05` *(~125 MB)* | `$0.15` *(~1.25 GB)* | `$0.50` *(~6.25 GB)* | `$1.00` *(~12.5 GB)* |
 | **Identity Platform (Auth + TOTP MFA)** | `$0.00` *(~150 MAU)* | `$0.00` *(~1,500 MAU)* | `$0.00` *(~7,500 MAU)* | `$0.00`* *(~15,000 MAU; <50K free)* |
 | **Cloudflare (DNS, CDN, Wildcard SSL, Edge Worker, SaaS)** | `$0.00` *(Free)* | `$0.00` *(Free)* | `$5.00` *(Workers Paid)* | `$5.00` *(Workers Paid; ≤100 domains free)* |
 | **Resend (Transactional Email)** | `$0.00` *(Free)* | `$0.00` *(Free)* | `$20.00` *(Pro)* | `$20.00` *(Pro)* |
 | **Fixed Infra (Artifact Registry + Secret Manager + Logging)** | `$0.75` | `$0.85` | `$1.25` | `$1.50` |
 | **Staging Project** (`min=0`, light QA traffic) | `$0.75` | `$0.75` | `$1.00` | `$1.00` |
-| **Estimated Monthly Total (Current Post-8D)** | **`~$1.75 / mo`** | **`~$7.15–$8.65 / mo`** | **`~$73.39 / mo`** | **`~$118.05 / mo`** |
-| **Per-Gym Cost (Current Post-8D)** | `$1.75 / gym` | `$0.87 / gym` | `$1.47 / gym` | `$1.18 / gym` |
-| **Projected Total After §4.4 Firestore Aggregation Opts** | **`~$1.75 / mo`** | **`~$4.00–$5.50 / mo`** | **`~$57.50 / mo`** | **`~$85.50 / mo`** (`$0.86/gym`) |
+| **Revised Monthly Total (AFTER Final Pass)** | **`~$1.75 / mo`** | **`~$3.85–$5.35 / mo`** | **`~$56.91 / mo`** | **`~$85.12 / mo`** |
+| **Per-Gym Monthly Cost** | **`$1.75 / gym`** | **`$0.54 / gym`** | **`$1.14 / gym`** | **`$0.85 / gym`** |
+| *Prior Pre-Optimization Total (for comparison)* | *`$1.75 / mo`* | *`$7.15–$8.65 / mo`* | *`$73.39 / mo`* | *`$118.05 / mo`* |
 
 *\*If 100% of 60,000 customers at 100 gyms signed into the customer portal every month, the 10,000 MAUs above the 50,000 free tier would add `+$55/mo`. Beyond 100 custom domains, Cloudflare for SaaS adds `$0.10`/domain/mo.*
 
@@ -237,11 +244,11 @@ All four high-impact optimizations use **native Firestore capabilities only ($0 
 
 **Verified Locally:**
 - `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm build` (immutable standalone Next.js 16.5.3 servers + compiled NestJS API), `pnpm openapi:export`
-- `pnpm test` (API unit/policy/architecture/security tests including zero `firebase-admin/storage` ban + `packages/ui` security-headers, origin-protection, and immutable runtime-config tests)
-- `pnpm test:integration` (including new `storage-and-media-backup.integration.test.ts` and multi-replica suspension/unpublish/image-replacement tests)
-- `test/benchmark-phase-8d.ts` (measured 614-customer migration tenant + 600-customer operational tenant)
+- `pnpm test` (API unit/policy/architecture/security tests including trigram search policy, `recognitionEndDate` & open-receivable aggregation parity, immutable `@sha256:` image promotion contract, zero `firebase-admin/storage` ban + `packages/ui` security-headers, origin-protection, and immutable runtime-config tests)
+- `pnpm test:integration` (full regression suite including `optimization-parity.integration.test.ts`, `storage-and-media-backup.integration.test.ts`, and multi-replica suspension/unpublish/image-replacement tests)
+- `test/benchmark-phase-8d.ts` (measured BEFORE vs AFTER across 614-customer migration tenant, 600-customer operational tenant, and 5,000-customer synthetic scale tenant — **−71.5% to −82.9%** estimated daily read reduction)
 
 **Outstanding Cloud-Dependent Checks (Blocked Until Explicit Approval):**
 1. Provision isolated `staging` and `production` GCP/Firebase projects in `asia-south1`, create `STORAGE_MEDIA_BUCKET` & `STORAGE_BACKUP_BUCKET` with Uniform Bucket-Level Access & Public Access Prevention, enable Identity Platform TOTP MFA, WIF, least-privilege IAM, and Secret Manager secrets.
-2. Deploy Firestore rules/indexes, enable PITR + daily/weekly backups, GCS soft-delete/versioning, Cloud Monitoring alerts, and GCP billing budgets.
-3. Build immutable container images once, deploy to staging, promote the exact image tag to production with runtime env vars, configure Cloudflare DNS/Worker (`EDGE_ORIGIN_VERIFY_SECRET`) + Cloudflare for SaaS, and verify direct-origin `403`, original-hostname cache isolation, Resend DNS (`SPF`/`DKIM`/`DMARC`), live CDN purge, MFA enrollment/recovery drill, and Cloud Run rollback drill.
+2. Deploy Firestore rules and updated composite indexes (`infrastructure/emulator/firestore.indexes.json`), enable PITR + daily/weekly backups, GCS soft-delete/versioning, Cloud Monitoring alerts, and GCP billing budgets.
+3. Build immutable container images once on `staging`, capture resolved `@sha256:...` digests, promote the exact `@sha256:...` digest manifest to `production` with runtime env vars (no rebuild), configure Cloudflare DNS/Worker (`EDGE_ORIGIN_VERIFY_SECRET`) + Cloudflare for SaaS, and verify direct-origin `403`, original-hostname cache isolation, Resend DNS (`SPF`/`DKIM`/`DMARC`), live CDN purge, MFA enrollment/recovery drill, and Cloud Run rollback drill.

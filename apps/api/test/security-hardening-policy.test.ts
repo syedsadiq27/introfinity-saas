@@ -13,11 +13,15 @@ import {
 import {
   BoundedRateLimiter,
   buildCustomDomainVerificationChallenge,
+  buildImmutableImageReference,
   classifyApiRateLimitTier,
+  isValidImmutableImageDigest,
   matchesCustomDomainTxtRecords,
   resolveApiSecurityHeaders,
   resolveRateLimitClientIp,
+  validateProductionImageDigestsManifest,
 } from '../src/config/security-policy';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import {
@@ -848,5 +852,79 @@ test('Phase 8D path token redaction, origin protection, trusted proxy IP, CDN pu
   assert.equal(
     upstreamHeaders.get('x-forwarded-host'),
     'fastnfit.introfinity.com'
+  );
+});
+
+test('staging-to-production image promotion enforces immutable @sha256 digests and rejects mutable tags', () => {
+  const validDigest = `sha256:${'a1b2c3d4'.repeat(8)}`;
+  assert.equal(isValidImmutableImageDigest(validDigest), true);
+  assert.equal(isValidImmutableImageDigest('latest'), false);
+  assert.equal(isValidImmutableImageDigest('sha256:short'), false);
+  assert.equal(
+    isValidImmutableImageDigest(`sha256:${'A1B2C3D4'.repeat(8)}`),
+    false
+  );
+
+  assert.equal(
+    buildImmutableImageReference({
+      registryPrefix: 'asia-south1-docker.pkg.dev/proj/saas',
+      service: 'api',
+      digest: validDigest,
+    }),
+    `asia-south1-docker.pkg.dev/proj/saas/api@${validDigest}`
+  );
+  assert.throws(() =>
+    buildImmutableImageReference({
+      registryPrefix: 'asia-south1-docker.pkg.dev/proj/saas',
+      service: 'api',
+      digest: 'v1.0.0',
+    })
+  );
+
+  const validManifest = validateProductionImageDigestsManifest(
+    JSON.stringify({
+      api: validDigest,
+      website: validDigest,
+      portal: validDigest,
+      admin: validDigest,
+    })
+  );
+  assert.equal(validManifest.api, validDigest);
+
+  assert.throws(() =>
+    validateProductionImageDigestsManifest(
+      JSON.stringify({
+        api: 'latest',
+        website: validDigest,
+        portal: validDigest,
+        admin: validDigest,
+      })
+    )
+  );
+  assert.throws(() =>
+    validateProductionImageDigestsManifest(
+      JSON.stringify({
+        api: validDigest,
+        website: validDigest,
+      })
+    )
+  );
+
+  const deployWorkflowPath = path.resolve(
+    process.cwd(),
+    '../../.github/workflows/deploy.yml'
+  );
+  const deployWorkflow = readFileSync(deployWorkflowPath, 'utf8');
+  assert.match(deployWorkflow, /image_digests_json/);
+  assert.match(deployWorkflow, /--image "\$\{IMAGE_REF\}"/);
+  assert.match(deployWorkflow, /\$\{REGISTRY\}\/\$\{SERVICE\}@\$\{DIGEST\}/);
+  assert.match(
+    deployWorkflow,
+    /inputs\.environment == 'staging' && inputs\.image_digests_json == ''/
+  );
+  assert.match(deployWorkflow, /image_summary\.digest/);
+  assert.doesNotMatch(
+    deployWorkflow,
+    /--image "\$\{REGISTRY\}\/\$\{SERVICE\}:/
   );
 });

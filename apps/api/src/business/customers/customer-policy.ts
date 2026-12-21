@@ -160,3 +160,78 @@ export function evaluateCustomerMutationAuthority(params: {
 
   return { allowed: true };
 }
+
+export const CUSTOMER_SEARCH_INDEX_VERSION = 1;
+export const MAX_CUSTOMER_SEARCH_TRIGRAMS = 120;
+
+function collectStringTrigrams(value: string, out: Set<string>): void {
+  if (value.length < 3) {
+    return;
+  }
+  for (let i = 0; i <= value.length - 3; i += 1) {
+    out.add(value.slice(i, i + 3));
+  }
+}
+
+export function buildCustomerSearchIndexFields(params: {
+  fullName: string;
+  phone: string;
+  email: string | null;
+}): {
+  searchTrigrams: string[];
+  searchIndexVersion: number;
+} {
+  const unique = new Set<string>();
+  const normalizedName = params.fullName
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  collectStringTrigrams(normalizedName, unique);
+
+  const phoneDigits = params.phone.replace(/\D/g, '');
+  collectStringTrigrams(phoneDigits, unique);
+
+  if (params.email) {
+    collectStringTrigrams(params.email.trim().toLowerCase(), unique);
+  }
+
+  const all = Array.from(unique);
+  if (all.length > MAX_CUSTOMER_SEARCH_TRIGRAMS) {
+    return {
+      searchTrigrams: all.slice(0, MAX_CUSTOMER_SEARCH_TRIGRAMS),
+      searchIndexVersion: 0,
+    };
+  }
+  return {
+    searchTrigrams: all,
+    searchIndexVersion: CUSTOMER_SEARCH_INDEX_VERSION,
+  };
+}
+
+export function selectCustomerSearchTrigram(rawQuery: string): string | null {
+  const trimmed = rawQuery.trim().toLowerCase();
+  if (!trimmed) {
+    return null;
+  }
+  const collapsed = trimmed.replace(/\s+/g, ' ');
+  const digits = collapsed.replace(/\D/g, '');
+
+  if (!/[a-z]/i.test(collapsed)) {
+    return digits.length >= 3 ? digits.slice(-3) : null;
+  }
+
+  if (collapsed.length < 3) {
+    return null;
+  }
+
+  const tokens = collapsed.split(' ').filter((token) => token.length >= 3);
+  if (tokens.length > 0) {
+    tokens.sort((a, b) => b.length - a.length);
+    return tokens[0]!.slice(-3);
+  }
+
+  if (trimmed.includes('  ')) {
+    return null;
+  }
+  return collapsed.slice(-3);
+}

@@ -12,10 +12,13 @@ import {
 import { Timestamp } from 'firebase-admin/firestore';
 import { todayInTimeZone } from '../../business/branches/branch-policy';
 import {
+  buildCustomerSearchIndexFields,
+  CUSTOMER_SEARCH_INDEX_VERSION,
   DEFAULT_PHOTO_CROP,
   evaluateCustomerMutationAuthority,
   normalizeE164Phone,
   normalizePhotoCrop,
+  selectCustomerSearchTrigram,
 } from '../../business/customers/customer-policy';
 import type {
   CustomerCommunicationPreferences,
@@ -35,6 +38,8 @@ import {
 } from '../../foundation/tenants/tenant-policy';
 import { FirebaseService } from './firebase.service';
 import {
+  buildBranchScopedQueries,
+  countAcrossQueries,
   DEFAULT_INVITE_TTL_HOURS,
   IDEMPOTENCY_TTL_MS,
   isActiveIdempotencyRecord,
@@ -226,16 +231,60 @@ export class CustomerRepository {
     const searchDigits = searchLower.replace(/\D/g, '');
 
     const collectionPath = `tenants/${params.tenantId}/customers`;
-    let baseQuery: FirebaseFirestore.Query =
-      this.firebase.firestore.collection(collectionPath);
-    if (params.branchId) {
-      baseQuery = baseQuery.where('branchId', '==', params.branchId);
+    const collectionRef = this.firebase.firestore.collection(collectionPath);
+
+    let effectiveBranchFilter: string | undefined = params.branchId;
+    if (
+      !effectiveBranchFilter &&
+      params.actorScope.type === 'branches' &&
+      params.actorScope.branchIds.length === 1
+    ) {
+      effectiveBranchFilter = params.actorScope.branchIds[0];
     }
-    if (params.status) {
-      baseQuery = baseQuery.where('status', '==', params.status);
+
+    let useTrigramIndex = false;
+    const searchTrigram =
+      searchLower && !normalizedPhone
+        ? selectCustomerSearchTrigram(searchLower)
+        : null;
+    if (searchTrigram) {
+      let scopeCheckQuery: FirebaseFirestore.Query = collectionRef;
+      if (effectiveBranchFilter) {
+        scopeCheckQuery = scopeCheckQuery.where(
+          'branchId',
+          '==',
+          effectiveBranchFilter
+        );
+      }
+      const [totalSnap, indexedSnap] = await Promise.all([
+        scopeCheckQuery.count().get(),
+        scopeCheckQuery
+          .where('searchIndexVersion', '==', CUSTOMER_SEARCH_INDEX_VERSION)
+          .count()
+          .get(),
+      ]);
+      const totalCount = Number(totalSnap.data().count ?? 0);
+      const indexedCount = Number(indexedSnap.data().count ?? 0);
+      useTrigramIndex = totalCount > 0 && indexedCount === totalCount;
     }
-    if (normalizedPhone) {
-      baseQuery = baseQuery.where('phone', '==', normalizedPhone);
+
+    let baseQuery: FirebaseFirestore.Query = collectionRef;
+    if (effectiveBranchFilter) {
+      baseQuery = baseQuery.where('branchId', '==', effectiveBranchFilter);
+    }
+    if (useTrigramIndex && searchTrigram) {
+      baseQuery = baseQuery.where(
+        'searchTrigrams',
+        'array-contains',
+        searchTrigram
+      );
+    } else {
+      if (params.status) {
+        baseQuery = baseQuery.where('status', '==', params.status);
+      }
+      if (normalizedPhone) {
+        baseQuery = baseQuery.where('phone', '==', normalizedPhone);
+      }
     }
     baseQuery = baseQuery.orderBy('createdAt', 'desc');
 
@@ -288,7 +337,7 @@ export class CustomerRepository {
       getItemId: (customer) => customer.customerId,
       exactBatchSize:
         !searchLower &&
-        (params.actorScope.type === 'tenant' || Boolean(params.branchId)),
+        (params.actorScope.type === 'tenant' || Boolean(effectiveBranchFilter)),
     });
   }
 
@@ -315,45 +364,38 @@ export class CustomerRepository {
       });
     }
 
-    let query: FirebaseFirestore.Query = this.firebase.firestore.collection(
+    const baseCollection = this.firebase.firestore.collection(
       `tenants/${params.tenantId}/customers`
     );
-    if (params.branchId) {
-      query = query.where('branchId', '==', params.branchId);
+    const scopedQueries = buildBranchScopedQueries({
+      baseQuery: baseCollection,
+      actorScope: params.actorScope,
+      branchId: params.branchId,
+    });
+    if (scopedQueries.length === 0) {
+      return {
+        activeCount: 0,
+        archivedCount: 0,
+        linkedCount: 0,
+        totalCount: 0,
+      };
     }
 
-    const snap = await query.get();
-    let activeCount = 0;
-    let archivedCount = 0;
-    let linkedCount = 0;
-
-    for (const doc of snap.docs) {
-      const branchId = String(doc.get('branchId') ?? '');
-      if (
-        !scopeCovers(params.actorScope, {
-          type: 'branches',
-          branchIds: [branchId],
-        })
-      ) {
-        continue;
-      }
-      const status = doc.get('status') === 'archived' ? 'archived' : 'active';
-      if (status === 'archived') {
-        archivedCount += 1;
-      } else {
-        activeCount += 1;
-      }
-      const linkedUid = doc.get('linkedUid');
-      if (typeof linkedUid === 'string' && linkedUid.trim().length > 0) {
-        linkedCount += 1;
-      }
-    }
+    const [totalCount, archivedCount, linkedCount] = await Promise.all([
+      countAcrossQueries(scopedQueries),
+      countAcrossQueries(
+        scopedQueries.map((q) => q.where('status', '==', 'archived'))
+      ),
+      countAcrossQueries(
+        scopedQueries.map((q) => q.where('linkedUid', '>', ''))
+      ),
+    ]);
 
     return {
-      activeCount,
+      activeCount: Math.max(0, totalCount - archivedCount),
       archivedCount,
       linkedCount,
-      totalCount: activeCount + archivedCount,
+      totalCount,
     };
   }
 
@@ -548,6 +590,11 @@ export class CustomerRepository {
         fullName: params.input.fullName,
         phone: phoneResult.e164,
         email: normalizedEmail,
+        ...buildCustomerSearchIndexFields({
+          fullName: params.input.fullName,
+          phone: phoneResult.e164,
+          email: normalizedEmail,
+        }),
         photoAssetPath: null,
         photoCrop: null,
         dateJoined,
@@ -749,6 +796,19 @@ export class CustomerRepository {
         params.patch.email !== undefined && nextEmail !== existing.email;
       if (params.patch.email !== undefined) {
         updates.email = nextEmail;
+      }
+      const fullNameChanged =
+        params.patch.fullName !== undefined &&
+        params.patch.fullName !== existing.fullName;
+      if (fullNameChanged || phoneChanged || emailChanged) {
+        Object.assign(
+          updates,
+          buildCustomerSearchIndexFields({
+            fullName: params.patch.fullName ?? existing.fullName,
+            phone: normalizedPhone ?? existing.phone,
+            email: nextEmail,
+          })
+        );
       }
       if (params.patch.dateJoined !== undefined) {
         updates.dateJoined = params.patch.dateJoined;

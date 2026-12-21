@@ -228,3 +228,65 @@ export function matchesCustomDomainTxtRecords(
   }
   return false;
 }
+
+export const DEPLOYABLE_CLOUD_RUN_SERVICES = [
+  'api',
+  'website',
+  'portal',
+  'admin',
+] as const;
+
+export type DeployableCloudRunService =
+  (typeof DEPLOYABLE_CLOUD_RUN_SERVICES)[number];
+
+const IMMUTABLE_IMAGE_DIGEST_REGEX = /^sha256:[a-f0-9]{64}$/;
+
+export function isValidImmutableImageDigest(digest: string): boolean {
+  return IMMUTABLE_IMAGE_DIGEST_REGEX.test(digest.trim());
+}
+
+export function buildImmutableImageReference(params: {
+  registryPrefix: string;
+  service: DeployableCloudRunService;
+  digest: string;
+}): string {
+  const cleanRegistry = params.registryPrefix.trim().replace(/\/+$/, '');
+  const cleanDigest = params.digest.trim();
+  if (!cleanRegistry) {
+    throw new Error('Registry prefix must be non-empty');
+  }
+  if (!isValidImmutableImageDigest(cleanDigest)) {
+    throw new Error(
+      `Service "${params.service}" requires an immutable sha256 digest (sha256:<64 lowercase hex>); mutable tags are forbidden`
+    );
+  }
+  return `${cleanRegistry}/${params.service}@${cleanDigest}`;
+}
+
+export function validateProductionImageDigestsManifest(
+  rawJson: string
+): Record<DeployableCloudRunService, string> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error('Production image digest manifest must be valid JSON');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(
+      'Production image digest manifest must be a JSON object keyed by service name'
+    );
+  }
+  const obj = parsed as Record<string, unknown>;
+  const result = {} as Record<DeployableCloudRunService, string>;
+  for (const service of DEPLOYABLE_CLOUD_RUN_SERVICES) {
+    const val = obj[service];
+    if (typeof val !== 'string' || !isValidImmutableImageDigest(val)) {
+      throw new Error(
+        `Missing or invalid immutable sha256 digest for service "${service}"`
+      );
+    }
+    result[service] = val.trim();
+  }
+  return result;
+}

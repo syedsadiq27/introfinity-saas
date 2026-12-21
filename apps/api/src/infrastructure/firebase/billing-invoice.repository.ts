@@ -18,6 +18,7 @@ import {
   reconstructBalancesFromLedger,
   safeAddMinor,
 } from '../../business/billing/billing-policy';
+import { computeInvoiceRecognitionEndDate } from '../../business/billing/billing-reporting-policy';
 import type {
   InvoiceLineItemInput,
   InvoiceLineItemSnapshot,
@@ -39,6 +40,9 @@ import {
 } from '../../foundation/tenants/tenant-policy';
 import { FirebaseService } from './firebase.service';
 import {
+  buildBranchScopedQueries,
+  countAcrossQueries,
+  countAndSumAcrossQueries,
   IDEMPOTENCY_TTL_MS,
   isActiveIdempotencyRecord,
   paginateFilteredFirestoreQuery,
@@ -343,46 +347,126 @@ export class BillingInvoiceRepository {
       });
     }
 
-    let query: FirebaseFirestore.Query = this.firebase.firestore.collection(
+    const db = this.firebase.firestore;
+    const collectionRef = db.collection(
       `tenants/${params.tenantId}/invoiceProjections`
     );
-    if (params.branchId) {
-      query = query.where('branchId', '==', params.branchId);
+    const scopedQueries = buildBranchScopedQueries({
+      baseQuery: collectionRef,
+      actorScope: params.actorScope,
+      branchId: params.branchId,
+    });
+    if (scopedQueries.length === 0) {
+      return {
+        openInvoiceCount: 0,
+        paidInvoiceCount: 0,
+        voidInvoiceCount: 0,
+        totalInvoiceCount: 0,
+        openReceivablesByCurrency: [],
+      };
     }
 
-    const snap = await query.get();
-    let openInvoiceCount = 0;
-    let paidInvoiceCount = 0;
-    let voidInvoiceCount = 0;
-    let totalInvoiceCount = 0;
-    const receivablesMap = new Map<string, number>();
+    const [branchesSnap, totalInvoiceCount, voidInvoiceCount, openAggregate] =
+      await Promise.all([
+        db.collection(`tenants/${params.tenantId}/branches`).get(),
+        countAcrossQueries(scopedQueries),
+        countAcrossQueries(
+          scopedQueries.map((q) => q.where('status', '==', 'void'))
+        ),
+        countAndSumAcrossQueries(
+          scopedQueries.map((q) => q.where('balanceDueMinor', '>', 0)),
+          'balanceDueMinor'
+        ),
+      ]);
 
-    for (const doc of snap.docs) {
-      const branchId = String(doc.get('branchId') ?? '');
+    const openInvoiceCount = openAggregate.count;
+    const paidInvoiceCount = Math.max(
+      0,
+      totalInvoiceCount - voidInvoiceCount - openInvoiceCount
+    );
+
+    if (openInvoiceCount === 0) {
+      return {
+        openInvoiceCount: 0,
+        paidInvoiceCount,
+        voidInvoiceCount,
+        totalInvoiceCount,
+        openReceivablesByCurrency: [],
+      };
+    }
+
+    const knownCurrencies = new Set<string>();
+    for (const doc of branchesSnap.docs) {
+      if (params.branchId && doc.id !== params.branchId) {
+        continue;
+      }
       if (
         !scopeCovers(params.actorScope, {
           type: 'branches',
-          branchIds: [branchId],
+          branchIds: [doc.id],
         })
       ) {
         continue;
       }
-      totalInvoiceCount += 1;
-      const status = parseInvoiceStatus(doc.get('status'));
-      const balanceDueMinor = Number(doc.get('balanceDueMinor') ?? 0);
-      const currency = String(doc.get('currency') ?? 'USD').toUpperCase();
-
-      if (status === 'void') {
-        voidInvoiceCount += 1;
-      } else if (status === 'paid' || balanceDueMinor <= 0) {
-        paidInvoiceCount += 1;
-      } else {
-        openInvoiceCount += 1;
-        receivablesMap.set(
-          currency,
-          safeAddMinor(receivablesMap.get(currency) ?? 0, balanceDueMinor)
-        );
+      const currency = String(doc.get('currency') ?? 'USD')
+        .trim()
+        .toUpperCase();
+      if (currency) {
+        knownCurrencies.add(currency);
       }
+    }
+
+    const sortedCurrencies = Array.from(knownCurrencies).sort((a, b) =>
+      a.localeCompare(b)
+    );
+    const currencyResults = await Promise.all(
+      sortedCurrencies.map(async (currency) => {
+        const agg = await countAndSumAcrossQueries(
+          scopedQueries.map((q) =>
+            q.where('currency', '==', currency).where('balanceDueMinor', '>', 0)
+          ),
+          'balanceDueMinor'
+        );
+        return { currency, count: agg.count, amountMinor: agg.sum };
+      })
+    );
+
+    const accountedOpenCount = currencyResults.reduce(
+      (sum, entry) => sum + entry.count,
+      0
+    );
+
+    let openReceivablesByCurrency: Array<{
+      currency: string;
+      amountMinor: number;
+    }>;
+
+    if (accountedOpenCount === openInvoiceCount) {
+      openReceivablesByCurrency = currencyResults
+        .filter((entry) => entry.count > 0 && entry.amountMinor > 0)
+        .map(({ currency, amountMinor }) => ({ currency, amountMinor }));
+    } else {
+      const openSnaps = await Promise.all(
+        scopedQueries.map((q) => q.where('balanceDueMinor', '>', 0).get())
+      );
+      const receivablesMap = new Map<string, number>();
+      for (const snap of openSnaps) {
+        for (const doc of snap.docs) {
+          const status = parseInvoiceStatus(doc.get('status'));
+          const balanceDueMinor = Number(doc.get('balanceDueMinor') ?? 0);
+          if (status === 'void' || balanceDueMinor <= 0) {
+            continue;
+          }
+          const currency = String(doc.get('currency') ?? 'USD').toUpperCase();
+          receivablesMap.set(
+            currency,
+            safeAddMinor(receivablesMap.get(currency) ?? 0, balanceDueMinor)
+          );
+        }
+      }
+      openReceivablesByCurrency = Array.from(receivablesMap.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([currency, amountMinor]) => ({ currency, amountMinor }));
     }
 
     return {
@@ -390,9 +474,7 @@ export class BillingInvoiceRepository {
       paidInvoiceCount,
       voidInvoiceCount,
       totalInvoiceCount,
-      openReceivablesByCurrency: Array.from(receivablesMap.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([currency, amountMinor]) => ({ currency, amountMinor })),
+      openReceivablesByCurrency,
     };
   }
 
@@ -751,6 +833,12 @@ export class BillingInvoiceRepository {
         currency,
         effectiveDate: datePolicy.effectiveDate,
         dueDate,
+        recognitionEndDate: computeInvoiceRecognitionEndDate({
+          effectiveDate: datePolicy.effectiveDate,
+          sourceRef: params.input.sourceRef ?? null,
+          lineItems: totals.lineItems,
+        }),
+        hasRecognitionEndDate: true,
         issuerSnapshot: {
           tenantName: actor.tenant.name,
           branchName,

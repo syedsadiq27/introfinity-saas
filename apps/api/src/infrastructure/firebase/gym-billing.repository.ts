@@ -20,6 +20,7 @@ import {
   safeAddMinor,
   safeSubMinor,
 } from '../../business/billing/billing-policy';
+import { computeInvoiceRecognitionEndDate } from '../../business/billing/billing-reporting-policy';
 import type {
   InvoiceRecord,
   InvoiceStatus,
@@ -835,6 +836,12 @@ export class GymBillingRepository {
         currency,
         effectiveDate: datePolicy.effectiveDate,
         dueDate: datePolicy.effectiveDate,
+        recognitionEndDate: computeInvoiceRecognitionEndDate({
+          effectiveDate: datePolicy.effectiveDate,
+          sourceRef,
+          lineItems: totals.lineItems,
+        }),
+        hasRecognitionEndDate: true,
         issuerSnapshot: {
           tenantName: actor.tenant.name,
           branchName,
@@ -1664,6 +1671,12 @@ export class GymBillingRepository {
         currency,
         effectiveDate: datePolicy.effectiveDate,
         dueDate: datePolicy.effectiveDate,
+        recognitionEndDate: computeInvoiceRecognitionEndDate({
+          effectiveDate: datePolicy.effectiveDate,
+          sourceRef,
+          lineItems: totals.lineItems,
+        }),
+        hasRecognitionEndDate: true,
         issuerSnapshot: {
           tenantName: actor.tenant.name,
           branchName,

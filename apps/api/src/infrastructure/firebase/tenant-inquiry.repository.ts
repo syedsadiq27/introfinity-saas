@@ -11,7 +11,10 @@ import {
 } from '@nestjs/common';
 import { Timestamp } from 'firebase-admin/firestore';
 import { todayInTimeZone } from '../../business/branches/branch-policy';
-import { normalizeE164Phone } from '../../business/customers/customer-policy';
+import {
+  buildCustomerSearchIndexFields,
+  normalizeE164Phone,
+} from '../../business/customers/customer-policy';
 import {
   canStaffAccessInquiryBranch,
   canUpdateInquiryStatus,
@@ -1060,6 +1063,11 @@ export class TenantInquiryRepository {
         fullName: resolvedFullName,
         phone: phoneResult.e164,
         email: resolvedEmail,
+        ...buildCustomerSearchIndexFields({
+          fullName: resolvedFullName,
+          phone: phoneResult.e164,
+          email: resolvedEmail,
+        }),
         photoAssetPath: null,
         photoCrop: null,
         dateJoined,

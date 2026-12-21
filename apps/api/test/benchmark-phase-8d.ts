@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Timestamp } from 'firebase-admin/firestore';
 import request from 'supertest';
 import { parseEnv } from '../src/config/env';
+import { buildCustomerSearchIndexFields } from '../src/business/customers/customer-policy';
 import { createApp } from '../src/create-app';
 import { FirebaseService } from '../src/infrastructure/firebase/firebase.service';
 import {
@@ -20,6 +21,8 @@ type ReadMetrics = {
   batchDocsRead: number;
   queryGets: number;
   queryDocsReturned: number;
+  aggregateQueries: number;
+  aggregateBillableReads: number;
   transactions: number;
 };
 
@@ -32,6 +35,8 @@ type Measurement = {
   batchDocsRead: number;
   queryGets: number;
   queryDocsReturned: number;
+  aggregateQueries: number;
+  aggregateBillableReads: number;
   transactions: number;
 };
 
@@ -42,6 +47,8 @@ function createReadCounter() {
     batchDocsRead: 0,
     queryGets: 0,
     queryDocsReturned: 0,
+    aggregateQueries: 0,
+    aggregateBillableReads: 0,
     transactions: 0,
   };
   return {
@@ -52,13 +59,16 @@ function createReadCounter() {
       metrics.batchDocsRead = 0;
       metrics.queryGets = 0;
       metrics.queryDocsReturned = 0;
+      metrics.aggregateQueries = 0;
+      metrics.aggregateBillableReads = 0;
       metrics.transactions = 0;
     },
     totalBillableReads() {
       return (
         metrics.directDocGets +
         metrics.batchDocsRead +
-        metrics.queryDocsReturned
+        metrics.queryDocsReturned +
+        metrics.aggregateBillableReads
       );
     },
   };
@@ -75,12 +85,36 @@ function instrumentFirestoreAccurate(
 
   let insideDocGetDepth = 0;
 
+  const wrapAggregateQuery = <
+    T extends { get: () => Promise<{ data: () => Record<string, unknown> }> },
+  >(
+    aggQuery: T
+  ): T => {
+    const origGet = aggQuery.get.bind(aggQuery);
+    (aggQuery as unknown as Record<string, unknown>).get = async () => {
+      const snap = await origGet();
+      const data = snap.data();
+      const matchedCount =
+        typeof data.count === 'number' && Number.isFinite(data.count)
+          ? data.count
+          : 1;
+      counter.metrics.aggregateQueries += 1;
+      counter.metrics.aggregateBillableReads += Math.max(
+        1,
+        Math.ceil(matchedCount / 1000)
+      );
+      return snap;
+    };
+    return aggQuery;
+  };
+
   const wrapQuery = <T extends FirebaseFirestore.Query>(query: T): T => {
     const origGet = query.get.bind(query);
     const origWhere = query.where.bind(query);
     const origOrderBy = query.orderBy.bind(query);
     const origLimit = query.limit.bind(query);
     const origStartAfter = query.startAfter.bind(query);
+    const origAggregate = query.aggregate.bind(query);
 
     (query as unknown as Record<string, unknown>).get = async () => {
       const snap = await origGet();
@@ -100,6 +134,9 @@ function instrumentFirestoreAccurate(
     (query as unknown as Record<string, unknown>).startAfter = (
       ...args: Parameters<typeof origStartAfter>
     ) => wrapQuery(origStartAfter(...args));
+    (query as unknown as Record<string, unknown>).aggregate = (
+      ...args: Parameters<typeof origAggregate>
+    ) => wrapAggregateQuery(origAggregate(...args));
     return query;
   };
 
@@ -472,15 +509,19 @@ async function seedMigration614Tenant(
     if (r.externalId) {
       custExtToId.set(r.externalId, customerId);
     }
+    const fullName = r.fullName || `Sanitized Member ${i + 1}`;
+    const phone = r.phone || `+9198100${String(i).padStart(5, '0')}`;
+    const email = r.email || null;
     writes.push({
       path: `tenants/${tenantId}/customers/${customerId}`,
       data: {
         customerId,
         tenantId,
         branchId,
-        fullName: r.fullName || `Sanitized Member ${i + 1}`,
-        phone: r.phone || `+9198100${String(i).padStart(5, '0')}`,
-        email: r.email || null,
+        fullName,
+        phone,
+        email,
+        ...buildCustomerSearchIndexFields({ fullName, phone, email }),
         photoAssetPath: null,
         photoCrop: null,
         dateJoined: r.dateJoined || '2026-06-01',
@@ -519,7 +560,8 @@ async function seedMigration614Tenant(
         currency: 'INR',
         startDate: r.startDate || '2026-10-01',
         endDate: r.endDate || '2027-01-15',
-        status: r.status === 'archived' ? 'archived' : 'active',
+        status: 'active',
+        customerArchived: r.status === 'archived',
         source: 'import',
         createdByUid: ownerUid,
         updatedByUid: ownerUid,
@@ -578,23 +620,36 @@ async function seedMigration614Tenant(
   };
 }
 
-async function seedOperational600Tenant(
-  db: FirebaseFirestore.Firestore,
-  ownerUid: string
-): Promise<{
+async function seedSyntheticOperationalTenant(params: {
+  db: FirebaseFirestore.Firestore;
+  ownerUid: string;
+  tenantId: string;
+  slug: string;
+  name: string;
+  totalCustomers: number;
+  branchCount: number;
+  prefix: string;
+}): Promise<{
   tenantId: string;
   slug: string;
   branch1: string;
-  branch2: string;
   sampleCustomerId: string;
   counts: Record<string, number>;
 }> {
-  const tenantId = 'ten-op-600';
-  const slug = 'ironcore-op-600';
+  const {
+    db,
+    ownerUid,
+    tenantId,
+    slug,
+    name,
+    totalCustomers,
+    branchCount,
+    prefix,
+  } = params;
   await bootstrapTenantShell({
     db,
     tenantId,
-    name: 'IronCore Athletics (600 Operational Benchmark)',
+    name,
     slug,
     ownerUid,
   });
@@ -602,19 +657,17 @@ async function seedOperational600Tenant(
   const now = Timestamp.now();
   const writes: Array<{ path: string; data: Record<string, unknown> }> = [];
 
-  const branch1 = 'op-br-1';
-  const branch2 = 'op-br-2';
-  for (const [bId, bName, bCode] of [
-    [branch1, 'Mumbai West', 'MUMW'],
-    [branch2, 'Mumbai Central', 'MUMC'],
-  ] as const) {
+  const branchIds: string[] = [];
+  for (let b = 0; b < branchCount; b++) {
+    const bId = `${prefix}-br-${b + 1}`;
+    branchIds.push(bId);
     writes.push({
       path: `tenants/${tenantId}/branches/${bId}`,
       data: {
         branchId: bId,
         tenantId,
-        name: bName,
-        code: bCode,
+        name: `Mumbai Branch ${b + 1}`,
+        code: `MUM${b + 1}`,
         location: 'Mumbai',
         timezone: 'Asia/Kolkata',
         currency: 'INR',
@@ -630,27 +683,43 @@ async function seedOperational600Tenant(
 
   const dates = [
     '2026-12-20',
-    '2026-12-15',
-    '2026-12-05',
+    '2026-12-10',
     '2026-11-22',
-    '2026-11-10',
+    '2026-11-08',
     '2026-10-18',
+    '2026-09-15',
+    '2026-08-12',
+    '2026-07-10',
+    '2026-06-14',
+    '2026-05-11',
+    '2026-04-09',
+    '2026-03-15',
   ];
-  const endDates = ['2026-12-25', '2027-01-12', '2027-03-15', '2026-11-30'];
+  const endDates = [
+    '2026-12-25',
+    '2027-01-12',
+    '2027-03-15',
+    '2026-11-30',
+    '2026-08-31',
+    '2026-06-30',
+  ];
 
-  const totalCustomers = 600;
   let invoiceCount = 0;
   let paymentCount = 0;
   let ledgerCount = 0;
 
   for (let i = 0; i < totalCustomers; i++) {
-    const branchId = i < 300 ? branch1 : branch2;
-    const customerId = `op-cust-${String(i + 1).padStart(4, '0')}`;
-    const isArchived = i >= 560;
-    const ts = Timestamp.fromMillis(now.toMillis() - i * 60_000);
+    const branchIndex = i % branchIds.length;
+    const branchId = branchIds[branchIndex]!;
+    const customerId = `${prefix}-cust-${String(i + 1).padStart(4, '0')}`;
+    const isArchived = i >= Math.floor(totalCustomers * 0.94);
+    const ts = Timestamp.fromMillis(now.toMillis() - i * 10_000);
     const effectiveDate = dates[i % dates.length]!;
     const endDate = endDates[i % endDates.length]!;
     const accountKey = `${customerId}:INR`;
+    const fullName = `Operational Member ${String(i + 1).padStart(4, '0')}`;
+    const phone = `+9198200${String(i).padStart(5, '0')}`;
+    const email = i % 2 === 0 ? `member${i + 1}@synthetic.example` : null;
 
     writes.push({
       path: `tenants/${tenantId}/customers/${customerId}`,
@@ -658,15 +727,16 @@ async function seedOperational600Tenant(
         customerId,
         tenantId,
         branchId,
-        fullName: `Operational Member ${String(i + 1).padStart(4, '0')}`,
-        phone: `+9198200${String(i).padStart(5, '0')}`,
-        email: i % 2 === 0 ? `member${i + 1}@synthetic.example` : null,
+        fullName,
+        phone,
+        email,
+        ...buildCustomerSearchIndexFields({ fullName, phone, email }),
         photoAssetPath: null,
         photoCrop: null,
         dateJoined: effectiveDate,
         status: isArchived ? 'archived' : 'active',
-        linkedUid: null,
-        linkedAt: null,
+        linkedUid: i % 5 === 0 ? `linked-uid-${i + 1}` : null,
+        linkedAt: i % 5 === 0 ? ts : null,
         createdByUid: ownerUid,
         updatedByUid: ownerUid,
         createdAt: ts,
@@ -674,7 +744,8 @@ async function seedOperational600Tenant(
       },
     });
 
-    const membershipId = `op-mem-${String(i + 1).padStart(4, '0')}`;
+    const membershipId = `${prefix}-mem-${String(i + 1).padStart(4, '0')}`;
+    const isCanceled = !isArchived && i % 50 === 49;
     writes.push({
       path: `tenants/${tenantId}/gymMemberships/${membershipId}`,
       data: {
@@ -683,14 +754,21 @@ async function seedOperational600Tenant(
         branchId,
         branchTimeZone: 'Asia/Kolkata',
         customerId,
-        planId: branchId === branch1 ? 'op-pl-1' : 'op-pl-2',
-        planNameSnapshot: 'Quarterly Performance',
-        durationMonthsSnapshot: 3,
-        priceMinorSnapshot: 450000,
-        currency: 'INR',
+        planId: `${prefix}-pl-${branchIndex + 1}`,
+        planSnapshot: {
+          planId: `${prefix}-pl-${branchIndex + 1}`,
+          name: 'Quarterly Performance',
+          category: 'Gym',
+          durationMonths: 3,
+          priceMinor: 450000,
+          currency: 'INR',
+          features: [],
+          capturedAt: ts.toDate().toISOString(),
+        },
         startDate: effectiveDate,
         endDate,
-        status: isArchived ? 'archived' : 'active',
+        status: isCanceled ? 'canceled' : 'active',
+        customerArchived: isArchived,
         source: 'operational',
         createdByUid: ownerUid,
         updatedByUid: ownerUid,
@@ -699,18 +777,28 @@ async function seedOperational600Tenant(
       },
     });
 
-    const invoiceId = `op-inv-${String(i + 1).padStart(4, '0')}`;
+    const invoiceId = `${prefix}-inv-${String(i + 1).padStart(4, '0')}`;
     const totalMinor = 450000;
-    const isUnpaid = i % 10 === 0;
-    const isPartial = i % 10 === 1;
-    const paidMinor = isUnpaid ? 0 : isPartial ? 200000 : totalMinor;
-    const balanceDueMinor = totalMinor - paidMinor;
-    const invStatus =
-      balanceDueMinor === 0
+    const isVoid = i % 100 === 99;
+    const isUnpaid = !isVoid && i % 10 === 0;
+    const isPartial = !isVoid && i % 10 === 1;
+    const paidMinor = isVoid
+      ? 0
+      : isUnpaid
+        ? 0
+        : isPartial
+          ? 200000
+          : totalMinor;
+    const balanceDueMinor = isVoid ? 0 : totalMinor - paidMinor;
+    const invStatus = isVoid
+      ? 'void'
+      : balanceDueMinor === 0
         ? 'paid'
         : paidMinor > 0
           ? 'partially_paid'
           : 'issued';
+    const recognitionEndDate =
+      endDate > effectiveDate ? endDate : effectiveDate;
 
     writes.push({
       path: `tenants/${tenantId}/invoices/${invoiceId}`,
@@ -725,15 +813,17 @@ async function seedOperational600Tenant(
         currency: 'INR',
         effectiveDate,
         dueDate: effectiveDate,
+        recognitionEndDate,
+        hasRecognitionEndDate: true,
         issuerSnapshot: {
-          tenantName: 'IronCore Athletics',
-          branchName: branchId === branch1 ? 'Mumbai West' : 'Mumbai Central',
-          branchCode: branchId === branch1 ? 'MUMW' : 'MUMC',
+          tenantName: name,
+          branchName: `Mumbai Branch ${branchIndex + 1}`,
+          branchCode: `MUM${branchIndex + 1}`,
           branchLocation: 'Mumbai',
         },
         customerSnapshot: {
           customerId,
-          fullName: `Operational Member ${String(i + 1).padStart(4, '0')}`,
+          fullName,
         },
         lineItems: [
           {
@@ -758,7 +848,13 @@ async function seedOperational600Tenant(
         taxTotalMinor: 0,
         taxSummary: [],
         totalMinor,
-        sourceRef: null,
+        sourceRef: {
+          productKey: 'gym',
+          resourceType: 'membership_cycle',
+          resourceId: `${membershipId}_cycle_0`,
+          periodStart: effectiveDate,
+          periodEnd: recognitionEndDate,
+        },
         issuedByUid: ownerUid,
         issuedAt: ts,
       },
@@ -779,9 +875,9 @@ async function seedOperational600Tenant(
         creditedMinor: 0,
         balanceDueMinor,
         version: 1,
-        voidedAt: null,
-        voidedByUid: null,
-        voidReason: null,
+        voidedAt: isVoid ? now : null,
+        voidedByUid: isVoid ? ownerUid : null,
+        voidReason: isVoid ? 'Synthetic void' : null,
         updatedAt: now,
       },
     });
@@ -817,7 +913,8 @@ async function seedOperational600Tenant(
     ledgerCount += 1;
 
     if (paidMinor > 0) {
-      const paymentId = `op-pay-${String(i + 1).padStart(4, '0')}`;
+      const paymentId = `${prefix}-pay-${String(i + 1).padStart(4, '0')}`;
+      const isReversed = i % 100 === 98;
       writes.push({
         path: `tenants/${tenantId}/payments/${paymentId}`,
         data: {
@@ -852,8 +949,8 @@ async function seedOperational600Tenant(
           currency: 'INR',
           effectiveDate,
           postedAt: ts,
-          status: 'posted',
-          allocatedMinor: paidMinor,
+          status: isReversed ? 'reversed' : 'posted',
+          allocatedMinor: isReversed ? 0 : paidMinor,
           unallocatedMinor: 0,
           refundedMinor: 0,
           version: 1,
@@ -928,11 +1025,10 @@ async function seedOperational600Tenant(
   return {
     tenantId,
     slug,
-    branch1,
-    branch2,
-    sampleCustomerId: 'op-cust-0001',
+    branch1: branchIds[0]!,
+    sampleCustomerId: `${prefix}-cust-0001`,
     counts: {
-      branches: 2,
+      branches: branchIds.length,
       customers: totalCustomers,
       gymMemberships: totalCustomers,
       invoices: invoiceCount,
@@ -940,6 +1036,38 @@ async function seedOperational600Tenant(
       ledgerEntries: ledgerCount,
     },
   };
+}
+
+async function seedOperational600Tenant(
+  db: FirebaseFirestore.Firestore,
+  ownerUid: string
+) {
+  return seedSyntheticOperationalTenant({
+    db,
+    ownerUid,
+    tenantId: 'ten-op-600',
+    slug: 'ironcore-op-600',
+    name: 'IronCore Athletics (600 Operational Benchmark)',
+    totalCustomers: 600,
+    branchCount: 2,
+    prefix: 'op',
+  });
+}
+
+async function seedScale5000Tenant(
+  db: FirebaseFirestore.Firestore,
+  ownerUid: string
+) {
+  return seedSyntheticOperationalTenant({
+    db,
+    ownerUid,
+    tenantId: 'ten-scale-5000',
+    slug: 'titan-fitness-5k',
+    name: 'Titan Fitness (5,000 Scale Benchmark)',
+    totalCustomers: 5000,
+    branchCount: 4,
+    prefix: 'sc',
+  });
 }
 
 async function runBenchmark(): Promise<void> {
@@ -973,6 +1101,7 @@ async function runBenchmark(): Promise<void> {
 
     const mig = await seedMigration614Tenant(firebase.firestore, ownerUid);
     const op = await seedOperational600Tenant(firebase.firestore, ownerUid);
+    const scale5k = await seedScale5000Tenant(firebase.firestore, ownerUid);
 
     await request(server)
       .post(`/v1/tenants/${op.tenantId}/website/publish`)
@@ -1016,6 +1145,8 @@ async function runBenchmark(): Promise<void> {
         batchDocsRead: counter.metrics.batchDocsRead,
         queryGets: counter.metrics.queryGets,
         queryDocsReturned: counter.metrics.queryDocsReturned,
+        aggregateQueries: counter.metrics.aggregateQueries,
+        aggregateBillableReads: counter.metrics.aggregateBillableReads,
         transactions: counter.metrics.transactions,
       };
     };
@@ -1129,6 +1260,42 @@ async function runBenchmark(): Promise<void> {
       op.sampleCustomerId
     );
 
+    const scale5kResults = await runTenantSuite(
+      scale5k.tenantId,
+      scale5k.branch1,
+      scale5k.sampleCustomerId
+    );
+
+    const estimateDailyReads = (
+      suite: Awaited<ReturnType<typeof runTenantSuite>>
+    ) => {
+      const findReads = (substr: string) =>
+        [...suite.dashboardEndpoints, ...suite.otherEndpoints].find((e) =>
+          e.label.includes(substr)
+        )?.billableReads ?? 0;
+      const dash = suite.dashboardColdTotalReads;
+      const dir = findReads('customers?limit=25');
+      const search = findReads('customers?q=');
+      const memList = findReads('gym/memberships?limit=25');
+      const payList = findReads('billing/payments?limit=25');
+      const finReport = findReads('reports/financial?period=monthly&include');
+      const gymAnalytics = findReads('gym/analytics/memberships');
+      const branchRecon = findReads('reconciliation?branchId=');
+      return Math.round(
+        dash * 6 +
+          dir * 30 +
+          search * 15 +
+          memList * 12 +
+          payList * 13 +
+          finReport * 1 +
+          gymAnalytics * 1 +
+          branchRecon * 0.3 +
+          60 * 25 +
+          25 * 15 +
+          400
+      );
+    };
+
     const publicWebsiteCold = await measureGet(
       'GET /v1/public/sites/:slug (COLD)',
       `/v1/public/sites/${op.slug}`,
@@ -1160,11 +1327,18 @@ async function runBenchmark(): Promise<void> {
           },
           migration614Tenant: {
             counts: mig.counts,
+            estimatedDailyReads: estimateDailyReads(migrationResults),
             ...migrationResults,
           },
           operational600Tenant: {
             counts: op.counts,
+            estimatedDailyReads: estimateDailyReads(operationalResults),
             ...operationalResults,
+          },
+          scale5000Tenant: {
+            counts: scale5k.counts,
+            estimatedDailyReads: estimateDailyReads(scale5kResults),
+            ...scale5kResults,
           },
         },
         null,

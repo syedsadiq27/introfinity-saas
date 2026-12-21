@@ -45,7 +45,12 @@ import {
 } from './billing-invoice.repository';
 import { BillingPaymentRepository } from './billing-payment.repository';
 import { FirebaseService } from './firebase.service';
-import { toIsoString } from './firestore-helpers';
+import {
+  buildBranchScopedQueries,
+  countAcrossQueries,
+  countAndSumAcrossQueries,
+  toIsoString,
+} from './firestore-helpers';
 import { PrivateStorageService } from './private-storage.service';
 
 function isWithinScope(actorScope: TenantScope, branchId: string): boolean {
@@ -196,79 +201,150 @@ export class BillingReportingRepository {
       return true;
     };
 
+    const scopedCollection = (name: string) =>
+      buildBranchScopedQueries({
+        baseQuery: db.collection(`tenants/${params.tenantId}/${name}`),
+        actorScope: params.actorScope,
+        branchId: params.branchId,
+      });
+
+    const runMultiQuery = async (
+      queries: FirebaseFirestore.Query[]
+    ): Promise<FirebaseFirestore.QueryDocumentSnapshot[]> => {
+      if (queries.length === 0) {
+        return [];
+      }
+      const snaps = await Promise.all(queries.map((q) => q.get()));
+      const docs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+      for (const snap of snaps) {
+        for (const doc of snap.docs) {
+          docs.push(doc);
+        }
+      }
+      return docs;
+    };
+
+    const invoiceBase = scopedCollection('invoices');
+    const invoiceProjBase = scopedCollection('invoiceProjections');
+    const paymentBase = scopedCollection('payments');
+    const paymentProjBase = scopedCollection('paymentProjections');
+    const refundBase = scopedCollection('refunds');
+    const creditNoteBase = scopedCollection('creditNotes');
+    const historicalBase = scopedCollection('historicalReceipts');
+
     const [
-      invoicesSnap,
-      openProjsSnap,
-      paymentsSnap,
-      refundsSnap,
-      creditNotesSnap,
-      historicalSnap,
+      totalLookbackInvoices,
+      indexedLookbackInvoices,
+      paymentDocsRaw,
+      refundDocsRaw,
+      creditNoteDocsRaw,
+      historicalDocsRaw,
     ] = await Promise.all([
-      db
-        .collection(`tenants/${params.tenantId}/invoices`)
-        .where('effectiveDate', '>=', invoiceLookbackFrom)
-        .where('effectiveDate', '<=', window.to)
-        .get(),
-      db
-        .collection(`tenants/${params.tenantId}/invoiceProjections`)
-        .where('balanceDueMinor', '>', 0)
-        .get(),
-      db
-        .collection(`tenants/${params.tenantId}/payments`)
-        .where('effectiveDate', '>=', window.previousFrom)
-        .where('effectiveDate', '<=', window.to)
-        .get(),
-      db
-        .collection(`tenants/${params.tenantId}/refunds`)
-        .where('effectiveDate', '>=', window.previousFrom)
-        .where('effectiveDate', '<=', window.to)
-        .get(),
-      db
-        .collection(`tenants/${params.tenantId}/creditNotes`)
-        .where('effectiveDate', '>=', invoiceLookbackFrom)
-        .where('effectiveDate', '<=', window.to)
-        .get(),
-      params.includeHistorical
-        ? db
-            .collection(`tenants/${params.tenantId}/historicalReceipts`)
+      countAcrossQueries(
+        invoiceBase.map((q) =>
+          q
+            .where('effectiveDate', '>=', invoiceLookbackFrom)
+            .where('effectiveDate', '<=', window.to)
+        )
+      ),
+      countAcrossQueries(
+        invoiceBase.map((q) =>
+          q
+            .where('hasRecognitionEndDate', '==', true)
+            .where('effectiveDate', '>=', invoiceLookbackFrom)
+            .where('effectiveDate', '<=', window.to)
+        )
+      ),
+      runMultiQuery(
+        paymentBase.map((q) =>
+          q
             .where('effectiveDate', '>=', window.previousFrom)
             .where('effectiveDate', '<=', window.to)
-            .get()
-        : Promise.resolve(null),
+        )
+      ),
+      runMultiQuery(
+        refundBase.map((q) =>
+          q
+            .where('effectiveDate', '>=', window.previousFrom)
+            .where('effectiveDate', '<=', window.to)
+        )
+      ),
+      runMultiQuery(
+        creditNoteBase.map((q) =>
+          q
+            .where('effectiveDate', '>=', invoiceLookbackFrom)
+            .where('effectiveDate', '<=', window.to)
+        )
+      ),
+      params.includeHistorical
+        ? runMultiQuery(
+            historicalBase.map((q) =>
+              q
+                .where('effectiveDate', '>=', window.previousFrom)
+                .where('effectiveDate', '<=', window.to)
+            )
+          )
+        : Promise.resolve([]),
     ]);
 
-    const scopedInvoiceDocs = invoicesSnap.docs.filter((doc) =>
-      matchesBranch(String(doc.get('branchId') ?? ''))
-    );
-    const scopedPaymentDocs = paymentsSnap.docs.filter((doc) =>
+    const useRecognitionEndIndex =
+      totalLookbackInvoices > 0 &&
+      indexedLookbackInvoices === totalLookbackInvoices;
+
+    const [invoiceDocsRaw, voidInvProjDocs, reversedPayProjDocs] =
+      await Promise.all([
+        totalLookbackInvoices === 0
+          ? Promise.resolve([])
+          : useRecognitionEndIndex
+            ? runMultiQuery(
+                invoiceBase.map((q) =>
+                  q.where('recognitionEndDate', '>=', window.previousFrom)
+                )
+              )
+            : runMultiQuery(
+                invoiceBase.map((q) =>
+                  q
+                    .where('effectiveDate', '>=', invoiceLookbackFrom)
+                    .where('effectiveDate', '<=', window.to)
+                )
+              ),
+        totalLookbackInvoices === 0
+          ? Promise.resolve([])
+          : runMultiQuery(
+              invoiceProjBase.map((q) =>
+                q
+                  .where('status', '==', 'void')
+                  .where('effectiveDate', '>=', invoiceLookbackFrom)
+                  .where('effectiveDate', '<=', window.to)
+              )
+            ),
+        paymentDocsRaw.length === 0
+          ? Promise.resolve([])
+          : runMultiQuery(
+              paymentProjBase.map((q) => q.where('status', '==', 'reversed'))
+            ),
+      ]);
+
+    const scopedInvoiceDocs = invoiceDocsRaw.filter((doc) => {
+      const branchId = String(doc.get('branchId') ?? '');
+      if (!matchesBranch(branchId)) {
+        return false;
+      }
+      const eff = String(doc.get('effectiveDate') ?? '');
+      return eff >= invoiceLookbackFrom && eff <= window.to;
+    });
+    const scopedPaymentDocs = paymentDocsRaw.filter((doc) =>
       matchesBranch(String(doc.get('branchId') ?? ''))
     );
 
-    const invProjMap = new Map<string, Record<string, unknown>>();
-    for (const doc of openProjsSnap.docs) {
-      invProjMap.set(doc.id, (doc.data() as Record<string, unknown>) ?? {});
-    }
-    const missingInvProjIds = scopedInvoiceDocs
-      .map((doc) => doc.id)
-      .filter((id) => !invProjMap.has(id));
-
-    const [fetchedInvProjMap, payProjMap] = await Promise.all([
-      this.batchGetDocs(
-        `tenants/${params.tenantId}/invoiceProjections`,
-        missingInvProjIds
-      ),
-      this.batchGetDocs(
-        `tenants/${params.tenantId}/paymentProjections`,
-        scopedPaymentDocs.map((doc) => doc.id)
-      ),
-    ]);
-    for (const [id, data] of fetchedInvProjMap.entries()) {
-      invProjMap.set(id, data);
-    }
+    const voidInvoiceIds = new Set<string>(voidInvProjDocs.map((d) => d.id));
+    const reversedPaymentIds = new Set<string>(
+      reversedPayProjDocs.map((d) => d.id)
+    );
 
     const creditedNetByInvoice = new Map<string, number>();
     const creditNotes: ReportCreditNoteInput[] = [];
-    for (const doc of creditNotesSnap.docs) {
+    for (const doc of creditNoteDocsRaw) {
       const data = doc.data() as Record<string, unknown>;
       const branchId = String(data.branchId ?? '');
       if (!matchesBranch(branchId)) {
@@ -297,14 +373,24 @@ export class BillingReportingRepository {
       }
     }
 
+    const currenciesByBranch = new Map<string, Set<string>>();
+    for (const b of authorizedBranches) {
+      currenciesByBranch.set(b.branchId, new Set([b.currency.toUpperCase()]));
+    }
+
     const invoices: ReportInvoiceInput[] = scopedInvoiceDocs.map((doc) => {
       const data = doc.data() as Record<string, unknown>;
-      const proj = invProjMap.get(doc.id);
-      const status = typeof proj?.status === 'string' ? proj.status : 'issued';
+      const branchId = String(data.branchId ?? '');
+      const currency = String(data.currency ?? 'USD').toUpperCase();
+      const cSet = currenciesByBranch.get(branchId);
+      if (cSet) {
+        cSet.add(currency);
+      }
+      const status = voidInvoiceIds.has(doc.id) ? 'void' : 'issued';
       return {
         invoiceId: doc.id,
-        branchId: String(data.branchId ?? ''),
-        currency: String(data.currency ?? 'USD'),
+        branchId,
+        currency,
         effectiveDate: String(data.effectiveDate ?? ''),
         status,
         subtotalMinor: Number(data.subtotalMinor ?? 0),
@@ -324,25 +410,75 @@ export class BillingReportingRepository {
     });
 
     const openInvoices: ReportOpenInvoiceInput[] = [];
-    for (const doc of openProjsSnap.docs) {
-      const data = doc.data() as Record<string, unknown>;
-      const branchId = String(data.branchId ?? '');
-      if (!matchesBranch(branchId)) {
-        continue;
-      }
-      openInvoices.push({
-        invoiceId: doc.id,
-        branchId,
-        currency: String(data.currency ?? 'USD'),
-        status: String(data.status ?? 'issued'),
-        balanceDueMinor: Number(data.balanceDueMinor ?? 0),
-      });
-    }
+    const invProjCol = db.collection(
+      `tenants/${params.tenantId}/invoiceProjections`
+    );
+    await Promise.all(
+      authorizedBranches.map(async (branch) => {
+        const branchQuery = invProjCol.where('branchId', '==', branch.branchId);
+        const totalOpenAgg = await countAndSumAcrossQueries(
+          [branchQuery.where('balanceDueMinor', '>', 0)],
+          'balanceDueMinor'
+        );
+        if (totalOpenAgg.count === 0) {
+          return;
+        }
+        const candidateCurrencies = Array.from(
+          currenciesByBranch.get(branch.branchId) ?? [
+            branch.currency.toUpperCase(),
+          ]
+        );
+        const perCurrency = await Promise.all(
+          candidateCurrencies.map(async (currency) => {
+            const agg = await countAndSumAcrossQueries(
+              [
+                branchQuery
+                  .where('currency', '==', currency)
+                  .where('balanceDueMinor', '>', 0),
+              ],
+              'balanceDueMinor'
+            );
+            return { currency, count: agg.count, sum: agg.sum };
+          })
+        );
+        const accountedCount = perCurrency.reduce(
+          (sum, entry) => sum + entry.count,
+          0
+        );
+        if (accountedCount === totalOpenAgg.count) {
+          for (const entry of perCurrency) {
+            if (entry.count > 0 && entry.sum > 0) {
+              openInvoices.push({
+                invoiceId: `agg:${branch.branchId}:${entry.currency}`,
+                branchId: branch.branchId,
+                currency: entry.currency,
+                status: 'issued',
+                balanceDueMinor: entry.sum,
+                openInvoiceCount: entry.count,
+              });
+            }
+          }
+          return;
+        }
+        const fallbackSnap = await branchQuery
+          .where('balanceDueMinor', '>', 0)
+          .get();
+        for (const doc of fallbackSnap.docs) {
+          const data = doc.data() as Record<string, unknown>;
+          openInvoices.push({
+            invoiceId: doc.id,
+            branchId: branch.branchId,
+            currency: String(data.currency ?? 'USD'),
+            status: String(data.status ?? 'issued'),
+            balanceDueMinor: Number(data.balanceDueMinor ?? 0),
+          });
+        }
+      })
+    );
 
     const payments: ReportPaymentInput[] = scopedPaymentDocs.map((doc) => {
       const data = doc.data() as Record<string, unknown>;
-      const proj = payProjMap.get(doc.id);
-      const status = typeof proj?.status === 'string' ? proj.status : 'posted';
+      const status = reversedPaymentIds.has(doc.id) ? 'reversed' : 'posted';
       return {
         paymentId: doc.id,
         branchId: String(data.branchId ?? ''),
@@ -355,7 +491,7 @@ export class BillingReportingRepository {
     });
 
     const refunds: ReportRefundInput[] = [];
-    for (const doc of refundsSnap.docs) {
+    for (const doc of refundDocsRaw) {
       const data = doc.data() as Record<string, unknown>;
       const branchId = String(data.branchId ?? '');
       if (!matchesBranch(branchId)) {
@@ -371,23 +507,21 @@ export class BillingReportingRepository {
     }
 
     const historicalReceipts: ReportHistoricalReceiptInput[] = [];
-    if (historicalSnap) {
-      for (const doc of historicalSnap.docs) {
-        const data = doc.data() as Record<string, unknown>;
-        const branchId = String(data.branchId ?? '');
-        if (!matchesBranch(branchId)) {
-          continue;
-        }
-        historicalReceipts.push({
-          receiptId: doc.id,
-          branchId,
-          currency: String(data.currency ?? 'USD'),
-          effectiveDate:
-            typeof data.effectiveDate === 'string' ? data.effectiveDate : null,
-          method: normalizePaymentMethod(data.method),
-          amountPaidMinor: Number(data.amountPaidMinor ?? 0),
-        });
+    for (const doc of historicalDocsRaw) {
+      const data = doc.data() as Record<string, unknown>;
+      const branchId = String(data.branchId ?? '');
+      if (!matchesBranch(branchId)) {
+        continue;
       }
+      historicalReceipts.push({
+        receiptId: doc.id,
+        branchId,
+        currency: String(data.currency ?? 'USD'),
+        effectiveDate:
+          typeof data.effectiveDate === 'string' ? data.effectiveDate : null,
+        method: normalizePaymentMethod(data.method),
+        amountPaidMinor: Number(data.amountPaidMinor ?? 0),
+      });
     }
 
     return aggregateFinancialReport({

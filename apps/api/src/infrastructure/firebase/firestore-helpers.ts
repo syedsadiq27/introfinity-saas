@@ -1,5 +1,9 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { type Firestore, Timestamp } from 'firebase-admin/firestore';
+import {
+  AggregateField,
+  type Firestore,
+  Timestamp,
+} from 'firebase-admin/firestore';
 import {
   getOwnerEffectivePermissions,
   getPermissionProductKey,
@@ -588,4 +592,76 @@ export async function paginateFilteredFirestoreQuery<T>(params: {
     items,
     nextCursor: hasMore && lastItem ? params.getItemId(lastItem) : null,
   };
+}
+
+export function buildBranchScopedQueries(params: {
+  baseQuery: FirebaseFirestore.Query;
+  actorScope: TenantScope;
+  branchId?: string;
+  useEqualityPerBranch?: boolean;
+}): FirebaseFirestore.Query[] {
+  if (params.branchId) {
+    return [params.baseQuery.where('branchId', '==', params.branchId)];
+  }
+  if (params.actorScope.type === 'tenant') {
+    return [params.baseQuery];
+  }
+  const uniqueBranchIds = Array.from(
+    new Set(params.actorScope.branchIds.filter((id) => id.trim().length > 0))
+  );
+  if (uniqueBranchIds.length === 0) {
+    return [];
+  }
+  if (uniqueBranchIds.length === 1) {
+    return [params.baseQuery.where('branchId', '==', uniqueBranchIds[0]!)];
+  }
+  if (params.useEqualityPerBranch) {
+    return uniqueBranchIds.map((id) =>
+      params.baseQuery.where('branchId', '==', id)
+    );
+  }
+  const chunked: FirebaseFirestore.Query[] = [];
+  for (let i = 0; i < uniqueBranchIds.length; i += 30) {
+    chunked.push(
+      params.baseQuery.where('branchId', 'in', uniqueBranchIds.slice(i, i + 30))
+    );
+  }
+  return chunked;
+}
+
+export async function countAcrossQueries(
+  queries: FirebaseFirestore.Query[]
+): Promise<number> {
+  if (queries.length === 0) {
+    return 0;
+  }
+  const snaps = await Promise.all(queries.map((q) => q.count().get()));
+  return snaps.reduce((sum, snap) => sum + Number(snap.data().count ?? 0), 0);
+}
+
+export async function countAndSumAcrossQueries(
+  queries: FirebaseFirestore.Query[],
+  sumField: string
+): Promise<{ count: number; sum: number }> {
+  if (queries.length === 0) {
+    return { count: 0, sum: 0 };
+  }
+  const snaps = await Promise.all(
+    queries.map((q) =>
+      q
+        .aggregate({
+          count: AggregateField.count(),
+          sum: AggregateField.sum(sumField),
+        })
+        .get()
+    )
+  );
+  let totalCount = 0;
+  let totalSum = 0;
+  for (const snap of snaps) {
+    const data = snap.data();
+    totalCount += Number(data.count ?? 0);
+    totalSum += Number(data.sum ?? 0);
+  }
+  return { count: totalCount, sum: totalSum };
 }

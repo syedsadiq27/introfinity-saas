@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildCustomerSearchIndexFields,
+  CUSTOMER_SEARCH_INDEX_VERSION,
   DEFAULT_PHOTO_CROP,
   evaluateCustomerMutationAuthority,
   isValidCalendarDateOnly,
   isValidE164Phone,
   isValidPhotoCrop,
+  MAX_CUSTOMER_SEARCH_TRIGRAMS,
   normalizeE164Phone,
   normalizePhotoCrop,
+  selectCustomerSearchTrigram,
 } from '../src/business/customers/customer-policy';
 import {
   detectImageMimeType,
@@ -228,4 +232,50 @@ test('buildDefaultGymCustomerProfile returns clean unset gym customer attributes
     updatedByUid: null,
     updatedAt: null,
   });
+});
+
+test('buildCustomerSearchIndexFields and selectCustomerSearchTrigram preserve substring and phone search', () => {
+  const indexed = buildCustomerSearchIndexFields({
+    fullName: 'Aarav Deshmukh',
+    phone: '+919820012345',
+    email: 'aarav.d@mumbai-fit.in',
+  });
+
+  assert.equal(indexed.searchIndexVersion, CUSTOMER_SEARCH_INDEX_VERSION);
+  assert.ok(indexed.searchTrigrams.length <= MAX_CUSTOMER_SEARCH_TRIGRAMS);
+
+  const queries = [
+    'rav',
+    'shmukh',
+    'aarav',
+    'deshmukh',
+    '345',
+    '12345',
+    '+91 98200-12345',
+    'mumbai-fit',
+    'aarav.d',
+  ];
+  for (const q of queries) {
+    const trigram = selectCustomerSearchTrigram(q);
+    assert.ok(trigram, `Expected trigram for query "${q}"`);
+    assert.ok(
+      indexed.searchTrigrams.includes(trigram),
+      `Expected trigram "${trigram}" for "${q}" to exist in customer searchTrigrams`
+    );
+  }
+
+  assert.equal(selectCustomerSearchTrigram('a'), null);
+  assert.equal(selectCustomerSearchTrigram('91'), null);
+  assert.equal(selectCustomerSearchTrigram('   '), null);
+  assert.equal(selectCustomerSearchTrigram('+91 98200-0050'), '050');
+
+  const huge = buildCustomerSearchIndexFields({
+    fullName:
+      'AlphaBetaGammaDeltaEpsilonZetaEtaThetaIotaKappaLambdaMuNuXiOmicronPiRhoSigmaTauUpsilonPhiChiPsiOmega',
+    phone: '+919876543210123',
+    email:
+      'very.long.unique.identifier.string.for.testing@subdomain.example.com',
+  });
+  assert.equal(huge.searchIndexVersion, 0);
+  assert.equal(huge.searchTrigrams.length, MAX_CUSTOMER_SEARCH_TRIGRAMS);
 });
