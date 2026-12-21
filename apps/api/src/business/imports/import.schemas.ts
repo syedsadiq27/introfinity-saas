@@ -25,6 +25,7 @@ export const importOptionsSchema = z.object({
   dateFormat: z.enum(IMPORT_DATE_FORMATS),
   defaultCountryCode: z.string().trim().max(8).nullable().optional(),
   defaultBranchName: z.string().trim().max(120).nullable().optional(),
+  sourceSystem: z.string().trim().max(80).nullable().optional(),
 });
 
 export const importColumnMappingSchema = z.object({

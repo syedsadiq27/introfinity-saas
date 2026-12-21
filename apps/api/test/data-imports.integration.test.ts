@@ -1238,6 +1238,337 @@ test('Platform-exclusive Data Import & Export enforces authorization, tenant iso
         assert.ok(auditActions.has('platform.data.export_generated'));
       }
     );
+
+    await t.test(
+      '7. Phase 8A migration parity: sourceSystem, externalId shared phones, unresolved receipts, timestamps, and events+history dual-write',
+      async () => {
+        const custVal = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            importType: 'customers',
+            fileName: 'legacy-shared-phones.csv',
+            columnMapping: {
+              headers: [
+                'externalId',
+                'branchName',
+                'fullName',
+                'phone',
+                'status',
+                'photoCrop',
+                'legacyHasImage',
+                'createdAt',
+                'archivedAt',
+              ],
+              mapping: {
+                externalId: 'externalId',
+                branchName: 'branchName',
+                fullName: 'fullName',
+                phone: 'phone',
+                status: 'status',
+                photoCrop: 'photoCrop',
+                legacyHasImage: 'legacyHasImage',
+                createdAt: 'createdAt',
+                archivedAt: 'archivedAt',
+              },
+              excludedColumns: [],
+            },
+            options: {
+              dateFormat: 'YYYY-MM-DD',
+              defaultCountryCode: '+971',
+              sourceSystem: 'legacy-parity-test',
+            },
+            rows: [
+              {
+                sourceLineNumber: 2,
+                values: {
+                  externalId: 'leg-shared-1',
+                  branchName: 'Marina Club',
+                  fullName: 'Shared Phone Parent',
+                  phone: '+971509998877',
+                  status: 'active',
+                  photoCrop: '{"x":5,"y":10,"width":85,"height":80}',
+                  legacyHasImage: 'true',
+                  createdAt: '2025-03-01T09:00:00.000Z',
+                  archivedAt: '',
+                },
+              },
+              {
+                sourceLineNumber: 3,
+                values: {
+                  externalId: 'leg-shared-2',
+                  branchName: 'Marina Club',
+                  fullName: 'Shared Phone Dependent',
+                  phone: '+971509998877',
+                  status: 'archived',
+                  photoCrop: '',
+                  legacyHasImage: 'false',
+                  createdAt: '2025-04-01T09:00:00.000Z',
+                  archivedAt: '2025-10-01T10:00:00.000Z',
+                },
+              },
+            ],
+          })
+          .expect(200);
+
+        assert.equal(custVal.body.job.summary.readyCount, 2);
+        assert.equal(custVal.body.job.summary.failedCount, 0);
+
+        const custExec = await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-alpha/data/imports/${custVal.body.job.jobId}/execute`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'p8a-shared-phone-exec-1')
+          .send({
+            proceedWithValidRows: false,
+            reason: 'ONB-2026-P8A shared phone migration parity test',
+          })
+          .expect(200);
+
+        assert.equal(custExec.body.job.summary.importedCount, 2);
+        const sharedCust1Id = custExec.body.rows[0].createdIds.customerId;
+        const sharedCust2Id = custExec.body.rows[1].createdIds.customerId;
+        assert.ok(
+          sharedCust1Id && sharedCust2Id && sharedCust1Id !== sharedCust2Id
+        );
+
+        const sharedDoc1 = await adminDb
+          .doc(`tenants/ten-alpha/customers/${sharedCust1Id}`)
+          .get();
+        const sharedDoc2 = await adminDb
+          .doc(`tenants/ten-alpha/customers/${sharedCust2Id}`)
+          .get();
+        assert.equal(sharedDoc1.get('sourceSystem'), 'legacy-parity-test');
+        assert.equal(sharedDoc1.get('externalId'), 'leg-shared-1');
+        assert.equal(sharedDoc1.get('legacyHasImage'), true);
+        assert.deepEqual(sharedDoc1.get('photoCrop'), {
+          x: 5,
+          y: 10,
+          width: 85,
+          height: 80,
+        });
+        assert.equal(
+          sharedDoc1.get('createdAt').toDate().toISOString(),
+          '2025-03-01T09:00:00.000Z'
+        );
+        assert.equal(sharedDoc2.get('status'), 'archived');
+        assert.equal(
+          sharedDoc2.get('archivedAt').toDate().toISOString(),
+          '2025-10-01T10:00:00.000Z'
+        );
+
+        const ambigMemVal = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/gym/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            importType: 'gym_memberships',
+            fileName: 'ambiguous-phone-membership.csv',
+            columnMapping: {
+              headers: ['branchName', 'customerPhone', 'planName', 'endDate'],
+              mapping: {
+                branchName: 'branchName',
+                customerPhone: 'customerPhone',
+                planName: 'planName',
+                endDate: 'endDate',
+              },
+              excludedColumns: [],
+            },
+            options: { dateFormat: 'YYYY-MM-DD', defaultCountryCode: '+971' },
+            rows: [
+              {
+                sourceLineNumber: 2,
+                values: {
+                  branchName: 'Marina Club',
+                  customerPhone: '+971509998877',
+                  planName: 'Marina Quarterly',
+                  endDate: '2026-12-31',
+                },
+              },
+            ],
+          })
+          .expect(200);
+        assert.equal(ambigMemVal.body.job.summary.failedCount, 1);
+        assert.equal(
+          ambigMemVal.body.rows[0].errors[0].code,
+          'AMBIGUOUS_CUSTOMER'
+        );
+
+        const extMemVal = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/gym/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            importType: 'gym_memberships',
+            fileName: 'ext-membership.csv',
+            columnMapping: {
+              headers: [
+                'externalId',
+                'branchName',
+                'customerExternalId',
+                'planName',
+                'startDate',
+                'endDate',
+                'renewalCount',
+                'createdAt',
+              ],
+              mapping: {
+                externalId: 'externalId',
+                branchName: 'branchName',
+                customerExternalId: 'customerExternalId',
+                planName: 'planName',
+                startDate: 'startDate',
+                endDate: 'endDate',
+                renewalCount: 'renewalCount',
+                createdAt: 'createdAt',
+              },
+              excludedColumns: [],
+            },
+            options: {
+              dateFormat: 'YYYY-MM-DD',
+              defaultCountryCode: '+971',
+              sourceSystem: 'legacy-parity-test',
+            },
+            rows: [
+              {
+                sourceLineNumber: 2,
+                values: {
+                  externalId: 'leg-mem-shared-1',
+                  branchName: 'Marina Club',
+                  customerExternalId: 'leg-shared-1',
+                  planName: 'Marina Quarterly',
+                  startDate: '2025-03-01',
+                  endDate: '2027-03-01',
+                  renewalCount: '3',
+                  createdAt: '2025-03-01T09:05:00.000Z',
+                },
+              },
+            ],
+          })
+          .expect(200);
+        assert.equal(extMemVal.body.job.summary.readyCount, 1);
+
+        const extMemExec = await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-alpha/data/gym/imports/${extMemVal.body.job.jobId}/execute`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'p8a-ext-mem-exec-1')
+          .send({
+            proceedWithValidRows: false,
+            reason: 'ONB-2026-P8A membership dual-write parity test',
+          })
+          .expect(200);
+
+        const memId = extMemExec.body.rows[0].createdIds.membershipId;
+        const eventId = extMemExec.body.rows[0].createdIds.eventId;
+        assert.ok(memId && eventId);
+
+        const [eventSubdoc, historyDoc] = await Promise.all([
+          adminDb
+            .doc(`tenants/ten-alpha/gymMemberships/${memId}/events/${eventId}`)
+            .get(),
+          adminDb
+            .doc(`tenants/ten-alpha/gymMembershipHistory/${eventId}`)
+            .get(),
+        ]);
+        assert.equal(eventSubdoc.exists, true);
+        assert.equal(historyDoc.exists, true);
+        assert.equal(eventSubdoc.get('effectiveDate'), '2025-03-01');
+        assert.equal(historyDoc.get('effectiveDate'), '2025-03-01');
+        assert.equal(historyDoc.get('membershipId'), memId);
+
+        const orphanRcptVal = await request(app.getHttpServer())
+          .post('/v1/platform/tenants/ten-alpha/data/imports/validate')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            importType: 'historical_payments',
+            fileName: 'orphan-receipt.csv',
+            columnMapping: {
+              headers: [
+                'externalId',
+                'branchName',
+                'customerExternalId',
+                'resolutionStatus',
+                'externalReference',
+                'amount',
+                'method',
+                'paidDate',
+                'paidAt',
+              ],
+              mapping: {
+                externalId: 'externalId',
+                branchName: 'branchName',
+                customerExternalId: 'customerExternalId',
+                resolutionStatus: 'resolutionStatus',
+                externalReference: 'externalReference',
+                amount: 'amount',
+                method: 'method',
+                paidDate: 'paidDate',
+                paidAt: 'paidAt',
+              },
+              excludedColumns: [],
+            },
+            options: {
+              dateFormat: 'YYYY-MM-DD',
+              defaultCountryCode: '+971',
+              sourceSystem: 'legacy-parity-test',
+            },
+            rows: [
+              {
+                sourceLineNumber: 2,
+                values: {
+                  externalId: 'leg-orphan-pay-1',
+                  branchName: 'Marina Club',
+                  customerExternalId: 'missing-legacy-cust',
+                  resolutionStatus: 'unresolved_orphan_customer',
+                  externalReference: 'ORPHAN-RCPT-001',
+                  amount: '125.00',
+                  method: 'upi',
+                  paidDate: '2025-09-15',
+                  paidAt: '2025-09-15T11:30:00.000Z',
+                },
+              },
+            ],
+          })
+          .expect(200);
+        assert.equal(orphanRcptVal.body.job.summary.readyCount, 1);
+
+        const paymentsBefore = await adminDb
+          .collection('tenants/ten-alpha/payments')
+          .get();
+        const orphanExec = await request(app.getHttpServer())
+          .post(
+            `/v1/platform/tenants/ten-alpha/data/imports/${orphanRcptVal.body.job.jobId}/execute`
+          )
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', 'p8a-orphan-rcpt-exec-1')
+          .send({
+            proceedWithValidRows: false,
+            reason: 'ONB-2026-P8A unresolved historical receipt parity test',
+          })
+          .expect(200);
+
+        const receiptId = orphanExec.body.rows[0].createdIds.receiptId;
+        assert.ok(receiptId);
+        const receiptDoc = await adminDb
+          .doc(`tenants/ten-alpha/historicalReceipts/${receiptId}`)
+          .get();
+        assert.equal(receiptDoc.get('customerId'), null);
+        assert.equal(
+          receiptDoc.get('resolutionStatus'),
+          'unresolved_orphan_customer'
+        );
+        assert.equal(receiptDoc.get('amountPaidMinor'), 12500);
+        assert.equal(
+          receiptDoc.get('paidAt').toDate().toISOString(),
+          '2025-09-15T11:30:00.000Z'
+        );
+        const paymentsAfter = await adminDb
+          .collection('tenants/ten-alpha/payments')
+          .get();
+        assert.equal(paymentsAfter.size, paymentsBefore.size);
+      }
+    );
   } finally {
     await app.close();
     await deleteApp(helperApp);

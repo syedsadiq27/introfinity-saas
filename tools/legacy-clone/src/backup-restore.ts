@@ -15,10 +15,13 @@ import {
 } from 'firebase-admin/firestore';
 import { decodeValue, encodeValue, type EncodedValue } from './codec.js';
 
+export type BackupRestorePolicy = 'overwrite' | 'create_if_missing';
+
 export type BackupDocEntry = {
   path: string;
   collectionKey: string;
   data: Record<string, EncodedValue>;
+  restorePolicy?: BackupRestorePolicy;
 };
 
 export type CollectionChecksum = {
@@ -36,20 +39,22 @@ export type BackupFinancialSummary = {
 };
 
 export type BackupPayload = {
-  schemaVersion: 1;
+  schemaVersion: 2;
   tenantId: string;
   targetProjectId: string;
   createdAt: string;
   documentCount: number;
   docs: BackupDocEntry[];
+  userIdentitySeeds: BackupDocEntry[];
 };
 
 export type BackupManifest = {
-  schemaVersion: 1;
+  schemaVersion: 2;
   tenantId: string;
   targetProjectId: string;
   createdAt: string;
   documentCount: number;
+  userIdentitySeedCount: number;
   payloadSha256: string;
   collectionChecksums: Record<string, CollectionChecksum>;
   financialSummary: BackupFinancialSummary;
@@ -72,6 +77,8 @@ export type RestoreVerificationReport = {
   wipedBeforeRestore: boolean;
   restoredDocumentCount: number;
   expectedDocumentCount: number;
+  createdUserIdentityCount: number;
+  preservedExistingUserIdentityCount: number;
   allChecksumsMatch: boolean;
   financialTotalsMatch: boolean;
   mismatches: string[];
@@ -106,7 +113,86 @@ export function deriveCollectionKey(docPath: string, tenantId: string): string {
     return collectionSegments.join('/');
   }
   const parts = docPath.split('/');
+  if (
+    parts.length === 4 &&
+    parts[0] === 'users' &&
+    parts[2] === 'tenantMemberships'
+  ) {
+    return 'userTenantMemberships';
+  }
+  if (parts.length === 2 && parts[0] === 'users') {
+    return 'userIdentitySeeds';
+  }
   return parts[0] ?? 'root';
+}
+
+export function isWipeEligibleForTenant(
+  entry: Pick<BackupDocEntry, 'path' | 'data'>,
+  tenantId: string
+): boolean {
+  if (
+    entry.path === `tenants/${tenantId}` ||
+    entry.path.startsWith(`tenants/${tenantId}/`)
+  ) {
+    return true;
+  }
+  const parts = entry.path.split('/');
+  if (
+    parts.length === 4 &&
+    parts[0] === 'users' &&
+    parts[2] === 'tenantMemberships' &&
+    parts[3] === tenantId
+  ) {
+    return true;
+  }
+  if (
+    parts.length === 2 &&
+    (parts[0] === 'tenantSlugs' ||
+      parts[0] === 'publicWebsiteSnapshots' ||
+      parts[0] === 'publicWebsiteDomains')
+  ) {
+    return entry.data.tenantId === tenantId;
+  }
+  return false;
+}
+
+export function planRestoreActions(params: {
+  tenantId: string;
+  tenantDocs: readonly BackupDocEntry[];
+  userIdentitySeeds: readonly BackupDocEntry[];
+  existingPaths: ReadonlySet<string>;
+}): {
+  overwriteDocs: BackupDocEntry[];
+  createMissingIdentities: BackupDocEntry[];
+  preservedExistingIdentities: BackupDocEntry[];
+  skippedForeignDocs: BackupDocEntry[];
+} {
+  const overwriteDocs: BackupDocEntry[] = [];
+  const skippedForeignDocs: BackupDocEntry[] = [];
+  for (const doc of params.tenantDocs) {
+    if (isWipeEligibleForTenant(doc, params.tenantId)) {
+      overwriteDocs.push(doc);
+    } else {
+      skippedForeignDocs.push(doc);
+    }
+  }
+
+  const createMissingIdentities: BackupDocEntry[] = [];
+  const preservedExistingIdentities: BackupDocEntry[] = [];
+  for (const seed of params.userIdentitySeeds) {
+    if (params.existingPaths.has(seed.path)) {
+      preservedExistingIdentities.push(seed);
+    } else {
+      createMissingIdentities.push(seed);
+    }
+  }
+
+  return {
+    overwriteDocs,
+    createMissingIdentities,
+    preservedExistingIdentities,
+    skippedForeignDocs,
+  };
 }
 
 export function computeCollectionChecksums(
@@ -237,6 +323,52 @@ function getDb(projectId: string): Firestore {
   return getFirestore(app);
 }
 
+function encodeDocData(raw: Record<string, unknown>): Record<string, EncodedValue> {
+  const encoded: Record<string, EncodedValue> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    encoded[k] = encodeValue(v);
+  }
+  return encoded;
+}
+
+async function collectSubcollectionDocs(
+  sub: FirebaseFirestore.CollectionReference,
+  tenantId: string,
+  out: BackupDocEntry[]
+): Promise<void> {
+  const [snap, allRefs] = await Promise.all([sub.get(), sub.listDocuments()]);
+  const existingMap = new Map<string, Record<string, unknown>>();
+  for (const docSnap of snap.docs) {
+    existingMap.set(docSnap.ref.path, docSnap.data() as Record<string, unknown>);
+    out.push({
+      path: docSnap.ref.path,
+      collectionKey: deriveCollectionKey(docSnap.ref.path, tenantId),
+      data: encodeDocData(docSnap.data() as Record<string, unknown>),
+      restorePolicy: 'overwrite',
+    });
+  }
+
+  const concurrency = 25;
+  for (let i = 0; i < allRefs.length; i += concurrency) {
+    const chunk = allRefs.slice(i, i + concurrency);
+    await Promise.all(
+      chunk.map(async (childRef) => {
+        if (!existingMap.has(childRef.path)) {
+          const nestedSubs = await childRef.listCollections();
+          for (const nested of nestedSubs) {
+            await collectSubcollectionDocs(nested, tenantId, out);
+          }
+          return;
+        }
+        const nestedSubs = await childRef.listCollections();
+        for (const nested of nestedSubs) {
+          await collectSubcollectionDocs(nested, tenantId, out);
+        }
+      })
+    );
+  }
+}
+
 async function collectDocumentTree(
   docRef: DocumentReference,
   tenantId: string,
@@ -245,34 +377,60 @@ async function collectDocumentTree(
   const snap = await docRef.get();
   if (snap.exists) {
     const raw = snap.data() as Record<string, unknown>;
-    const encoded: Record<string, EncodedValue> = {};
-    for (const [k, v] of Object.entries(raw)) {
-      encoded[k] = encodeValue(v);
-    }
     out.push({
       path: docRef.path,
       collectionKey: deriveCollectionKey(docRef.path, tenantId),
-      data: encoded,
+      data: encodeDocData(raw),
+      restorePolicy: 'overwrite',
     });
   }
   const subcollections = await docRef.listCollections();
   for (const sub of subcollections) {
-    const refs = await sub.listDocuments();
-    for (const childRef of refs) {
-      await collectDocumentTree(childRef, tenantId, out);
-    }
+    await collectSubcollectionDocs(sub, tenantId, out);
   }
 }
 
-async function collectTenantBackupDocs(
+async function collectTenantBackupState(
   db: Firestore,
   tenantId: string
-): Promise<BackupDocEntry[]> {
-  const docs: BackupDocEntry[] = [];
-  const rootRef = db.doc(`tenants/${tenantId}`);
-  await collectDocumentTree(rootRef, tenantId, docs);
+): Promise<{
+  docs: BackupDocEntry[];
+  userIdentitySeeds: BackupDocEntry[];
+}> {
+  const docsByPath = new Map<string, BackupDocEntry>();
+  const addTenantDoc = (entry: BackupDocEntry) => {
+    if (isWipeEligibleForTenant(entry, tenantId)) {
+      docsByPath.set(entry.path, entry);
+    }
+  };
 
-  const rootDoc = docs.find((d) => d.path === `tenants/${tenantId}`);
+  const treeDocs: BackupDocEntry[] = [];
+  await collectDocumentTree(db.doc(`tenants/${tenantId}`), tenantId, treeDocs);
+  for (const entry of treeDocs) {
+    addTenantDoc(entry);
+  }
+
+  for (const colName of [
+    'tenantSlugs',
+    'publicWebsiteSnapshots',
+    'publicWebsiteDomains',
+  ] as const) {
+    const querySnap = await db
+      .collection(colName)
+      .where('tenantId', '==', tenantId)
+      .get();
+    for (const docSnap of querySnap.docs) {
+      const encoded = encodeDocData(docSnap.data() as Record<string, unknown>);
+      addTenantDoc({
+        path: docSnap.ref.path,
+        collectionKey: deriveCollectionKey(docSnap.ref.path, tenantId),
+        data: encoded,
+        restorePolicy: 'overwrite',
+      });
+    }
+  }
+
+  const rootDoc = docsByPath.get(`tenants/${tenantId}`);
   const slug =
     rootDoc && typeof rootDoc.data.slug === 'string' ? rootDoc.data.slug : null;
   if (slug) {
@@ -280,44 +438,102 @@ async function collectTenantBackupDocs(
       `tenantSlugs/${slug}`,
       `publicWebsiteSnapshots/${slug}`,
     ]) {
+      if (docsByPath.has(extraPath)) {
+        continue;
+      }
       const snap = await db.doc(extraPath).get();
       if (snap.exists) {
         const raw = snap.data() as Record<string, unknown>;
-        const encoded: Record<string, EncodedValue> = {};
-        for (const [k, v] of Object.entries(raw)) {
-          encoded[k] = encodeValue(v);
-        }
-        docs.push({
-          path: extraPath,
-          collectionKey: deriveCollectionKey(extraPath, tenantId),
-          data: encoded,
-        });
-        if (
-          extraPath === `publicWebsiteSnapshots/${slug}` &&
-          typeof raw.customDomain === 'string' &&
-          raw.customDomain
-        ) {
-          const domainPath = `publicWebsiteDomains/${raw.customDomain}`;
-          const domainSnap = await db.doc(domainPath).get();
-          if (domainSnap.exists) {
-            const domainRaw = domainSnap.data() as Record<string, unknown>;
-            const domainEncoded: Record<string, EncodedValue> = {};
-            for (const [k, v] of Object.entries(domainRaw)) {
-              domainEncoded[k] = encodeValue(v);
-            }
-            docs.push({
-              path: domainPath,
-              collectionKey: deriveCollectionKey(domainPath, tenantId),
-              data: domainEncoded,
-            });
-          }
+        if (raw.tenantId === tenantId) {
+          addTenantDoc({
+            path: extraPath,
+            collectionKey: deriveCollectionKey(extraPath, tenantId),
+            data: encodeDocData(raw),
+            restorePolicy: 'overwrite',
+          });
         }
       }
     }
   }
 
-  docs.sort((a, b) => a.path.localeCompare(b.path));
-  return docs;
+  const referencedUids = new Set<string>();
+  for (const entry of treeDocs) {
+    if (entry.collectionKey === 'memberships') {
+      const uid =
+        typeof entry.data.uid === 'string' && entry.data.uid
+          ? entry.data.uid
+          : entry.path.split('/').pop();
+      if (uid) {
+        referencedUids.add(uid);
+      }
+    } else if (entry.collectionKey === 'customers') {
+      const linked =
+        typeof entry.data.linkedUserUid === 'string' && entry.data.linkedUserUid
+          ? entry.data.linkedUserUid
+          : typeof entry.data.linkedUid === 'string' && entry.data.linkedUid
+            ? entry.data.linkedUid
+            : null;
+      if (linked) {
+        referencedUids.add(linked);
+      }
+    }
+  }
+
+  const membershipGroupSnap = await db
+    .collectionGroup('tenantMemberships')
+    .where('tenantId', '==', tenantId)
+    .get();
+  for (const docSnap of membershipGroupSnap.docs) {
+    const parts = docSnap.ref.path.split('/');
+    if (
+      parts.length === 4 &&
+      parts[0] === 'users' &&
+      parts[2] === 'tenantMemberships' &&
+      parts[3] === tenantId
+    ) {
+      referencedUids.add(parts[1]!);
+      addTenantDoc({
+        path: docSnap.ref.path,
+        collectionKey: deriveCollectionKey(docSnap.ref.path, tenantId),
+        data: encodeDocData(docSnap.data() as Record<string, unknown>),
+        restorePolicy: 'overwrite',
+      });
+    }
+  }
+
+  for (const uid of referencedUids) {
+    const membershipPath = `users/${uid}/tenantMemberships/${tenantId}`;
+    if (!docsByPath.has(membershipPath)) {
+      const snap = await db.doc(membershipPath).get();
+      if (snap.exists) {
+        addTenantDoc({
+          path: membershipPath,
+          collectionKey: deriveCollectionKey(membershipPath, tenantId),
+          data: encodeDocData(snap.data() as Record<string, unknown>),
+          restorePolicy: 'overwrite',
+        });
+      }
+    }
+  }
+
+  const userIdentitySeeds: BackupDocEntry[] = [];
+  for (const uid of [...referencedUids].sort()) {
+    const userPath = `users/${uid}`;
+    const snap = await db.doc(userPath).get();
+    if (snap.exists) {
+      userIdentitySeeds.push({
+        path: userPath,
+        collectionKey: 'userIdentitySeeds',
+        data: encodeDocData(snap.data() as Record<string, unknown>),
+        restorePolicy: 'create_if_missing',
+      });
+    }
+  }
+
+  const docs = [...docsByPath.values()].sort((a, b) =>
+    a.path.localeCompare(b.path)
+  );
+  return { docs, userIdentitySeeds };
 }
 
 async function deleteDocPaths(db: Firestore, paths: string[]): Promise<void> {
@@ -342,7 +558,10 @@ export async function runTenantBackup(options: {
   manifest: BackupManifest;
 }> {
   const db = getDb(options.targetProjectId);
-  const docs = await collectTenantBackupDocs(db, options.tenantId);
+  const { docs, userIdentitySeeds } = await collectTenantBackupState(
+    db,
+    options.tenantId
+  );
   if (docs.length === 0) {
     throw new Error(
       `No documents found for tenant ${options.tenantId} in ${options.targetProjectId}.`
@@ -351,21 +570,23 @@ export async function runTenantBackup(options: {
 
   const createdAt = new Date().toISOString();
   const payload: BackupPayload = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     tenantId: options.tenantId,
     targetProjectId: options.targetProjectId,
     createdAt,
     documentCount: docs.length,
     docs,
+    userIdentitySeeds,
   };
   const plaintext = JSON.stringify(payload);
   const payloadSha256 = createHash('sha256').update(plaintext).digest('hex');
   const manifest: BackupManifest = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     tenantId: options.tenantId,
     targetProjectId: options.targetProjectId,
     createdAt,
     documentCount: docs.length,
+    userIdentitySeedCount: userIdentitySeeds.length,
     payloadSha256,
     collectionChecksums: computeCollectionChecksums(docs),
     financialSummary: summarizeFinancialTotals(docs),
@@ -397,6 +618,13 @@ export async function runTenantBackup(options: {
         bundlePath,
         manifestPath,
         documentCount: manifest.documentCount,
+        userIdentitySeedCount: manifest.userIdentitySeedCount,
+        collectionCounts: Object.fromEntries(
+          Object.entries(manifest.collectionChecksums).map(([k, v]) => [
+            k,
+            v.count,
+          ])
+        ),
         payloadSha256: manifest.payloadSha256,
         financialSummary: manifest.financialSummary,
       },
@@ -440,17 +668,39 @@ export async function runTenantRestore(options: {
 
   const db = getDb(options.targetProjectId);
   if (options.wipeBeforeRestore) {
-    const existing = await collectTenantBackupDocs(db, options.tenantId);
-    await deleteDocPaths(
-      db,
-      existing.map((d) => d.path)
+    const existing = await collectTenantBackupState(db, options.tenantId);
+    const wipePaths = existing.docs
+      .filter((entry) => isWipeEligibleForTenant(entry, options.tenantId))
+      .map((entry) => entry.path);
+    await deleteDocPaths(db, wipePaths);
+  }
+
+  const identitySeeds = payload.userIdentitySeeds ?? [];
+  const existingIdentityPaths = new Set<string>();
+  for (const seed of identitySeeds) {
+    const snap = await db.doc(seed.path).get();
+    if (snap.exists) {
+      existingIdentityPaths.add(seed.path);
+    }
+  }
+
+  const restorePlan = planRestoreActions({
+    tenantId: options.tenantId,
+    tenantDocs: payload.docs,
+    userIdentitySeeds: identitySeeds,
+    existingPaths: existingIdentityPaths,
+  });
+
+  if (restorePlan.skippedForeignDocs.length > 0) {
+    throw new Error(
+      `Refusing to restore ${restorePlan.skippedForeignDocs.length} document(s) not owned by tenant ${options.tenantId}.`
     );
   }
 
   const chunkSize = 400;
-  for (let i = 0; i < payload.docs.length; i += chunkSize) {
+  for (let i = 0; i < restorePlan.overwriteDocs.length; i += chunkSize) {
     const batch = db.batch();
-    for (const entry of payload.docs.slice(i, i + chunkSize)) {
+    for (const entry of restorePlan.overwriteDocs.slice(i, i + chunkSize)) {
       const decoded: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(entry.data)) {
         decoded[k] = decodeValue(v, (path) => db.doc(path));
@@ -460,7 +710,27 @@ export async function runTenantRestore(options: {
     await batch.commit();
   }
 
-  const restoredDocs = await collectTenantBackupDocs(db, options.tenantId);
+  for (
+    let i = 0;
+    i < restorePlan.createMissingIdentities.length;
+    i += chunkSize
+  ) {
+    const batch = db.batch();
+    for (const seed of restorePlan.createMissingIdentities.slice(
+      i,
+      i + chunkSize
+    )) {
+      const decoded: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(seed.data)) {
+        decoded[k] = decodeValue(v, (path) => db.doc(path));
+      }
+      batch.create(db.doc(seed.path), decoded);
+    }
+    await batch.commit();
+  }
+
+  const { docs: restoredDocs, userIdentitySeeds: restoredIdentities } =
+    await collectTenantBackupState(db, options.tenantId);
   const restoredChecksums = computeCollectionChecksums(restoredDocs);
   const restoredFinancial = summarizeFinancialTotals(restoredDocs);
   const expectedChecksums = envelope.manifest.collectionChecksums;
@@ -471,6 +741,12 @@ export async function runTenantRestore(options: {
     mismatches.push(
       `documentCount: expected ${envelope.manifest.documentCount}, got ${restoredDocs.length}`
     );
+  }
+  const restoredIdentityPaths = new Set(restoredIdentities.map((d) => d.path));
+  for (const seed of identitySeeds) {
+    if (!restoredIdentityPaths.has(seed.path)) {
+      mismatches.push(`missing user identity profile: ${seed.path}`);
+    }
   }
   const allKeys = new Set([
     ...Object.keys(expectedChecksums),
@@ -499,6 +775,9 @@ export async function runTenantRestore(options: {
     wipedBeforeRestore: options.wipeBeforeRestore,
     restoredDocumentCount: restoredDocs.length,
     expectedDocumentCount: envelope.manifest.documentCount,
+    createdUserIdentityCount: restorePlan.createMissingIdentities.length,
+    preservedExistingUserIdentityCount:
+      restorePlan.preservedExistingIdentities.length,
     allChecksumsMatch: mismatches.length === 0,
     financialTotalsMatch,
     mismatches,

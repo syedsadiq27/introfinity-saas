@@ -5,6 +5,8 @@ import {
   decryptBackupPayload,
   deriveCollectionKey,
   encryptBackupPayload,
+  isWipeEligibleForTenant,
+  planRestoreActions,
   summarizeFinancialTotals,
   type BackupDocEntry,
   type BackupManifest,
@@ -32,24 +34,143 @@ const sampleDocs: BackupDocEntry[] = [
     ),
     data: { currency: 'INR', amountPaidMinor: 250000, amountMinor: 250000 },
   },
+  {
+    path: 'users/owner-1/tenantMemberships/ten-mig-fnf',
+    collectionKey: deriveCollectionKey(
+      'users/owner-1/tenantMemberships/ten-mig-fnf',
+      'ten-mig-fnf'
+    ),
+    data: { tenantId: 'ten-mig-fnf', staff: { status: 'active' } },
+  },
+  {
+    path: 'tenantSlugs/fit-n-fast',
+    collectionKey: deriveCollectionKey('tenantSlugs/fit-n-fast', 'ten-mig-fnf'),
+    data: { tenantId: 'ten-mig-fnf', slug: 'fit-n-fast' },
+  },
 ];
 
-test('deriveCollectionKey classifies tenant root, subcollections, and top-level indexes', () => {
+test('deriveCollectionKey classifies tenant root, subcollections, discovery docs, and top-level indexes', () => {
   assert.equal(
     deriveCollectionKey('tenants/ten-mig-fnf', 'ten-mig-fnf'),
     'tenantRoot'
   );
   assert.equal(
     deriveCollectionKey(
-      'tenants/ten-mig-fnf/gymMemberships/m-1/history/h-1',
+      'tenants/ten-mig-fnf/gymMemberships/m-1/events/e-1',
       'ten-mig-fnf'
     ),
-    'gymMemberships/history'
+    'gymMemberships/events'
+  );
+  assert.equal(
+    deriveCollectionKey(
+      'users/owner-1/tenantMemberships/ten-mig-fnf',
+      'ten-mig-fnf'
+    ),
+    'userTenantMemberships'
+  );
+  assert.equal(
+    deriveCollectionKey('users/owner-1', 'ten-mig-fnf'),
+    'userIdentitySeeds'
   );
   assert.equal(
     deriveCollectionKey('publicWebsiteSnapshots/fast-and-fit', 'ten-mig-fnf'),
     'publicWebsiteSnapshots'
   );
+});
+
+test('isWipeEligibleForTenant protects shared user identities and unrelated tenant records', () => {
+  assert.equal(
+    isWipeEligibleForTenant(
+      { path: 'tenants/ten-mig-fnf/customers/c-1', data: {} },
+      'ten-mig-fnf'
+    ),
+    true
+  );
+  assert.equal(
+    isWipeEligibleForTenant(
+      {
+        path: 'users/shared-uid/tenantMemberships/ten-mig-fnf',
+        data: { tenantId: 'ten-mig-fnf' },
+      },
+      'ten-mig-fnf'
+    ),
+    true
+  );
+  assert.equal(
+    isWipeEligibleForTenant(
+      {
+        path: 'users/shared-uid/tenantMemberships/ten-alpha',
+        data: { tenantId: 'ten-alpha' },
+      },
+      'ten-mig-fnf'
+    ),
+    false
+  );
+  assert.equal(
+    isWipeEligibleForTenant(
+      { path: 'users/shared-uid', data: { uid: 'shared-uid' } },
+      'ten-mig-fnf'
+    ),
+    false
+  );
+  assert.equal(
+    isWipeEligibleForTenant(
+      {
+        path: 'tenantSlugs/fit-n-fast',
+        data: { tenantId: 'ten-mig-fnf' },
+      },
+      'ten-mig-fnf'
+    ),
+    true
+  );
+  assert.equal(
+    isWipeEligibleForTenant(
+      {
+        path: 'tenantSlugs/alpha-gym',
+        data: { tenantId: 'ten-alpha' },
+      },
+      'ten-mig-fnf'
+    ),
+    false
+  );
+});
+
+test('planRestoreActions preserves existing shared user identities and rejects foreign docs', () => {
+  const plan = planRestoreActions({
+    tenantId: 'ten-mig-fnf',
+    tenantDocs: [
+      ...sampleDocs,
+      {
+        path: 'tenantSlugs/alpha-gym',
+        collectionKey: 'tenantSlugs',
+        data: { tenantId: 'ten-alpha' },
+      },
+    ],
+    userIdentitySeeds: [
+      {
+        path: 'users/shared-existing',
+        collectionKey: 'userIdentitySeeds',
+        data: { uid: 'shared-existing', displayName: 'Backup Copy' },
+      },
+      {
+        path: 'users/new-restored',
+        collectionKey: 'userIdentitySeeds',
+        data: { uid: 'new-restored', displayName: 'Missing Copy' },
+      },
+    ],
+    existingPaths: new Set(['users/shared-existing']),
+  });
+
+  assert.equal(plan.overwriteDocs.length, sampleDocs.length);
+  assert.equal(plan.skippedForeignDocs.length, 1);
+  assert.equal(plan.skippedForeignDocs[0]?.path, 'tenantSlugs/alpha-gym');
+  assert.equal(plan.preservedExistingIdentities.length, 1);
+  assert.equal(
+    plan.preservedExistingIdentities[0]?.path,
+    'users/shared-existing'
+  );
+  assert.equal(plan.createMissingIdentities.length, 1);
+  assert.equal(plan.createMissingIdentities[0]?.path, 'users/new-restored');
 });
 
 test('computeCollectionChecksums is deterministic regardless of key and document order', () => {
@@ -58,6 +179,8 @@ test('computeCollectionChecksums is deterministic regardless of key and document
   assert.deepEqual(first, reversed);
   assert.equal(first.historicalReceipts.count, 2);
   assert.equal(first.tenantRoot.count, 1);
+  assert.equal(first.userTenantMemberships.count, 1);
+  assert.equal(first.tenantSlugs.count, 1);
 });
 
 test('summarizeFinancialTotals aggregates historical receipt minor units and operational counts', () => {
@@ -75,11 +198,12 @@ test('summarizeFinancialTotals aggregates historical receipt minor units and ope
 test('AES-256-GCM backup encryption round-trips, rejects wrong passphrase, and detects tampering', () => {
   const plaintext = JSON.stringify({ docs: sampleDocs });
   const manifest: BackupManifest = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     tenantId: 'ten-mig-fnf',
     targetProjectId: 'demo-fast-and-fit',
     createdAt: '2026-12-21T00:00:00.000Z',
     documentCount: sampleDocs.length,
+    userIdentitySeedCount: 1,
     payloadSha256: 'abc',
     collectionChecksums: computeCollectionChecksums(sampleDocs),
     financialSummary: summarizeFinancialTotals(sampleDocs),

@@ -8,6 +8,7 @@ import {
 import {
   isValidCalendarDateOnly,
   normalizeE164Phone,
+  normalizePhotoCrop,
 } from '../customers/customer-policy';
 import {
   MAX_IMPORT_CELL_LENGTH,
@@ -15,6 +16,7 @@ import {
   MAX_IMPORT_ROWS,
   SYSTEM_ERROR_METADATA_COLUMNS,
   type CoreImportType,
+  type HistoricalReceiptResolutionStatus,
   type ImportColumnMapping,
   type ImportDateFormat,
   type ImportFieldError,
@@ -26,12 +28,14 @@ import {
   type NormalizedCustomerRow,
   type NormalizedHistoricalPaymentRow,
   type NormalizedOpeningBalanceRow,
+  type NormalizedPhotoCrop,
 } from './import.types';
 
 const SYSTEM_ERROR_SET = new Set<string>(SYSTEM_ERROR_METADATA_COLUMNS);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BRANCH_CODE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COUNTRY_CODE_PATTERN = /^\+[1-9]\d{0,3}$/;
+const EXTERNAL_ID_MAX_LEN = 128;
 const ALLOWED_METHODS = new Set([
   'cash',
   'upi',
@@ -39,6 +43,153 @@ const ALLOWED_METHODS = new Set([
   'bank_transfer',
   'other',
 ]);
+const ALLOWED_RESOLUTION_STATUSES = new Set<HistoricalReceiptResolutionStatus>([
+  'linked',
+  'unresolved_orphan_customer',
+  'unresolved_quarantined_customer',
+]);
+
+export function normalizeSourceSystem(raw: string | null | undefined): string {
+  const cleaned = (raw ?? '').trim().toLowerCase();
+  if (!cleaned) {
+    return 'tenant_import';
+  }
+  return cleaned.replace(/[^a-z0-9._-]+/g, '_').slice(0, 80) || 'tenant_import';
+}
+
+export function parseExternalIdField(
+  raw: string | undefined,
+  field: string
+): { value: string | null; error: ImportFieldError | null } {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) {
+    return { value: null, error: null };
+  }
+  if (trimmed.length > EXTERNAL_ID_MAX_LEN) {
+    return {
+      value: null,
+      error: {
+        field,
+        code: 'INVALID_EXTERNAL_ID',
+        message: `${field} must be at most ${EXTERNAL_ID_MAX_LEN} characters.`,
+      },
+    };
+  }
+  return { value: trimmed, error: null };
+}
+
+export function parseIsoTimestampField(
+  raw: string | undefined,
+  field: string
+): { value: string | null; error: ImportFieldError | null } {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) {
+    return { value: null, error: null };
+  }
+  const isoPattern =
+    /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+  if (!isoPattern.test(trimmed)) {
+    return {
+      value: null,
+      error: {
+        field,
+        code: 'INVALID_TIMESTAMP',
+        message: `${field} "${trimmed}" must be a valid ISO-8601 timestamp (for example 2026-08-15T10:30:00.000Z).`,
+      },
+    };
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return {
+      value: null,
+      error: {
+        field,
+        code: 'INVALID_TIMESTAMP',
+        message: `${field} "${trimmed}" is not a valid calendar timestamp.`,
+      },
+    };
+  }
+  return { value: parsed.toISOString(), error: null };
+}
+
+export function parsePhotoCropField(raw: string | undefined): {
+  value: NormalizedPhotoCrop | null;
+  error: ImportFieldError | null;
+} {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) {
+    return { value: null, error: null };
+  }
+  try {
+    let candidate: unknown;
+    if (trimmed.startsWith('{')) {
+      candidate = JSON.parse(trimmed);
+    } else {
+      const parts = trimmed.split(',').map((p) => Number(p.trim()));
+      if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
+        throw new Error('Expected x,y,width,height');
+      }
+      candidate = {
+        x: parts[0],
+        y: parts[1],
+        width: parts[2],
+        height: parts[3],
+      };
+    }
+    const obj = candidate as Record<string, unknown>;
+    if (
+      !obj ||
+      typeof obj !== 'object' ||
+      typeof obj.x !== 'number' ||
+      typeof obj.y !== 'number' ||
+      typeof obj.width !== 'number' ||
+      typeof obj.height !== 'number'
+    ) {
+      throw new Error('Invalid crop shape');
+    }
+    const normalized = normalizePhotoCrop({
+      x: obj.x,
+      y: obj.y,
+      width: obj.width,
+      height: obj.height,
+    });
+    return { value: normalized, error: null };
+  } catch {
+    return {
+      value: null,
+      error: {
+        field: 'photoCrop',
+        code: 'INVALID_PHOTO_CROP',
+        message:
+          'photoCrop must be valid JSON {"x":0,"y":0,"width":100,"height":100} or x,y,width,height percentages.',
+      },
+    };
+  }
+}
+
+export function parseOptionalBooleanField(
+  raw: string | undefined,
+  field: string
+): { value: boolean; error: ImportFieldError | null } {
+  const trimmed = (raw ?? '').trim().toLowerCase();
+  if (!trimmed) {
+    return { value: false, error: null };
+  }
+  if (trimmed === 'true' || trimmed === '1' || trimmed === 'yes') {
+    return { value: true, error: null };
+  }
+  if (trimmed === 'false' || trimmed === '0' || trimmed === 'no') {
+    return { value: false, error: null };
+  }
+  return {
+    value: false,
+    error: {
+      field,
+      code: 'INVALID_BOOLEAN',
+      message: `${field} "${raw}" must be true or false.`,
+    },
+  };
+}
 
 export const CORE_IMPORT_FIELD_SPECS: Record<
   CoreImportType,
@@ -49,6 +200,7 @@ export const CORE_IMPORT_FIELD_SPECS: Record<
 > = {
   branches: {
     allowedFields: [
+      'externalId',
       'name',
       'code',
       'location',
@@ -57,11 +209,14 @@ export const CORE_IMPORT_FIELD_SPECS: Record<
       'timezone',
       'currency',
       'locale',
+      'createdAt',
+      'updatedAt',
     ],
     requiredFields: ['name', 'code', 'timezone', 'currency', 'locale'],
   },
   customers: {
     allowedFields: [
+      'externalId',
       'branchName',
       'fullName',
       'phone',
@@ -69,30 +224,43 @@ export const CORE_IMPORT_FIELD_SPECS: Record<
       'dateJoined',
       'notes',
       'status',
+      'photoCrop',
+      'legacyHasImage',
+      'createdAt',
+      'updatedAt',
+      'archivedAt',
     ],
     requiredFields: ['fullName', 'phone'],
   },
   historical_payments: {
     allowedFields: [
+      'externalId',
       'branchName',
+      'customerExternalId',
       'customerPhone',
       'customerEmail',
+      'resolutionStatus',
       'externalReference',
       'amount',
       'amountPaid',
       'currency',
       'method',
       'paidDate',
+      'paidAt',
       'periodStart',
       'periodEnd',
+      'planExternalId',
       'planName',
+      'durationMonths',
       'notes',
+      'createdAt',
     ],
     requiredFields: ['externalReference', 'amount', 'method', 'paidDate'],
   },
   opening_balances: {
     allowedFields: [
       'branchName',
+      'customerExternalId',
       'customerPhone',
       'customerEmail',
       'balanceType',
@@ -653,6 +821,7 @@ export type BranchLookupItem = {
   currency: string;
   timezone: string;
   status: 'active' | 'archived';
+  externalId?: string | null;
 };
 
 export type CustomerLookupItem = {
@@ -662,6 +831,16 @@ export type CustomerLookupItem = {
   phone: string;
   email: string | null;
   status: 'active' | 'archived';
+  externalId?: string | null;
+  sourceSystem?: string | null;
+};
+
+export type HistoricalPlanLookupItem = {
+  planId: string;
+  branchId: string | null;
+  name: string;
+  durationMonths: number;
+  externalId?: string | null;
 };
 
 export function resolveBranchReference(params: {
@@ -746,19 +925,34 @@ export function resolveBranchReference(params: {
 
 export function resolveCustomerReference(params: {
   branchId: string;
+  rawExternalId?: string;
   rawPhone: string;
   rawEmail: string;
   defaultCountryCode?: string | null;
   customers: ReadonlyArray<CustomerLookupItem>;
+  allowCrossBranchExternalIdLookup?: boolean;
 }): {
   customer: CustomerLookupItem | null;
+  normalizedExternalId: string | null;
   normalizedPhone: string | null;
   normalizedEmail: string | null;
+  matchedCrossBranch?: boolean;
   errors: ImportFieldError[];
 } {
   const errors: ImportFieldError[] = [];
+  let normalizedExternalId: string | null = null;
   let normalizedPhone: string | null = null;
   let normalizedEmail: string | null = null;
+
+  const extRes = parseExternalIdField(
+    params.rawExternalId,
+    'customerExternalId'
+  );
+  if (extRes.error) {
+    errors.push(extRes.error);
+  } else {
+    normalizedExternalId = extRes.value;
+  }
 
   if (params.rawPhone) {
     const phoneRes = normalizeImportPhone(
@@ -789,21 +983,97 @@ export function resolveCustomerReference(params: {
     }
   }
 
+  const branchCustomers = params.customers.filter(
+    (c) => c.branchId === params.branchId
+  );
+
+  if (normalizedExternalId) {
+    const extMatches = branchCustomers.filter(
+      (c) => c.externalId === normalizedExternalId
+    );
+    if (extMatches.length === 0) {
+      if (params.allowCrossBranchExternalIdLookup) {
+        const tenantExtMatches = params.customers.filter(
+          (c) => c.externalId === normalizedExternalId
+        );
+        if (tenantExtMatches.length === 1) {
+          return {
+            customer: tenantExtMatches[0]!,
+            normalizedExternalId,
+            normalizedPhone,
+            normalizedEmail,
+            matchedCrossBranch: true,
+            errors,
+          };
+        }
+        if (tenantExtMatches.length > 1) {
+          errors.push({
+            field: 'customerExternalId',
+            code: 'AMBIGUOUS_CUSTOMER',
+            message: `Multiple customers across branches matched customerExternalId "${normalizedExternalId}".`,
+          });
+          return {
+            customer: null,
+            normalizedExternalId,
+            normalizedPhone,
+            normalizedEmail,
+            errors,
+          };
+        }
+      }
+      errors.push({
+        field: 'customerExternalId',
+        code: 'CUSTOMER_NOT_FOUND',
+        message: `No customer found in the target branch matching customerExternalId "${normalizedExternalId}".`,
+      });
+      return {
+        customer: null,
+        normalizedExternalId,
+        normalizedPhone,
+        normalizedEmail,
+        errors,
+      };
+    }
+    if (extMatches.length > 1) {
+      errors.push({
+        field: 'customerExternalId',
+        code: 'AMBIGUOUS_CUSTOMER',
+        message: `Multiple customers matched customerExternalId "${normalizedExternalId}" in this branch.`,
+      });
+      return {
+        customer: null,
+        normalizedExternalId,
+        normalizedPhone,
+        normalizedEmail,
+        errors,
+      };
+    }
+    return {
+      customer: extMatches[0] ?? null,
+      normalizedExternalId,
+      normalizedPhone,
+      normalizedEmail,
+      errors,
+    };
+  }
+
   if (!normalizedPhone && !normalizedEmail) {
     if (errors.length === 0) {
       errors.push({
         field: 'customerPhone',
         code: 'CUSTOMER_IDENTIFIER_REQUIRED',
         message:
-          'Provide customerPhone or customerEmail to identify the customer.',
+          'Provide customerExternalId, customerPhone, or customerEmail to identify the customer.',
       });
     }
-    return { customer: null, normalizedPhone, normalizedEmail, errors };
+    return {
+      customer: null,
+      normalizedExternalId,
+      normalizedPhone,
+      normalizedEmail,
+      errors,
+    };
   }
-
-  const branchCustomers = params.customers.filter(
-    (c) => c.branchId === params.branchId
-  );
 
   let matches = branchCustomers.filter((c) => {
     if (normalizedPhone && c.phone === normalizedPhone) {
@@ -831,20 +1101,33 @@ export function resolveCustomerReference(params: {
       code: 'CUSTOMER_NOT_FOUND',
       message: `No customer found in the target branch matching ${normalizedPhone ?? normalizedEmail}.`,
     });
-    return { customer: null, normalizedPhone, normalizedEmail, errors };
+    return {
+      customer: null,
+      normalizedExternalId,
+      normalizedPhone,
+      normalizedEmail,
+      errors,
+    };
   }
 
   if (matches.length > 1) {
     errors.push({
       field: normalizedPhone ? 'customerPhone' : 'customerEmail',
       code: 'AMBIGUOUS_CUSTOMER',
-      message: `Multiple customers matched ${normalizedPhone ?? normalizedEmail} in this branch.`,
+      message: `Multiple customers matched ${normalizedPhone ?? normalizedEmail} in this branch. Provide customerExternalId to disambiguate.`,
     });
-    return { customer: null, normalizedPhone, normalizedEmail, errors };
+    return {
+      customer: null,
+      normalizedExternalId,
+      normalizedPhone,
+      normalizedEmail,
+      errors,
+    };
   }
 
   return {
     customer: matches[0] ?? null,
+    normalizedExternalId,
     normalizedPhone,
     normalizedEmail,
     errors,
@@ -937,6 +1220,25 @@ export function validateBranchImportRow(params: {
     });
   }
 
+  const extRes = parseExternalIdField(params.fields.externalId, 'externalId');
+  if (extRes.error) {
+    errors.push(extRes.error);
+  }
+  const createdRes = parseIsoTimestampField(
+    params.fields.createdAt,
+    'createdAt'
+  );
+  if (createdRes.error) {
+    errors.push(createdRes.error);
+  }
+  const updatedRes = parseIsoTimestampField(
+    params.fields.updatedAt,
+    'updatedAt'
+  );
+  if (updatedRes.error) {
+    errors.push(updatedRes.error);
+  }
+
   if (errors.length > 0) {
     return { normalized: null, errors };
   }
@@ -951,6 +1253,9 @@ export function validateBranchImportRow(params: {
       timezone,
       currency,
       locale,
+      externalId: extRes.value,
+      createdAt: createdRes.value,
+      updatedAt: updatedRes.value,
     },
     errors: [],
   };
@@ -1056,6 +1361,43 @@ export function validateCustomerImportRow(params: {
 
   const notes = (params.fields.notes ?? '').trim() || null;
 
+  const extRes = parseExternalIdField(params.fields.externalId, 'externalId');
+  if (extRes.error) {
+    errors.push(extRes.error);
+  }
+  const photoCropRes = parsePhotoCropField(params.fields.photoCrop);
+  if (photoCropRes.error) {
+    errors.push(photoCropRes.error);
+  }
+  const legacyHasImageRes = parseOptionalBooleanField(
+    params.fields.legacyHasImage,
+    'legacyHasImage'
+  );
+  if (legacyHasImageRes.error) {
+    errors.push(legacyHasImageRes.error);
+  }
+  const createdRes = parseIsoTimestampField(
+    params.fields.createdAt,
+    'createdAt'
+  );
+  if (createdRes.error) {
+    errors.push(createdRes.error);
+  }
+  const updatedRes = parseIsoTimestampField(
+    params.fields.updatedAt,
+    'updatedAt'
+  );
+  if (updatedRes.error) {
+    errors.push(updatedRes.error);
+  }
+  const archivedRes = parseIsoTimestampField(
+    params.fields.archivedAt,
+    'archivedAt'
+  );
+  if (archivedRes.error) {
+    errors.push(archivedRes.error);
+  }
+
   if (errors.length > 0 || !branchRes.branch) {
     return { normalized: null, errors };
   }
@@ -1070,6 +1412,12 @@ export function validateCustomerImportRow(params: {
       dateJoined,
       notes,
       status,
+      externalId: extRes.value,
+      photoCrop: photoCropRes.value,
+      legacyHasImage: legacyHasImageRes.value,
+      createdAt: createdRes.value,
+      updatedAt: updatedRes.value,
+      archivedAt: archivedRes.value,
     },
     errors: [],
   };
@@ -1080,12 +1428,15 @@ export function validateHistoricalPaymentImportRow(params: {
   options: ImportOptions;
   branches: ReadonlyArray<BranchLookupItem>;
   customers: ReadonlyArray<CustomerLookupItem>;
+  plans?: ReadonlyArray<HistoricalPlanLookupItem>;
   authorizedBranchIds: ReadonlySet<string> | null;
 }): {
   normalized: NormalizedHistoricalPaymentRow | null;
   errors: ImportFieldError[];
+  warnings: string[];
 } {
   const errors: ImportFieldError[] = [];
+  const warnings: string[] = [];
 
   const branchRes = resolveBranchReference({
     rawBranchName: params.fields.branchName ?? '',
@@ -1118,21 +1469,84 @@ export function validateHistoricalPaymentImportRow(params: {
     });
   }
 
+  const rawResolutionStatus = (params.fields.resolutionStatus ?? '')
+    .trim()
+    .toLowerCase();
+  let resolutionStatus: HistoricalReceiptResolutionStatus = 'linked';
+  if (rawResolutionStatus) {
+    if (
+      !ALLOWED_RESOLUTION_STATUSES.has(
+        rawResolutionStatus as HistoricalReceiptResolutionStatus
+      )
+    ) {
+      errors.push({
+        field: 'resolutionStatus',
+        code: 'INVALID_RESOLUTION_STATUS',
+        message: `resolutionStatus "${params.fields.resolutionStatus}" must be linked, unresolved_orphan_customer, or unresolved_quarantined_customer.`,
+      });
+    } else {
+      resolutionStatus =
+        rawResolutionStatus as HistoricalReceiptResolutionStatus;
+    }
+  }
+
+  const extIdRes = parseExternalIdField(params.fields.externalId, 'externalId');
+  if (extIdRes.error) {
+    errors.push(extIdRes.error);
+  }
+  const custExtRes = parseExternalIdField(
+    params.fields.customerExternalId,
+    'customerExternalId'
+  );
+  if (custExtRes.error) {
+    errors.push(custExtRes.error);
+  }
+
   let resolvedCustomer: CustomerLookupItem | null = null;
   let customerPhone: string | null = null;
   let customerEmail: string | null = null;
-  if (branchRes.branch) {
-    const custRes = resolveCustomerReference({
-      branchId: branchRes.branch.branchId,
-      rawPhone: params.fields.customerPhone ?? '',
-      rawEmail: params.fields.customerEmail ?? '',
-      defaultCountryCode: params.options.defaultCountryCode,
-      customers: params.customers,
-    });
-    resolvedCustomer = custRes.customer;
-    customerPhone = custRes.normalizedPhone;
-    customerEmail = custRes.normalizedEmail;
-    errors.push(...custRes.errors);
+  const customerExternalId = custExtRes.value;
+
+  if (resolutionStatus === 'linked') {
+    if (branchRes.branch) {
+      const custRes = resolveCustomerReference({
+        branchId: branchRes.branch.branchId,
+        rawExternalId: params.fields.customerExternalId ?? '',
+        rawPhone: params.fields.customerPhone ?? '',
+        rawEmail: params.fields.customerEmail ?? '',
+        defaultCountryCode: params.options.defaultCountryCode,
+        customers: params.customers,
+        allowCrossBranchExternalIdLookup: true,
+      });
+      resolvedCustomer = custRes.customer;
+      customerPhone = custRes.normalizedPhone;
+      customerEmail = custRes.normalizedEmail;
+      if (custRes.matchedCrossBranch) {
+        warnings.push(
+          'Customer matched by customerExternalId in a different branch (transferred customer); receipt kept under its original collection branch.'
+        );
+      }
+      errors.push(...custRes.errors);
+    }
+  } else {
+    warnings.push(
+      `Imported as explicitly unresolved historical receipt (${resolutionStatus}) without operational customer linkage.`
+    );
+    if (params.fields.customerPhone?.trim()) {
+      const phoneRes = normalizeImportPhone(
+        params.fields.customerPhone,
+        params.options.defaultCountryCode
+      );
+      if (!phoneRes.error) {
+        customerPhone = phoneRes.value;
+      }
+    }
+    if (params.fields.customerEmail?.trim()) {
+      const email = params.fields.customerEmail.trim().toLowerCase();
+      if (EMAIL_PATTERN.test(email)) {
+        customerEmail = email;
+      }
+    }
   }
 
   const externalReference = (params.fields.externalReference ?? '').trim();
@@ -1224,6 +1638,19 @@ export function validateHistoricalPaymentImportRow(params: {
     }
   }
 
+  const paidAtRes = parseIsoTimestampField(params.fields.paidAt, 'paidAt');
+  if (paidAtRes.error) {
+    errors.push(paidAtRes.error);
+  }
+
+  const createdAtRes = parseIsoTimestampField(
+    params.fields.createdAt,
+    'createdAt'
+  );
+  if (createdAtRes.error) {
+    errors.push(createdAtRes.error);
+  }
+
   let periodStart: string | null = null;
   const rawPeriodStart = (params.fields.periodStart ?? '').trim();
   if (rawPeriodStart) {
@@ -1262,15 +1689,70 @@ export function validateHistoricalPaymentImportRow(params: {
     });
   }
 
+  const planExtRes = parseExternalIdField(
+    params.fields.planExternalId,
+    'planExternalId'
+  );
+  if (planExtRes.error) {
+    errors.push(planExtRes.error);
+  }
+
+  let durationMonths: number | null = null;
+  const rawDuration = (params.fields.durationMonths ?? '').trim();
+  if (rawDuration) {
+    if (!/^\d+$/.test(rawDuration)) {
+      errors.push({
+        field: 'durationMonths',
+        code: 'INVALID_DURATION',
+        message: `durationMonths "${rawDuration}" must be a positive integer.`,
+      });
+    } else {
+      const parsed = Number(rawDuration);
+      if (parsed < 1 || parsed > 120) {
+        errors.push({
+          field: 'durationMonths',
+          code: 'INVALID_DURATION',
+          message: 'durationMonths must be between 1 and 120.',
+        });
+      } else {
+        durationMonths = parsed;
+      }
+    }
+  }
+
+  const rawPlanName = (params.fields.planName ?? '').trim() || null;
+  let resolvedPlanId: string | null = null;
+  let resolvedPlanName = rawPlanName;
+  if (branchRes.branch && params.plans && params.plans.length > 0) {
+    const matchedPlan = planExtRes.value
+      ? params.plans.find(
+          (p) =>
+            p.externalId === planExtRes.value &&
+            (p.branchId === null || p.branchId === branchRes.branch!.branchId)
+        )
+      : rawPlanName
+        ? params.plans.find(
+            (p) =>
+              normalizeLookupKey(p.name) === normalizeLookupKey(rawPlanName) &&
+              (p.branchId === null || p.branchId === branchRes.branch!.branchId)
+          )
+        : undefined;
+    if (matchedPlan) {
+      resolvedPlanId = matchedPlan.planId;
+      resolvedPlanName = resolvedPlanName ?? matchedPlan.name;
+      durationMonths = durationMonths ?? matchedPlan.durationMonths;
+    }
+  }
+
   if (
     errors.length > 0 ||
     !branchRes.branch ||
-    !resolvedCustomer ||
+    (resolutionStatus === 'linked' && !resolvedCustomer) ||
     amountMinor === null ||
     amountPaidMinor === null ||
     !paidDate
   ) {
-    return { normalized: null, errors };
+    return { normalized: null, errors, warnings };
   }
 
   return {
@@ -1280,18 +1762,27 @@ export function validateHistoricalPaymentImportRow(params: {
       currency,
       customerPhone,
       customerEmail,
-      customerId: resolvedCustomer.customerId,
+      customerExternalId,
+      customerId: resolvedCustomer ? resolvedCustomer.customerId : null,
+      resolutionStatus,
+      externalId: extIdRes.value,
       externalReference,
       amountMinor,
       amountPaidMinor,
       method: rawMethod as NormalizedHistoricalPaymentRow['method'],
       paidDate,
+      paidAt: paidAtRes.value,
       periodStart,
       periodEnd,
-      planName: (params.fields.planName ?? '').trim() || null,
+      planId: resolvedPlanId,
+      planExternalId: planExtRes.value,
+      planName: resolvedPlanName,
+      durationMonths,
       notes: (params.fields.notes ?? '').trim() || null,
+      createdAt: createdAtRes.value,
     },
     errors: [],
+    warnings,
   };
 }
 
@@ -1339,17 +1830,20 @@ export function validateOpeningBalanceImportRow(params: {
   }
 
   let resolvedCustomer: CustomerLookupItem | null = null;
+  let customerExternalId: string | null = null;
   let customerPhone: string | null = null;
   let customerEmail: string | null = null;
   if (branchRes.branch) {
     const custRes = resolveCustomerReference({
       branchId: branchRes.branch.branchId,
+      rawExternalId: params.fields.customerExternalId ?? '',
       rawPhone: params.fields.customerPhone ?? '',
       rawEmail: params.fields.customerEmail ?? '',
       defaultCountryCode: params.options.defaultCountryCode,
       customers: params.customers,
     });
     resolvedCustomer = custRes.customer;
+    customerExternalId = custRes.normalizedExternalId;
     customerPhone = custRes.normalizedPhone;
     customerEmail = custRes.normalizedEmail;
     errors.push(...custRes.errors);
@@ -1451,6 +1945,7 @@ export function validateOpeningBalanceImportRow(params: {
       currency,
       customerPhone,
       customerEmail,
+      customerExternalId,
       customerId: resolvedCustomer.customerId,
       balanceType,
       amountMinor,

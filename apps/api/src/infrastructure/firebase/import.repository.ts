@@ -22,6 +22,7 @@ import {
   computeImportRowFingerprint,
   extractMappedFields,
   normalizeLookupKey,
+  normalizeSourceSystem,
   validateBranchImportRow,
   validateColumnMapping,
   validateCustomerImportRow,
@@ -76,6 +77,20 @@ function hashNaturalKey(parts: string[]): string {
   return createHash('sha256').update(parts.join('::')).digest('hex');
 }
 
+function timestampOrFallback(
+  iso: string | null | undefined,
+  fallback: Timestamp
+): Timestamp {
+  if (!iso) {
+    return fallback;
+  }
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return fallback;
+  }
+  return Timestamp.fromDate(parsed);
+}
+
 function mapImportJob(
   tenantId: string,
   jobId: string,
@@ -105,6 +120,10 @@ function mapImportJob(
       defaultBranchName:
         typeof optionsRaw.defaultBranchName === 'string'
           ? optionsRaw.defaultBranchName
+          : null,
+      sourceSystem:
+        typeof optionsRaw.sourceSystem === 'string'
+          ? optionsRaw.sourceSystem
           : null,
     },
     summary: {
@@ -231,6 +250,7 @@ export class ImportRepository {
     existingReceiptRefKeys: Set<string>;
     existingOpeningBalanceNaturalKeys: Set<string>;
     existingRowLockFingerprints: Set<string>;
+    existingExternalIdLocks: Set<string>;
     tenantDefaultCurrency: string;
   }> {
     const db = this.firebase.firestore;
@@ -242,6 +262,7 @@ export class ImportRepository {
       receiptsSnap,
       openingLocksSnap,
       rowLocksSnap,
+      externalIdLocksSnap,
       settingsSnap,
     ] = await Promise.all([
       db.collection(`tenants/${tenantId}/branches`).get(),
@@ -251,6 +272,7 @@ export class ImportRepository {
       db.collection(`tenants/${tenantId}/historicalReceipts`).get(),
       db.collection(`tenants/${tenantId}/openingBalanceLocks`).get(),
       db.collection(`tenants/${tenantId}/importRowLocks`).get(),
+      db.collection(`tenants/${tenantId}/importExternalIdLocks`).get(),
       db.doc(`tenants/${tenantId}/settings/general`).get(),
     ]);
 
@@ -263,6 +285,12 @@ export class ImportRepository {
         currency: String(d.currency ?? 'USD'),
         timezone: String(d.timezone ?? 'UTC'),
         status: d.status === 'archived' ? 'archived' : 'active',
+        externalId:
+          typeof d.externalId === 'string' && d.externalId.trim()
+            ? d.externalId
+            : typeof d.legacyBranchId === 'string' && d.legacyBranchId.trim()
+              ? d.legacyBranchId
+              : null,
       };
     });
 
@@ -275,6 +303,17 @@ export class ImportRepository {
         phone: String(d.phone ?? ''),
         email: typeof d.email === 'string' && d.email.trim() ? d.email : null,
         status: d.status === 'archived' ? 'archived' : 'active',
+        externalId:
+          typeof d.externalId === 'string' && d.externalId.trim()
+            ? d.externalId
+            : typeof d.legacyCustomerId === 'string' &&
+                d.legacyCustomerId.trim()
+              ? d.legacyCustomerId
+              : null,
+        sourceSystem:
+          typeof d.sourceSystem === 'string' && d.sourceSystem.trim()
+            ? d.sourceSystem
+            : null,
       };
     });
 
@@ -293,6 +332,12 @@ export class ImportRepository {
         currency: String(d.currency ?? 'USD'),
         features: Array.isArray(d.features) ? (d.features as string[]) : [],
         status: d.status === 'archived' ? 'archived' : 'active',
+        externalId:
+          typeof d.externalId === 'string' && d.externalId.trim()
+            ? d.externalId
+            : typeof d.legacyPlanId === 'string' && d.legacyPlanId.trim()
+              ? d.legacyPlanId
+              : null,
       };
     });
 
@@ -327,6 +372,9 @@ export class ImportRepository {
     const existingRowLockFingerprints = new Set<string>(
       rowLocksSnap.docs.map((doc) => doc.id)
     );
+    const existingExternalIdLocks = new Set<string>(
+      externalIdLocksSnap.docs.map((doc) => doc.id)
+    );
 
     const tenantDefaultCurrency =
       typeof settingsSnap.get('currency') === 'string'
@@ -341,6 +389,7 @@ export class ImportRepository {
       existingReceiptRefKeys,
       existingOpeningBalanceNaturalKeys,
       existingRowLockFingerprints,
+      existingExternalIdLocks,
       tenantDefaultCurrency,
     };
   }
@@ -400,6 +449,9 @@ export class ImportRepository {
         dateFormat: params.options.dateFormat,
         defaultCountryCode: params.options.defaultCountryCode ?? null,
         defaultBranchName: params.options.defaultBranchName ?? null,
+        sourceSystem: params.options.sourceSystem
+          ? normalizeSourceSystem(params.options.sourceSystem)
+          : null,
       },
       summary,
       financialControlTotals,
@@ -483,7 +535,9 @@ export class ImportRepository {
       lookups.customers.map((c) => `${c.branchId}::${c.phone}`)
     );
 
+    const sourceSystem = normalizeSourceSystem(params.options.sourceSystem);
     const seenInFileNaturalKeys = new Set<string>();
+    const seenInFileCustomerPhones = new Set<string>();
     const previewRows: ImportRowPreview[] = [];
 
     for (const row of params.rows) {
@@ -514,6 +568,16 @@ export class ImportRepository {
           ) {
             duplicateField = 'name';
             duplicateMessage = `Branch name "${res.normalized.name}" already exists.`;
+          } else if (res.normalized.externalId) {
+            const extLockKey = hashNaturalKey([
+              'branch',
+              sourceSystem,
+              res.normalized.externalId,
+            ]);
+            if (lookups.existingExternalIdLocks.has(extLockKey)) {
+              duplicateField = 'externalId';
+              duplicateMessage = `Branch externalId "${res.normalized.externalId}" already exists for sourceSystem "${sourceSystem}".`;
+            }
           }
         }
       } else if (params.importType === 'customers') {
@@ -526,14 +590,34 @@ export class ImportRepository {
         errors.push(...res.errors);
         if (res.normalized) {
           normalized = res.normalized as unknown as Record<string, unknown>;
-          naturalKey = `customer::${res.normalized.branchId}::${res.normalized.phone}`;
-          duplicateField = 'phone';
-          if (
-            existingCustomerPhonesByBranch.has(
-              `${res.normalized.branchId}::${res.normalized.phone}`
-            )
-          ) {
-            duplicateMessage = `Customer with phone ${res.normalized.phone} already exists in branch "${res.normalized.branchName}".`;
+          const branchPhoneKey = `${res.normalized.branchId}::${res.normalized.phone}`;
+          if (res.normalized.externalId) {
+            const extLockKey = hashNaturalKey([
+              'customer',
+              res.normalized.branchId,
+              sourceSystem,
+              res.normalized.externalId,
+            ]);
+            naturalKey = `customer_ext::${extLockKey}`;
+            duplicateField = 'externalId';
+            if (lookups.existingExternalIdLocks.has(extLockKey)) {
+              duplicateMessage = `Customer externalId "${res.normalized.externalId}" already exists in branch "${res.normalized.branchName}".`;
+            } else if (
+              existingCustomerPhonesByBranch.has(branchPhoneKey) ||
+              seenInFileCustomerPhones.has(branchPhoneKey)
+            ) {
+              warnings.push(
+                `Phone ${res.normalized.phone} is shared with another customer in "${res.normalized.branchName}"; disambiguated by externalId "${res.normalized.externalId}".`
+              );
+            }
+            seenInFileCustomerPhones.add(branchPhoneKey);
+          } else {
+            naturalKey = `customer::${branchPhoneKey}`;
+            duplicateField = 'phone';
+            if (existingCustomerPhonesByBranch.has(branchPhoneKey)) {
+              duplicateMessage = `Customer with phone ${res.normalized.phone} already exists in branch "${res.normalized.branchName}".`;
+            }
+            seenInFileCustomerPhones.add(branchPhoneKey);
           }
         }
       } else if (params.importType === 'historical_payments') {
@@ -542,16 +626,22 @@ export class ImportRepository {
           options: params.options,
           branches: lookups.branches,
           customers: lookups.customers,
+          plans: lookups.plans,
           authorizedBranchIds: authorizedBranches,
         });
         errors.push(...res.errors);
+        warnings.push(...res.warnings);
         if (res.normalized) {
           normalized = res.normalized as unknown as Record<string, unknown>;
-          const refKey = `${res.normalized.branchId}::${normalizeLookupKey(res.normalized.externalReference)}`;
+          const uniqueRef =
+            res.normalized.externalId ?? res.normalized.externalReference;
+          const refKey = `${res.normalized.branchId}::${normalizeLookupKey(uniqueRef)}`;
           naturalKey = `histpay::${refKey}`;
-          duplicateField = 'externalReference';
+          duplicateField = res.normalized.externalId
+            ? 'externalId'
+            : 'externalReference';
           if (lookups.existingReceiptRefKeys.has(refKey)) {
-            duplicateMessage = `Historical receipt reference "${res.normalized.externalReference}" already exists in branch "${res.normalized.branchName}".`;
+            duplicateMessage = `Historical receipt reference "${uniqueRef}" already exists in branch "${res.normalized.branchName}".`;
           }
         }
       } else if (params.importType === 'opening_balances') {
@@ -748,7 +838,9 @@ export class ImportRepository {
       lookups.customers.map((c) => `${c.branchId}::${c.phone}`)
     );
 
+    const sourceSystem = normalizeSourceSystem(params.options.sourceSystem);
     const seenInFileNaturalKeys = new Set<string>();
+    const seenInFileCombinedPhones = new Set<string>();
     const previewRows: ImportRowPreview[] = [];
 
     for (const row of params.rows) {
@@ -771,11 +863,25 @@ export class ImportRepository {
         errors.push(...res.errors);
         if (res.normalized) {
           normalized = res.normalized as unknown as Record<string, unknown>;
-          const planKey = `${res.normalized.branchId ?? '__all__'}::${normalizeLookupKey(res.normalized.name)}`;
-          naturalKey = `plan::${planKey}`;
-          duplicateField = 'name';
-          if (existingPlanKeys.has(planKey)) {
-            duplicateMessage = `Membership plan "${res.normalized.name}" already exists in this scope.`;
+          if (res.normalized.externalId) {
+            const extLockKey = hashNaturalKey([
+              'gym_plan',
+              res.normalized.branchId ?? '__all__',
+              sourceSystem,
+              res.normalized.externalId,
+            ]);
+            naturalKey = `plan_ext::${extLockKey}`;
+            duplicateField = 'externalId';
+            if (lookups.existingExternalIdLocks.has(extLockKey)) {
+              duplicateMessage = `Membership plan externalId "${res.normalized.externalId}" already exists.`;
+            }
+          } else {
+            const planKey = `${res.normalized.branchId ?? '__all__'}::${normalizeLookupKey(res.normalized.name)}`;
+            naturalKey = `plan::${planKey}`;
+            duplicateField = 'name';
+            if (existingPlanKeys.has(planKey)) {
+              duplicateMessage = `Membership plan "${res.normalized.name}" already exists in this scope.`;
+            }
           }
         }
       } else if (params.importType === 'gym_memberships') {
@@ -791,12 +897,40 @@ export class ImportRepository {
         warnings.push(...res.warnings);
         if (res.normalized) {
           normalized = res.normalized as unknown as Record<string, unknown>;
+          const today = todayInTimeZone(res.normalized.branchTimeZone);
+          const isUnexpired = res.normalized.endDate >= today;
           const memKey = `${res.normalized.branchId}::${res.normalized.customerId}`;
-          naturalKey = `mem::${memKey}`;
-          duplicateField = 'customerPhone';
-          if (lookups.activeMembershipCustomerIds.has(memKey)) {
-            duplicateMessage =
-              'Customer already has an active unexpired membership in this branch.';
+          if (res.normalized.externalId) {
+            const extLockKey = hashNaturalKey([
+              'gym_membership',
+              res.normalized.branchId,
+              sourceSystem,
+              res.normalized.externalId,
+            ]);
+            naturalKey = `mem_ext::${extLockKey}`;
+            duplicateField = 'externalId';
+            if (lookups.existingExternalIdLocks.has(extLockKey)) {
+              duplicateMessage = `Membership externalId "${res.normalized.externalId}" already exists.`;
+            } else if (
+              isUnexpired &&
+              lookups.activeMembershipCustomerIds.has(memKey)
+            ) {
+              duplicateField = 'customerExternalId';
+              duplicateMessage =
+                'Customer already has an active unexpired membership in this branch.';
+            }
+          } else {
+            naturalKey = isUnexpired
+              ? `mem::${memKey}`
+              : `mem_hist::${memKey}::${res.normalized.endDate}::${res.normalized.planId}`;
+            duplicateField = 'customerPhone';
+            if (
+              isUnexpired &&
+              lookups.activeMembershipCustomerIds.has(memKey)
+            ) {
+              duplicateMessage =
+                'Customer already has an active unexpired membership in this branch.';
+            }
           }
         }
       } else if (params.importType === 'gym_customer_membership_register') {
@@ -812,10 +946,33 @@ export class ImportRepository {
         if (res.normalized) {
           normalized = res.normalized as unknown as Record<string, unknown>;
           const custKey = `${res.normalized.customer.branchId}::${res.normalized.customer.phone}`;
-          naturalKey = `combined::${custKey}`;
-          duplicateField = 'phone';
-          if (existingCustomerPhonesByBranch.has(custKey)) {
-            duplicateMessage = `Customer with phone ${res.normalized.customer.phone} already exists in branch "${res.normalized.customer.branchName}".`;
+          if (res.normalized.customer.externalId) {
+            const extLockKey = hashNaturalKey([
+              'customer',
+              res.normalized.customer.branchId,
+              sourceSystem,
+              res.normalized.customer.externalId,
+            ]);
+            naturalKey = `combined_ext::${extLockKey}`;
+            duplicateField = 'externalId';
+            if (lookups.existingExternalIdLocks.has(extLockKey)) {
+              duplicateMessage = `Customer externalId "${res.normalized.customer.externalId}" already exists in branch "${res.normalized.customer.branchName}".`;
+            } else if (
+              existingCustomerPhonesByBranch.has(custKey) ||
+              seenInFileCombinedPhones.has(custKey)
+            ) {
+              warnings.push(
+                `Phone ${res.normalized.customer.phone} is shared with another customer in "${res.normalized.customer.branchName}"; disambiguated by externalId "${res.normalized.customer.externalId}".`
+              );
+            }
+            seenInFileCombinedPhones.add(custKey);
+          } else {
+            naturalKey = `combined::${custKey}`;
+            duplicateField = 'phone';
+            if (existingCustomerPhonesByBranch.has(custKey)) {
+              duplicateMessage = `Customer with phone ${res.normalized.customer.phone} already exists in branch "${res.normalized.customer.branchName}".`;
+            }
+            seenInFileCombinedPhones.add(custKey);
           }
         }
       }
@@ -1042,6 +1199,13 @@ export class ImportRepository {
       updatedAt: Timestamp.now(),
     });
 
+    const jobOptions = (jobData.options ?? {}) as Record<string, unknown>;
+    const sourceSystem = normalizeSourceSystem(
+      typeof jobOptions.sourceSystem === 'string'
+        ? jobOptions.sourceSystem
+        : null
+    );
+
     const results: ImportRowResult[] = [];
     for (const row of previewRows) {
       if (row.status === 'already_imported') {
@@ -1074,6 +1238,7 @@ export class ImportRepository {
         tenantId: params.tenantId,
         jobId: params.jobId,
         importType,
+        sourceSystem,
         row,
         actorUid: params.actorUid,
         reason: params.reason,
@@ -1191,6 +1356,7 @@ export class ImportRepository {
     tenantId: string;
     jobId: string;
     importType: string;
+    sourceSystem: string;
     row: ImportRowPreview;
     actorUid: string;
     reason: string;
@@ -1231,13 +1397,27 @@ export class ImportRepository {
 
         if (params.importType === 'branches') {
           const norm = params.row.normalized as unknown as NormalizedBranchRow;
-          const dupCodeSnap = await tx.get(
-            db
-              .collection(`tenants/${params.tenantId}/branches`)
-              .where('code', '==', norm.code)
-              .limit(1)
+          const codeIndexRef = db.doc(
+            `tenants/${params.tenantId}/branchCodes/${norm.code}`
           );
-          if (!dupCodeSnap.empty) {
+          const extLockRef = norm.externalId
+            ? db.doc(
+                `tenants/${params.tenantId}/importExternalIdLocks/${hashNaturalKey(
+                  ['branch', params.sourceSystem, norm.externalId]
+                )}`
+              )
+            : null;
+          const [dupCodeSnap, codeIndexSnap, extLockSnap] = await Promise.all([
+            tx.get(
+              db
+                .collection(`tenants/${params.tenantId}/branches`)
+                .where('code', '==', norm.code)
+                .limit(1)
+            ),
+            tx.get(codeIndexRef),
+            extLockRef ? tx.get(extLockRef) : Promise.resolve(null),
+          ]);
+          if (!dupCodeSnap.empty || codeIndexSnap.exists) {
             return {
               sourceLineNumber: params.row.sourceLineNumber,
               originalValues: params.row.originalValues,
@@ -1254,8 +1434,27 @@ export class ImportRepository {
               warnings: [],
             };
           }
+          if (extLockSnap && extLockSnap.exists) {
+            return {
+              sourceLineNumber: params.row.sourceLineNumber,
+              originalValues: params.row.originalValues,
+              outcome: 'failed',
+              rowFingerprint: fingerprint,
+              createdIds: {},
+              errors: [
+                {
+                  field: 'externalId',
+                  code: 'DUPLICATE_BUSINESS_RECORD',
+                  message: `Branch externalId "${norm.externalId}" already exists.`,
+                },
+              ],
+              warnings: [],
+            };
+          }
 
           const branchId = randomUUID();
+          const createdAtTs = timestampOrFallback(norm.createdAt, now);
+          const updatedAtTs = timestampOrFallback(norm.updatedAt, createdAtTs);
           const branchRef = db.doc(
             `tenants/${params.tenantId}/branches/${branchId}`
           );
@@ -1273,12 +1472,30 @@ export class ImportRepository {
             status: 'active',
             archivedAt: null,
             archivedByUid: null,
+            sourceSystem: params.sourceSystem,
+            externalId: norm.externalId,
+            legacyBranchId: norm.externalId,
             importJobId: params.jobId,
             createdByUid: params.actorUid,
             updatedByUid: params.actorUid,
-            createdAt: now,
-            updatedAt: now,
+            createdAt: createdAtTs,
+            updatedAt: updatedAtTs,
           });
+          tx.create(codeIndexRef, {
+            code: norm.code,
+            branchId,
+            createdAt: createdAtTs,
+          });
+          if (extLockRef && norm.externalId) {
+            tx.create(extLockRef, {
+              entityType: 'branch',
+              sourceSystem: params.sourceSystem,
+              externalId: norm.externalId,
+              targetId: branchId,
+              jobId: params.jobId,
+              createdAt: now,
+            });
+          }
           const createdIds = { branchId };
           tx.create(lockRef, {
             fingerprint,
@@ -1302,32 +1519,72 @@ export class ImportRepository {
           const norm = params.row
             .normalized as unknown as NormalizedCustomerRow;
 
-          const dupSnap = await tx.get(
-            db
-              .collection(`tenants/${params.tenantId}/customers`)
-              .where('branchId', '==', norm.branchId)
-              .where('phone', '==', norm.phone)
-              .limit(1)
-          );
-          if (!dupSnap.empty) {
-            return {
-              sourceLineNumber: params.row.sourceLineNumber,
-              originalValues: params.row.originalValues,
-              outcome: 'failed',
-              rowFingerprint: fingerprint,
-              createdIds: {},
-              errors: [
-                {
-                  field: 'phone',
-                  code: 'DUPLICATE_BUSINESS_RECORD',
-                  message: `Customer with phone ${norm.phone} already exists in branch "${norm.branchName}".`,
-                },
-              ],
-              warnings: [],
-            };
+          const extLockRef = norm.externalId
+            ? db.doc(
+                `tenants/${params.tenantId}/importExternalIdLocks/${hashNaturalKey(
+                  [
+                    'customer',
+                    norm.branchId,
+                    params.sourceSystem,
+                    norm.externalId,
+                  ]
+                )}`
+              )
+            : null;
+
+          if (extLockRef) {
+            const existingExt = await tx.get(extLockRef);
+            if (existingExt.exists) {
+              return {
+                sourceLineNumber: params.row.sourceLineNumber,
+                originalValues: params.row.originalValues,
+                outcome: 'failed',
+                rowFingerprint: fingerprint,
+                createdIds: {},
+                errors: [
+                  {
+                    field: 'externalId',
+                    code: 'DUPLICATE_BUSINESS_RECORD',
+                    message: `Customer externalId "${norm.externalId}" already exists in branch "${norm.branchName}".`,
+                  },
+                ],
+                warnings: [],
+              };
+            }
+          } else {
+            const dupSnap = await tx.get(
+              db
+                .collection(`tenants/${params.tenantId}/customers`)
+                .where('branchId', '==', norm.branchId)
+                .where('phone', '==', norm.phone)
+                .limit(1)
+            );
+            if (!dupSnap.empty) {
+              return {
+                sourceLineNumber: params.row.sourceLineNumber,
+                originalValues: params.row.originalValues,
+                outcome: 'failed',
+                rowFingerprint: fingerprint,
+                createdIds: {},
+                errors: [
+                  {
+                    field: 'phone',
+                    code: 'DUPLICATE_BUSINESS_RECORD',
+                    message: `Customer with phone ${norm.phone} already exists in branch "${norm.branchName}".`,
+                  },
+                ],
+                warnings: [],
+              };
+            }
           }
 
           const customerId = randomUUID();
+          const createdAtTs = timestampOrFallback(norm.createdAt, now);
+          const updatedAtTs = timestampOrFallback(norm.updatedAt, createdAtTs);
+          const archivedAtTs =
+            norm.status === 'archived'
+              ? timestampOrFallback(norm.archivedAt, updatedAtTs)
+              : null;
           const customerRef = db.doc(
             `tenants/${params.tenantId}/customers/${customerId}`
           );
@@ -1339,14 +1596,19 @@ export class ImportRepository {
             phone: norm.phone,
             email: norm.email,
             photoAssetPath: null,
-            photoCrop: DEFAULT_PHOTO_CROP,
-            dateJoined: norm.dateJoined,
+            photoCrop: norm.photoCrop ?? DEFAULT_PHOTO_CROP,
+            legacyHasImage: norm.legacyHasImage,
+            dateJoined: norm.dateJoined ?? '',
+            dateJoinedMissingInLegacy: !norm.dateJoined,
             notes: norm.notes,
             status: norm.status,
-            archivedAt: norm.status === 'archived' ? now : null,
+            archivedAt: archivedAtTs,
             archivedByUid: norm.status === 'archived' ? params.actorUid : null,
             linkedUserUid: null,
             linkedAt: null,
+            sourceSystem: params.sourceSystem,
+            externalId: norm.externalId,
+            legacyCustomerId: norm.externalId,
             communicationPreferences: {
               whatsappOptIn: true,
               whatsappOptOutAt: null,
@@ -1356,9 +1618,20 @@ export class ImportRepository {
             importJobId: params.jobId,
             createdByUid: params.actorUid,
             updatedByUid: params.actorUid,
-            createdAt: now,
-            updatedAt: now,
+            createdAt: createdAtTs,
+            updatedAt: updatedAtTs,
           });
+          if (extLockRef && norm.externalId) {
+            tx.create(extLockRef, {
+              entityType: 'customer',
+              branchId: norm.branchId,
+              sourceSystem: params.sourceSystem,
+              externalId: norm.externalId,
+              targetId: customerId,
+              jobId: params.jobId,
+              createdAt: now,
+            });
+          }
           const createdIds = { customerId };
           tx.create(lockRef, {
             fingerprint,
@@ -1382,10 +1655,11 @@ export class ImportRepository {
           const norm = params.row
             .normalized as unknown as NormalizedHistoricalPaymentRow;
 
+          const uniqueRef = norm.externalId ?? norm.externalReference;
           const refLockId = hashNaturalKey([
             'histpay',
             norm.branchId,
-            normalizeLookupKey(norm.externalReference),
+            normalizeLookupKey(uniqueRef),
           ]);
           const refLockRef = db.doc(
             `tenants/${params.tenantId}/historicalReceiptLocks/${refLockId}`
@@ -1400,9 +1674,9 @@ export class ImportRepository {
               createdIds: {},
               errors: [
                 {
-                  field: 'externalReference',
+                  field: norm.externalId ? 'externalId' : 'externalReference',
                   code: 'DUPLICATE_BUSINESS_RECORD',
-                  message: `Historical receipt reference "${norm.externalReference}" already exists in branch "${norm.branchName}".`,
+                  message: `Historical receipt reference "${uniqueRef}" already exists in branch "${norm.branchName}".`,
                 },
               ],
               warnings: [],
@@ -1410,6 +1684,10 @@ export class ImportRepository {
           }
 
           const receiptId = randomUUID();
+          const paidAtTs = norm.paidAt
+            ? Timestamp.fromDate(new Date(norm.paidAt))
+            : Timestamp.fromDate(new Date(`${norm.paidDate}T00:00:00.000Z`));
+          const createdAtTs = timestampOrFallback(norm.createdAt, paidAtTs);
           const receiptRef = db.doc(
             `tenants/${params.tenantId}/historicalReceipts/${receiptId}`
           );
@@ -1418,34 +1696,35 @@ export class ImportRepository {
             tenantId: params.tenantId,
             branchId: norm.branchId,
             currency: norm.currency,
-            sourceSystem: 'tenant_import',
-            legacyPaymentId: norm.externalReference,
+            sourceSystem: params.sourceSystem,
+            externalId: norm.externalId,
+            legacyPaymentId: norm.externalId ?? norm.externalReference,
             legacyTransactionId: norm.externalReference,
             customerId: norm.customerId,
-            legacyCustomerId: norm.customerId,
-            resolutionStatus: 'linked',
-            planId: null,
-            legacyPlanId: norm.planName ?? '',
-            legacyMembershipSnapshot: norm.planName
-              ? {
-                  planId: null,
-                  planName: norm.planName,
-                  durationMonths: null,
-                }
-              : null,
+            legacyCustomerId: norm.customerExternalId ?? norm.customerId ?? '',
+            resolutionStatus: norm.resolutionStatus,
+            planId: norm.planId,
+            legacyPlanId: norm.planExternalId ?? norm.planName ?? '',
+            legacyMembershipSnapshot:
+              norm.planName || norm.planId
+                ? {
+                    planId: norm.planId,
+                    planName: norm.planName ?? '',
+                    durationMonths: norm.durationMonths,
+                  }
+                : null,
             amountMinor: norm.amountMinor,
             amountPaidMinor: norm.amountPaidMinor,
             method: norm.method,
             legacyStatus: 'paid',
-            paidAt: Timestamp.fromDate(
-              new Date(`${norm.paidDate}T00:00:00.000Z`)
-            ),
+            paidAt: paidAtTs,
             effectiveDate: norm.paidDate,
             periodStart: norm.periodStart,
             periodEnd: norm.periodEnd,
             notes: norm.notes,
             readOnly: true,
             importJobId: params.jobId,
+            createdAt: createdAtTs,
             importedAt: now,
             importedByUid: params.actorUid,
           });
@@ -1453,7 +1732,7 @@ export class ImportRepository {
             lockId: refLockId,
             receiptId,
             branchId: norm.branchId,
-            externalReference: norm.externalReference,
+            externalReference: uniqueRef,
             createdAt: now,
           });
           const createdIds = { receiptId };
@@ -1477,17 +1756,35 @@ export class ImportRepository {
 
         if (params.importType === 'gym_plans') {
           const norm = params.row.normalized as unknown as NormalizedGymPlanRow;
-
-          const existingPlans = await tx.get(
-            db
-              .collection(`tenants/${params.tenantId}/gymPlans`)
-              .where('branchId', '==', norm.branchId)
-          );
+          const extLockRef = norm.externalId
+            ? db.doc(
+                `tenants/${params.tenantId}/importExternalIdLocks/${hashNaturalKey(
+                  [
+                    'gym_plan',
+                    norm.branchId ?? '__all__',
+                    params.sourceSystem,
+                    norm.externalId,
+                  ]
+                )}`
+              )
+            : null;
+          const [existingPlans, extLockSnap] = await Promise.all([
+            extLockRef
+              ? Promise.resolve(null)
+              : tx.get(
+                  db
+                    .collection(`tenants/${params.tenantId}/gymPlans`)
+                    .where('branchId', '==', norm.branchId)
+                ),
+            extLockRef ? tx.get(extLockRef) : Promise.resolve(null),
+          ]);
           const normKey = normalizeLookupKey(norm.name);
-          const duplicatePlan = existingPlans.docs.some(
-            (doc) =>
-              normalizeLookupKey(String(doc.get('name') ?? '')) === normKey
-          );
+          const duplicatePlan = existingPlans
+            ? existingPlans.docs.some(
+                (doc) =>
+                  normalizeLookupKey(String(doc.get('name') ?? '')) === normKey
+              )
+            : false;
           if (duplicatePlan) {
             return {
               sourceLineNumber: params.row.sourceLineNumber,
@@ -1505,8 +1802,27 @@ export class ImportRepository {
               warnings: [],
             };
           }
+          if (extLockSnap && extLockSnap.exists) {
+            return {
+              sourceLineNumber: params.row.sourceLineNumber,
+              originalValues: params.row.originalValues,
+              outcome: 'failed',
+              rowFingerprint: fingerprint,
+              createdIds: {},
+              errors: [
+                {
+                  field: 'externalId',
+                  code: 'DUPLICATE_BUSINESS_RECORD',
+                  message: `Membership plan externalId "${norm.externalId}" already exists.`,
+                },
+              ],
+              warnings: [],
+            };
+          }
 
           const planId = randomUUID();
+          const createdAtTs = timestampOrFallback(norm.createdAt, now);
+          const updatedAtTs = timestampOrFallback(norm.updatedAt, createdAtTs);
           const planRef = db.doc(
             `tenants/${params.tenantId}/gymPlans/${planId}`
           );
@@ -1521,15 +1837,29 @@ export class ImportRepository {
             priceMinor: norm.priceMinor,
             currency: norm.currency,
             features: norm.features,
-            status: 'active',
-            archivedAt: null,
-            archivedByUid: null,
+            status: norm.status,
+            archivedAt: norm.status === 'archived' ? updatedAtTs : null,
+            archivedByUid: norm.status === 'archived' ? params.actorUid : null,
+            sourceSystem: params.sourceSystem,
+            externalId: norm.externalId,
+            legacyPlanId: norm.externalId,
             importJobId: params.jobId,
             createdByUid: params.actorUid,
             updatedByUid: params.actorUid,
-            createdAt: now,
-            updatedAt: now,
+            createdAt: createdAtTs,
+            updatedAt: updatedAtTs,
           });
+          if (extLockRef && norm.externalId) {
+            tx.create(extLockRef, {
+              entityType: 'gym_plan',
+              branchId: norm.branchId,
+              sourceSystem: params.sourceSystem,
+              externalId: norm.externalId,
+              targetId: planId,
+              jobId: params.jobId,
+              createdAt: now,
+            });
+          }
           const createdIds = { planId };
           tx.create(lockRef, {
             fingerprint,
@@ -1552,20 +1882,54 @@ export class ImportRepository {
         if (params.importType === 'gym_memberships') {
           const norm = params.row
             .normalized as unknown as NormalizedGymMembershipRow;
+          const extLockRef = norm.externalId
+            ? db.doc(
+                `tenants/${params.tenantId}/importExternalIdLocks/${hashNaturalKey(
+                  [
+                    'gym_membership',
+                    norm.branchId,
+                    params.sourceSystem,
+                    norm.externalId,
+                  ]
+                )}`
+              )
+            : null;
 
-          const [planSnap, custSnap, existingMemsSnap] = await Promise.all([
-            tx.get(
-              db.doc(`tenants/${params.tenantId}/gymPlans/${norm.planId}`)
-            ),
-            tx.get(
-              db.doc(`tenants/${params.tenantId}/customers/${norm.customerId}`)
-            ),
-            tx.get(
-              db
-                .collection(`tenants/${params.tenantId}/gymMemberships`)
-                .where('customerId', '==', norm.customerId)
-            ),
-          ]);
+          const [planSnap, custSnap, existingMemsSnap, extLockSnap] =
+            await Promise.all([
+              tx.get(
+                db.doc(`tenants/${params.tenantId}/gymPlans/${norm.planId}`)
+              ),
+              tx.get(
+                db.doc(
+                  `tenants/${params.tenantId}/customers/${norm.customerId}`
+                )
+              ),
+              tx.get(
+                db
+                  .collection(`tenants/${params.tenantId}/gymMemberships`)
+                  .where('customerId', '==', norm.customerId)
+              ),
+              extLockRef ? tx.get(extLockRef) : Promise.resolve(null),
+            ]);
+
+          if (extLockSnap && extLockSnap.exists) {
+            return {
+              sourceLineNumber: params.row.sourceLineNumber,
+              originalValues: params.row.originalValues,
+              outcome: 'failed',
+              rowFingerprint: fingerprint,
+              createdIds: {},
+              errors: [
+                {
+                  field: 'externalId',
+                  code: 'DUPLICATE_BUSINESS_RECORD',
+                  message: `Membership externalId "${norm.externalId}" already exists.`,
+                },
+              ],
+              warnings: [],
+            };
+          }
 
           if (!planSnap.exists || planSnap.get('status') === 'archived') {
             return {
@@ -1593,7 +1957,9 @@ export class ImportRepository {
               createdIds: {},
               errors: [
                 {
-                  field: 'customerPhone',
+                  field: norm.customerExternalId
+                    ? 'customerExternalId'
+                    : 'customerPhone',
                   code: 'CUSTOMER_NOT_FOUND',
                   message: 'Customer record no longer exists.',
                 },
@@ -1603,14 +1969,17 @@ export class ImportRepository {
           }
 
           const today = todayInTimeZone(norm.branchTimeZone);
-          const hasOverlap = existingMemsSnap.docs.some((doc) => {
-            const d = doc.data() as Record<string, unknown>;
-            return (
-              d.status !== 'canceled' &&
-              typeof d.endDate === 'string' &&
-              d.endDate >= today
-            );
-          });
+          const isUnexpired = norm.endDate >= today;
+          const hasOverlap =
+            isUnexpired &&
+            existingMemsSnap.docs.some((doc) => {
+              const d = doc.data() as Record<string, unknown>;
+              return (
+                d.status !== 'canceled' &&
+                typeof d.endDate === 'string' &&
+                d.endDate >= today
+              );
+            });
           if (hasOverlap) {
             return {
               sourceLineNumber: params.row.sourceLineNumber,
@@ -1620,7 +1989,9 @@ export class ImportRepository {
               createdIds: {},
               errors: [
                 {
-                  field: 'customerPhone',
+                  field: norm.customerExternalId
+                    ? 'customerExternalId'
+                    : 'customerPhone',
                   code: 'DUPLICATE_BUSINESS_RECORD',
                   message:
                     'Customer already has an active unexpired membership.',
@@ -1632,6 +2003,8 @@ export class ImportRepository {
 
           const membershipId = randomUUID();
           const eventId = randomUUID();
+          const createdAtTs = timestampOrFallback(norm.createdAt, now);
+          const updatedAtTs = timestampOrFallback(norm.updatedAt, createdAtTs);
           const planData = planSnap.data() as Record<string, unknown>;
           const planSnapshot = {
             planId: norm.planId,
@@ -1644,7 +2017,7 @@ export class ImportRepository {
             features: Array.isArray(planData.features)
               ? (planData.features as string[])
               : [],
-            capturedAt: now.toDate().toISOString(),
+            capturedAt: createdAtTs.toDate().toISOString(),
           };
 
           const storedStatus =
@@ -1664,48 +2037,73 @@ export class ImportRepository {
               customerArchived: custSnap.get('status') === 'archived',
               startDate: norm.startDate,
               startDateMissingInImport: norm.startDateMissingInImport,
+              startDateMissingInLegacy: norm.startDateMissingInImport,
               endDate: norm.endDate,
-              renewalCount: 0,
+              renewalCount: norm.renewalCount,
               eventCount: 1,
               origin: 'historical_imported',
               activationBasis: 'zero_payment_authorized',
               notes: norm.notes,
+              sourceSystem: params.sourceSystem,
+              externalId: norm.externalId,
               importJobId: params.jobId,
               canceledAt: null,
               canceledByUid: null,
               cancelReason: null,
               createdByUid: params.actorUid,
               updatedByUid: params.actorUid,
-              createdAt: now,
-              updatedAt: now,
+              createdAt: createdAtTs,
+              updatedAt: updatedAtTs,
             }
           );
+
+          const eventPayload = {
+            eventId,
+            membershipId,
+            tenantId: params.tenantId,
+            customerId: norm.customerId,
+            branchId: norm.branchId,
+            sequence: 1,
+            kind: 'enrolled' as const,
+            origin: 'historical_imported' as const,
+            planSnapshot,
+            periodStart: norm.startDate || null,
+            periodEnd: norm.endDate,
+            effectiveDate: norm.startDate || norm.endDate,
+            previousEndDate: null,
+            reason: norm.notes ?? 'Imported existing membership record',
+            actorUid: params.actorUid,
+            sourceSystem: params.sourceSystem,
+            importJobId: params.jobId,
+            createdAt: createdAtTs,
+          };
 
           tx.create(
             db.doc(
               `tenants/${params.tenantId}/gymMemberships/${membershipId}/events/${eventId}`
             ),
-            {
-              eventId,
-              membershipId,
-              tenantId: params.tenantId,
-              customerId: norm.customerId,
-              branchId: norm.branchId,
-              sequence: 1,
-              kind: 'enrolled',
-              origin: 'historical_imported',
-              planSnapshot,
-              periodStart: norm.startDate || null,
-              periodEnd: norm.endDate,
-              previousEndDate: null,
-              reason: norm.notes ?? 'Imported existing membership record',
-              actorUid: params.actorUid,
-              importJobId: params.jobId,
-              createdAt: now,
-            }
+            eventPayload
+          );
+          tx.create(
+            db.doc(
+              `tenants/${params.tenantId}/gymMembershipHistory/${eventId}`
+            ),
+            eventPayload
           );
 
-          const createdIds = { membershipId };
+          if (extLockRef && norm.externalId) {
+            tx.create(extLockRef, {
+              entityType: 'gym_membership',
+              branchId: norm.branchId,
+              sourceSystem: params.sourceSystem,
+              externalId: norm.externalId,
+              targetId: membershipId,
+              jobId: params.jobId,
+              createdAt: now,
+            });
+          }
+
+          const createdIds = { membershipId, eventId };
           tx.create(lockRef, {
             fingerprint,
             importType: params.importType,
@@ -1727,19 +2125,48 @@ export class ImportRepository {
         if (params.importType === 'gym_customer_membership_register') {
           const norm = params.row
             .normalized as unknown as NormalizedGymCombinedRegisterRow;
+          const custExtLockRef = norm.customer.externalId
+            ? db.doc(
+                `tenants/${params.tenantId}/importExternalIdLocks/${hashNaturalKey(
+                  [
+                    'customer',
+                    norm.customer.branchId,
+                    params.sourceSystem,
+                    norm.customer.externalId,
+                  ]
+                )}`
+              )
+            : null;
+          const memExtLockRef = norm.membershipExternalId
+            ? db.doc(
+                `tenants/${params.tenantId}/importExternalIdLocks/${hashNaturalKey(
+                  [
+                    'gym_membership',
+                    norm.customer.branchId,
+                    params.sourceSystem,
+                    norm.membershipExternalId,
+                  ]
+                )}`
+              )
+            : null;
 
-          const [planSnap, dupCustSnap] = await Promise.all([
-            tx.get(
-              db.doc(`tenants/${params.tenantId}/gymPlans/${norm.planId}`)
-            ),
-            tx.get(
-              db
-                .collection(`tenants/${params.tenantId}/customers`)
-                .where('branchId', '==', norm.customer.branchId)
-                .where('phone', '==', norm.customer.phone)
-                .limit(1)
-            ),
-          ]);
+          const [planSnap, dupCustSnap, custExtLockSnap, memExtLockSnap] =
+            await Promise.all([
+              tx.get(
+                db.doc(`tenants/${params.tenantId}/gymPlans/${norm.planId}`)
+              ),
+              custExtLockRef
+                ? Promise.resolve(null)
+                : tx.get(
+                    db
+                      .collection(`tenants/${params.tenantId}/customers`)
+                      .where('branchId', '==', norm.customer.branchId)
+                      .where('phone', '==', norm.customer.phone)
+                      .limit(1)
+                  ),
+              custExtLockRef ? tx.get(custExtLockRef) : Promise.resolve(null),
+              memExtLockRef ? tx.get(memExtLockRef) : Promise.resolve(null),
+            ]);
 
           if (!planSnap.exists || planSnap.get('status') === 'archived') {
             return {
@@ -1759,7 +2186,43 @@ export class ImportRepository {
             };
           }
 
-          if (!dupCustSnap.empty) {
+          if (custExtLockSnap && custExtLockSnap.exists) {
+            return {
+              sourceLineNumber: params.row.sourceLineNumber,
+              originalValues: params.row.originalValues,
+              outcome: 'failed',
+              rowFingerprint: fingerprint,
+              createdIds: {},
+              errors: [
+                {
+                  field: 'externalId',
+                  code: 'DUPLICATE_BUSINESS_RECORD',
+                  message: `Customer externalId "${norm.customer.externalId}" already exists in branch "${norm.customer.branchName}". Neither customer nor membership was modified.`,
+                },
+              ],
+              warnings: [],
+            };
+          }
+
+          if (memExtLockSnap && memExtLockSnap.exists) {
+            return {
+              sourceLineNumber: params.row.sourceLineNumber,
+              originalValues: params.row.originalValues,
+              outcome: 'failed',
+              rowFingerprint: fingerprint,
+              createdIds: {},
+              errors: [
+                {
+                  field: 'membershipExternalId',
+                  code: 'DUPLICATE_BUSINESS_RECORD',
+                  message: `Membership externalId "${norm.membershipExternalId}" already exists. Neither customer nor membership was modified.`,
+                },
+              ],
+              warnings: [],
+            };
+          }
+
+          if (dupCustSnap && !dupCustSnap.empty) {
             return {
               sourceLineNumber: params.row.sourceLineNumber,
               originalValues: params.row.originalValues,
@@ -1780,6 +2243,15 @@ export class ImportRepository {
           const customerId = randomUUID();
           const membershipId = randomUUID();
           const eventId = randomUUID();
+          const createdAtTs = timestampOrFallback(norm.customer.createdAt, now);
+          const updatedAtTs = timestampOrFallback(
+            norm.customer.updatedAt,
+            createdAtTs
+          );
+          const archivedAtTs =
+            norm.customer.status === 'archived'
+              ? timestampOrFallback(norm.customer.archivedAt, updatedAtTs)
+              : null;
           const planData = planSnap.data() as Record<string, unknown>;
           const planSnapshot = {
             planId: norm.planId,
@@ -1792,7 +2264,7 @@ export class ImportRepository {
             features: Array.isArray(planData.features)
               ? (planData.features as string[])
               : [],
-            capturedAt: now.toDate().toISOString(),
+            capturedAt: createdAtTs.toDate().toISOString(),
           };
           const today = todayInTimeZone(norm.branchTimeZone);
           const storedStatus =
@@ -1808,15 +2280,20 @@ export class ImportRepository {
               phone: norm.customer.phone,
               email: norm.customer.email,
               photoAssetPath: null,
-              photoCrop: DEFAULT_PHOTO_CROP,
-              dateJoined: norm.customer.dateJoined,
+              photoCrop: norm.customer.photoCrop ?? DEFAULT_PHOTO_CROP,
+              legacyHasImage: norm.customer.legacyHasImage,
+              dateJoined: norm.customer.dateJoined ?? '',
+              dateJoinedMissingInLegacy: !norm.customer.dateJoined,
               notes: norm.customer.notes,
               status: norm.customer.status,
-              archivedAt: norm.customer.status === 'archived' ? now : null,
+              archivedAt: archivedAtTs,
               archivedByUid:
                 norm.customer.status === 'archived' ? params.actorUid : null,
               linkedUserUid: null,
               linkedAt: null,
+              sourceSystem: params.sourceSystem,
+              externalId: norm.customer.externalId,
+              legacyCustomerId: norm.customer.externalId,
               communicationPreferences: {
                 whatsappOptIn: true,
                 whatsappOptOutAt: null,
@@ -1826,8 +2303,8 @@ export class ImportRepository {
               importJobId: params.jobId,
               createdByUid: params.actorUid,
               updatedByUid: params.actorUid,
-              createdAt: now,
-              updatedAt: now,
+              createdAt: createdAtTs,
+              updatedAt: updatedAtTs,
             }
           );
 
@@ -1851,7 +2328,7 @@ export class ImportRepository {
                 fitnessGoal: null,
                 importJobId: params.jobId,
                 updatedByUid: params.actorUid,
-                updatedAt: now,
+                updatedAt: updatedAtTs,
               }
             );
           }
@@ -1870,50 +2347,86 @@ export class ImportRepository {
               customerArchived: norm.customer.status === 'archived',
               startDate: norm.startDate,
               startDateMissingInImport: norm.startDateMissingInImport,
+              startDateMissingInLegacy: norm.startDateMissingInImport,
               endDate: norm.endDate,
               renewalCount: 0,
               eventCount: 1,
               origin: 'historical_imported',
               activationBasis: 'zero_payment_authorized',
               notes: norm.membershipNotes,
+              sourceSystem: params.sourceSystem,
+              externalId: norm.membershipExternalId,
               importJobId: params.jobId,
               canceledAt: null,
               canceledByUid: null,
               cancelReason: null,
               createdByUid: params.actorUid,
               updatedByUid: params.actorUid,
-              createdAt: now,
-              updatedAt: now,
+              createdAt: createdAtTs,
+              updatedAt: updatedAtTs,
             }
           );
+
+          const eventPayload = {
+            eventId,
+            membershipId,
+            tenantId: params.tenantId,
+            customerId,
+            branchId: norm.customer.branchId,
+            sequence: 1,
+            kind: 'enrolled' as const,
+            origin: 'historical_imported' as const,
+            planSnapshot,
+            periodStart: norm.startDate || null,
+            periodEnd: norm.endDate,
+            effectiveDate: norm.startDate || norm.endDate,
+            previousEndDate: null,
+            reason:
+              norm.membershipNotes ??
+              'Imported via combined customer and membership register',
+            actorUid: params.actorUid,
+            sourceSystem: params.sourceSystem,
+            importJobId: params.jobId,
+            createdAt: createdAtTs,
+          };
 
           tx.create(
             db.doc(
               `tenants/${params.tenantId}/gymMemberships/${membershipId}/events/${eventId}`
             ),
-            {
-              eventId,
-              membershipId,
-              tenantId: params.tenantId,
-              customerId,
-              branchId: norm.customer.branchId,
-              sequence: 1,
-              kind: 'enrolled',
-              origin: 'historical_imported',
-              planSnapshot,
-              periodStart: norm.startDate || null,
-              periodEnd: norm.endDate,
-              previousEndDate: null,
-              reason:
-                norm.membershipNotes ??
-                'Imported via combined customer and membership register',
-              actorUid: params.actorUid,
-              importJobId: params.jobId,
-              createdAt: now,
-            }
+            eventPayload
+          );
+          tx.create(
+            db.doc(
+              `tenants/${params.tenantId}/gymMembershipHistory/${eventId}`
+            ),
+            eventPayload
           );
 
-          const createdIds = { customerId, membershipId };
+          if (custExtLockRef && norm.customer.externalId) {
+            tx.create(custExtLockRef, {
+              entityType: 'customer',
+              branchId: norm.customer.branchId,
+              sourceSystem: params.sourceSystem,
+              externalId: norm.customer.externalId,
+              targetId: customerId,
+              jobId: params.jobId,
+              createdAt: now,
+            });
+          }
+          if (memExtLockRef && norm.membershipExternalId) {
+            tx.create(memExtLockRef, {
+              entityType: 'gym_membership',
+              branchId: norm.customer.branchId,
+              sourceSystem: params.sourceSystem,
+              externalId: norm.membershipExternalId,
+              targetId: membershipId,
+              jobId: params.jobId,
+              createdAt: now,
+            });
+          }
+
+          const createdIds = { customerId, membershipId, eventId };
           tx.create(lockRef, {
             fingerprint,
             importType: params.importType,

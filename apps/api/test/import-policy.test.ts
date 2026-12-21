@@ -7,9 +7,11 @@ import {
   parseCsvWithLineNumbers,
   parseExplicitDate,
   parseMajorAmountToMinor,
+  resolveCustomerReference,
   validateBranchImportRow,
   validateColumnMapping,
   validateCustomerImportRow,
+  validateHistoricalPaymentImportRow,
 } from '../src/business/imports/import-policy';
 
 test('parseCsvWithLineNumbers preserves exact 1-based line numbers across quoted multiline fields', () => {
@@ -191,4 +193,144 @@ test('computeImportRowFingerprint is deterministic and distinguishes identical r
 
   assert.equal(first, replay);
   assert.notEqual(first, modified);
+});
+
+test('resolveCustomerReference disambiguates shared phone numbers via customerExternalId and rejects ambiguous phone-only lookups', () => {
+  const customers = [
+    {
+      customerId: 'cust-1',
+      branchId: 'br-1',
+      fullName: 'Parent Member',
+      phone: '+919876543210',
+      email: null,
+      status: 'active' as const,
+      externalId: 'leg-cust-1',
+    },
+    {
+      customerId: 'cust-2',
+      branchId: 'br-1',
+      fullName: 'Dependent Member',
+      phone: '+919876543210',
+      email: null,
+      status: 'active' as const,
+      externalId: 'leg-cust-2',
+    },
+  ];
+
+  const byExternal = resolveCustomerReference({
+    branchId: 'br-1',
+    rawExternalId: 'leg-cust-2',
+    rawPhone: '+919876543210',
+    rawEmail: '',
+    defaultCountryCode: '+91',
+    customers,
+  });
+  assert.equal(byExternal.errors.length, 0);
+  assert.equal(byExternal.customer?.customerId, 'cust-2');
+
+  const ambiguous = resolveCustomerReference({
+    branchId: 'br-1',
+    rawExternalId: '',
+    rawPhone: '+919876543210',
+    rawEmail: '',
+    defaultCountryCode: '+91',
+    customers,
+  });
+  assert.equal(ambiguous.customer, null);
+  assert.ok(ambiguous.errors.some((e) => e.code === 'AMBIGUOUS_CUSTOMER'));
+});
+
+test('validateHistoricalPaymentImportRow supports explicitly unresolved historical receipts without customer linkage', () => {
+  const result = validateHistoricalPaymentImportRow({
+    fields: {
+      branchName: 'Main Branch',
+      externalId: 'leg-pay-orphan-1',
+      customerExternalId: 'deleted-cust-999',
+      resolutionStatus: 'unresolved_orphan_customer',
+      externalReference: 'TXN-ORPHAN-1',
+      amount: '2500.00',
+      amountPaid: '2500.00',
+      currency: 'INR',
+      method: 'upi',
+      paidDate: '2026-09-15',
+      paidAt: '2026-09-15T10:30:00.000Z',
+    },
+    options: {
+      dateFormat: 'YYYY-MM-DD',
+      defaultCountryCode: '+91',
+      defaultBranchName: null,
+      sourceSystem: 'fast-n-fit-legacy',
+    },
+    branches: [
+      {
+        branchId: 'br-1',
+        name: 'Main Branch',
+        code: 'main-branch',
+        currency: 'INR',
+        timezone: 'Asia/Kolkata',
+        status: 'active',
+      },
+    ],
+    customers: [],
+    plans: [],
+    authorizedBranchIds: null,
+  });
+
+  assert.equal(result.errors.length, 0);
+  assert.ok(result.normalized);
+  assert.equal(result.normalized?.customerId, null);
+  assert.equal(
+    result.normalized?.resolutionStatus,
+    'unresolved_orphan_customer'
+  );
+  assert.equal(result.normalized?.amountPaidMinor, 250000);
+  assert.ok(result.warnings.length >= 1);
+});
+
+test('validateCustomerImportRow preserves photoCrop, legacyHasImage, archival metadata, and historical timestamps', () => {
+  const result = validateCustomerImportRow({
+    fields: {
+      branchName: 'Main Branch',
+      externalId: 'leg-cust-archived',
+      fullName: 'Archived Member',
+      phone: '+919800000001',
+      status: 'archived',
+      photoCrop: '{"x":10,"y":5,"width":80,"height":90}',
+      legacyHasImage: 'true',
+      createdAt: '2025-05-01T08:00:00.000Z',
+      updatedAt: '2025-11-10T12:00:00.000Z',
+      archivedAt: '2025-11-10T12:00:00.000Z',
+    },
+    options: {
+      dateFormat: 'YYYY-MM-DD',
+      defaultCountryCode: '+91',
+      defaultBranchName: null,
+      sourceSystem: 'fast-n-fit-legacy',
+    },
+    branches: [
+      {
+        branchId: 'br-1',
+        name: 'Main Branch',
+        code: 'main-branch',
+        currency: 'INR',
+        timezone: 'Asia/Kolkata',
+        status: 'active',
+      },
+    ],
+    authorizedBranchIds: null,
+  });
+
+  assert.equal(result.errors.length, 0);
+  assert.ok(result.normalized);
+  assert.equal(result.normalized?.externalId, 'leg-cust-archived');
+  assert.equal(result.normalized?.status, 'archived');
+  assert.equal(result.normalized?.legacyHasImage, true);
+  assert.deepEqual(result.normalized?.photoCrop, {
+    x: 10,
+    y: 5,
+    width: 80,
+    height: 90,
+  });
+  assert.equal(result.normalized?.createdAt, '2025-05-01T08:00:00.000Z');
+  assert.equal(result.normalized?.archivedAt, '2025-11-10T12:00:00.000Z');
 });

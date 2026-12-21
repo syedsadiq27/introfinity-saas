@@ -1,6 +1,6 @@
 import { type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { raw } from 'express';
+import { json, raw, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { ApiExceptionFilter } from './common/http-exception.filter';
 import { requestContextMiddleware } from './common/request-context.middleware';
@@ -11,9 +11,12 @@ export async function createApp(
 ): Promise<INestApplication> {
   const app = await NestFactory.create(AppModule.forRoot(env), {
     logger: ['error', 'warn'],
+    bodyParser: false,
   });
 
   app.setGlobalPrefix('v1');
+  app.use(json({ limit: '5mb' }));
+  app.use(urlencoded({ extended: true, limit: '5mb' }));
   app.use(
     raw({
       type: ['image/jpeg', 'image/png', 'image/webp'],

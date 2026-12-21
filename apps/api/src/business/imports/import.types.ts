@@ -66,6 +66,7 @@ export type ImportOptions = {
   dateFormat: ImportDateFormat;
   defaultCountryCode?: string | null;
   defaultBranchName?: string | null;
+  sourceSystem?: string | null;
 };
 
 export type ImportColumnMapping = {
@@ -167,6 +168,16 @@ export type PlatformTenantBranchOption = {
   status: 'active' | 'archived';
 };
 
+export type HistoricalReceiptResolutionStatus =
+  'linked' | 'unresolved_orphan_customer' | 'unresolved_quarantined_customer';
+
+export type NormalizedPhotoCrop = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
 export type NormalizedBranchRow = {
   name: string;
   code: string;
@@ -176,6 +187,9 @@ export type NormalizedBranchRow = {
   timezone: string;
   currency: string;
   locale: string;
+  externalId: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 };
 
 export type NormalizedCustomerRow = {
@@ -187,6 +201,12 @@ export type NormalizedCustomerRow = {
   dateJoined: string | null;
   notes: string | null;
   status: 'active' | 'archived';
+  externalId: string | null;
+  photoCrop: NormalizedPhotoCrop | null;
+  legacyHasImage: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+  archivedAt: string | null;
 };
 
 export type NormalizedHistoricalPaymentRow = {
@@ -195,16 +215,24 @@ export type NormalizedHistoricalPaymentRow = {
   currency: string;
   customerPhone: string | null;
   customerEmail: string | null;
-  customerId: string;
+  customerExternalId: string | null;
+  customerId: string | null;
+  resolutionStatus: HistoricalReceiptResolutionStatus;
+  externalId: string | null;
   externalReference: string;
   amountMinor: number;
   amountPaidMinor: number;
   method: 'cash' | 'upi' | 'card' | 'bank_transfer' | 'other';
   paidDate: string;
+  paidAt: string | null;
   periodStart: string | null;
   periodEnd: string | null;
+  planId: string | null;
+  planExternalId: string | null;
   planName: string | null;
+  durationMonths: number | null;
   notes: string | null;
+  createdAt: string | null;
 };
 
 export type NormalizedOpeningBalanceRow = {
@@ -213,6 +241,7 @@ export type NormalizedOpeningBalanceRow = {
   currency: string;
   customerPhone: string | null;
   customerEmail: string | null;
+  customerExternalId: string | null;
   customerId: string;
   balanceType: 'receivable' | 'customer_credit';
   amountMinor: number;

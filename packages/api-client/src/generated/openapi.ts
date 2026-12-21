@@ -4790,6 +4790,7 @@ export interface components {
                 dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
                 defaultCountryCode?: string | null;
                 defaultBranchName?: string | null;
+                sourceSystem?: string | null;
             };
             rows: {
                 sourceLineNumber: number;
@@ -4815,6 +4816,7 @@ export interface components {
                 dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
                 defaultCountryCode?: string | null;
                 defaultBranchName?: string | null;
+                sourceSystem?: string | null;
             };
             rows: {
                 sourceLineNumber: number;
@@ -4838,6 +4840,7 @@ export interface components {
                     dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
                     defaultCountryCode?: string | null;
                     defaultBranchName?: string | null;
+                    sourceSystem?: string | null;
                 };
                 summary: {
                     totalRecords: number;
@@ -4905,6 +4908,7 @@ export interface components {
                     dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
                     defaultCountryCode?: string | null;
                     defaultBranchName?: string | null;
+                    sourceSystem?: string | null;
                 };
                 summary: {
                     totalRecords: number;
@@ -4962,6 +4966,7 @@ export interface components {
                     dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
                     defaultCountryCode?: string | null;
                     defaultBranchName?: string | null;
+                    sourceSystem?: string | null;
                 };
                 summary: {
                     totalRecords: number;
@@ -5005,6 +5010,7 @@ export interface components {
                     dateFormat: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
                     defaultCountryCode?: string | null;
                     defaultBranchName?: string | null;
+                    sourceSystem?: string | null;
                 };
                 summary: {
                     totalRecords: number;

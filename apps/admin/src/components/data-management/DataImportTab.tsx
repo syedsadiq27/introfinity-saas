@@ -34,6 +34,14 @@ import {
 } from '@saas/ui';
 import { formatMinorCurrency } from '@/lib/formatters';
 import {
+  buildBatchIdempotencyKey,
+  chunkImportRows,
+  mergeExecutionBatches,
+  mergeValidationBatches,
+  type BatchedExecutionResult,
+  type BatchedValidationResult,
+} from '@/lib/import-batching';
+import {
   autoMapHeaders,
   TENANT_IMPORT_DEFINITIONS,
   type TenantImportTypeDefinition,
@@ -44,6 +52,7 @@ import {
   buildReimportableErrorCsv,
   downloadTextFile,
   downloadXlsxTemplate,
+  IMPORT_BATCH_SIZE,
   isSystemErrorHeader,
   parseSpreadsheetFile,
   type ImportDateFormat,
@@ -77,8 +86,7 @@ export function DataImportTab({
   const availableDefinitions = React.useMemo(
     () =>
       TENANT_IMPORT_DEFINITIONS.filter(
-        (def) =>
-          !def.requiresGymProduct || enabledProducts.includes('gym')
+        (def) => !def.requiresGymProduct || enabledProducts.includes('gym')
       ),
     [enabledProducts]
   );
@@ -95,6 +103,7 @@ export function DataImportTab({
   const [defaultCountryCode, setDefaultCountryCode] = React.useState(
     initialCountryCode ?? '+971'
   );
+  const [sourceSystem, setSourceSystem] = React.useState('');
 
   const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
   const [parsed, setParsed] = React.useState<ParsedSpreadsheetResult | null>(
@@ -103,9 +112,14 @@ export function DataImportTab({
   const [mapping, setMapping] = React.useState<Record<string, string>>({});
   const [excludedColumns, setExcludedColumns] = React.useState<string[]>([]);
   const [validationResult, setValidationResult] =
-    React.useState<ValidateImportResponse | null>(null);
+    React.useState<BatchedValidationResult | null>(null);
   const [executionResult, setExecutionResult] =
-    React.useState<ExecuteImportResponse | null>(null);
+    React.useState<BatchedExecutionResult | null>(null);
+  const [batchProgress, setBatchProgress] = React.useState<{
+    phase: 'validate' | 'execute';
+    current: number;
+    total: number;
+  } | null>(null);
   const [proceedWithValidRows, setProceedWithValidRows] = React.useState(true);
   const [reason, setReason] = React.useState('');
   const [idemKey, setIdemKey] = React.useState(() => createIdempotencyKey());
@@ -120,6 +134,7 @@ export function DataImportTab({
     setExcludedColumns([]);
     setValidationResult(null);
     setExecutionResult(null);
+    setBatchProgress(null);
     setFormError(null);
     setIdemKey(createIdempotencyKey());
     if (fileInputRef.current) {
@@ -140,6 +155,7 @@ export function DataImportTab({
     setFormError(null);
     setValidationResult(null);
     setExecutionResult(null);
+    setBatchProgress(null);
     setIdemKey(createIdempotencyKey());
     const result = await parseSpreadsheetFile({
       file,
@@ -155,14 +171,12 @@ export function DataImportTab({
         isSystemErrorHeader
       );
       setMapping(autoMapped);
-      setExcludedColumns(
-        result.headers.filter((h) => isSystemErrorHeader(h))
-      );
+      setExcludedColumns(result.headers.filter((h) => isSystemErrorHeader(h)));
     }
   };
 
   const validateMutation = useMutation<
-    ValidateImportResponse,
+    BatchedValidationResult,
     ApiClientError,
     void
   >({
@@ -174,73 +188,98 @@ export function DataImportTab({
           message: 'Upload a valid CSV or XLSX file before validating.',
         });
       }
-      const payload = {
-        fileName: parsed.fileName,
-        columnMapping: {
-          headers: parsed.headers,
-          mapping,
-          excludedColumns,
-        },
-        options: {
-          dateFormat,
-          defaultCountryCode: activeDef.supportsDefaultCountryCode
-            ? defaultCountryCode.trim() || null
-            : null,
-          defaultBranchName: activeDef.supportsDefaultBranch
-            ? defaultBranchName.trim() || null
-            : null,
-        },
-        rows: parsed.rows,
-      };
 
-      if (activeDef.endpointGroup === 'gym') {
-        return unwrapApiResponse(
-          await apiClient.POST(
-            '/v1/platform/tenants/{tenantId}/data/gym/imports/validate',
-            {
-              params: { path: { tenantId } },
-              body: {
-                ...payload,
-                importType: activeDef.key as
-                  | 'gym_plans'
-                  | 'gym_memberships'
-                  | 'gym_customer_membership_register',
-              },
-            }
-          )
-        );
+      const chunks = chunkImportRows(parsed.rows, IMPORT_BATCH_SIZE);
+      const responses: ValidateImportResponse[] = [];
+      const trimmedSourceSystem = sourceSystem.trim() || null;
+
+      for (let i = 0; i < chunks.length; i += 1) {
+        setBatchProgress({
+          phase: 'validate',
+          current: i + 1,
+          total: chunks.length,
+        });
+        const batchRows = chunks[i]!;
+        const batchFileName =
+          chunks.length > 1
+            ? `${parsed.fileName} [batch ${i + 1}/${chunks.length}]`
+            : parsed.fileName;
+
+        const payload = {
+          fileName: batchFileName,
+          columnMapping: {
+            headers: parsed.headers,
+            mapping,
+            excludedColumns,
+          },
+          options: {
+            dateFormat,
+            defaultCountryCode: activeDef.supportsDefaultCountryCode
+              ? defaultCountryCode.trim() || null
+              : null,
+            defaultBranchName: activeDef.supportsDefaultBranch
+              ? defaultBranchName.trim() || null
+              : null,
+            sourceSystem: trimmedSourceSystem,
+          },
+          rows: batchRows,
+        };
+
+        if (activeDef.endpointGroup === 'gym') {
+          const batchRes = unwrapApiResponse(
+            await apiClient.POST(
+              '/v1/platform/tenants/{tenantId}/data/gym/imports/validate',
+              {
+                params: { path: { tenantId } },
+                body: {
+                  ...payload,
+                  importType: activeDef.key as
+                    | 'gym_plans'
+                    | 'gym_memberships'
+                    | 'gym_customer_membership_register',
+                },
+              }
+            )
+          );
+          responses.push(batchRes);
+        } else {
+          const batchRes = unwrapApiResponse(
+            await apiClient.POST(
+              '/v1/platform/tenants/{tenantId}/data/imports/validate',
+              {
+                params: { path: { tenantId } },
+                body: {
+                  ...payload,
+                  importType: activeDef.key as
+                    | 'branches'
+                    | 'customers'
+                    | 'historical_payments'
+                    | 'opening_balances',
+                },
+              }
+            )
+          );
+          responses.push(batchRes);
+        }
       }
 
-      return unwrapApiResponse(
-        await apiClient.POST(
-          '/v1/platform/tenants/{tenantId}/data/imports/validate',
-          {
-            params: { path: { tenantId } },
-            body: {
-              ...payload,
-              importType: activeDef.key as
-                | 'branches'
-                | 'customers'
-                | 'historical_payments'
-                | 'opening_balances',
-            },
-          }
-        )
-      );
+      return mergeValidationBatches(responses);
     },
     onSuccess: (data) => {
+      setBatchProgress(null);
       setValidationResult(data);
       setExecutionResult(null);
       setFormError(null);
       setIdemKey(createIdempotencyKey());
     },
     onError: (err) => {
+      setBatchProgress(null);
       setFormError(err.message);
     },
   });
 
   const executeMutation = useMutation<
-    ExecuteImportResponse,
+    BatchedExecutionResult,
     ApiClientError,
     void
   >({
@@ -261,42 +300,64 @@ export function DataImportTab({
             'Enter an offline request reference or audit reason (at least 5 characters).',
         });
       }
-      const jobId = validationResult.job.jobId;
-      if (activeDef.endpointGroup === 'gym') {
-        return unwrapApiResponse(
-          await apiClient.POST(
-            '/v1/platform/tenants/{tenantId}/data/gym/imports/{jobId}/execute',
-            {
-              params: {
-                path: { tenantId, jobId },
-                header: { 'Idempotency-Key': idemKey },
-              },
-              body: {
-                proceedWithValidRows,
-                reason: trimmedReason,
-              },
-            }
-          )
-        );
+
+      const batchJobIds = validationResult.batchJobIds;
+      const responses: ExecuteImportResponse[] = [];
+
+      for (let i = 0; i < batchJobIds.length; i += 1) {
+        setBatchProgress({
+          phase: 'execute',
+          current: i + 1,
+          total: batchJobIds.length,
+        });
+        const jobId = batchJobIds[i]!;
+        const batchIdemKey = buildBatchIdempotencyKey(idemKey, i);
+        const batchReason =
+          batchJobIds.length > 1
+            ? `${trimmedReason} (batch ${i + 1}/${batchJobIds.length})`
+            : trimmedReason;
+
+        if (activeDef.endpointGroup === 'gym') {
+          const batchRes = unwrapApiResponse(
+            await apiClient.POST(
+              '/v1/platform/tenants/{tenantId}/data/gym/imports/{jobId}/execute',
+              {
+                params: {
+                  path: { tenantId, jobId },
+                  header: { 'Idempotency-Key': batchIdemKey },
+                },
+                body: {
+                  proceedWithValidRows,
+                  reason: batchReason,
+                },
+              }
+            )
+          );
+          responses.push(batchRes);
+        } else {
+          const batchRes = unwrapApiResponse(
+            await apiClient.POST(
+              '/v1/platform/tenants/{tenantId}/data/imports/{jobId}/execute',
+              {
+                params: {
+                  path: { tenantId, jobId },
+                  header: { 'Idempotency-Key': batchIdemKey },
+                },
+                body: {
+                  proceedWithValidRows,
+                  reason: batchReason,
+                },
+              }
+            )
+          );
+          responses.push(batchRes);
+        }
       }
 
-      return unwrapApiResponse(
-        await apiClient.POST(
-          '/v1/platform/tenants/{tenantId}/data/imports/{jobId}/execute',
-          {
-            params: {
-              path: { tenantId, jobId },
-              header: { 'Idempotency-Key': idemKey },
-            },
-            body: {
-              proceedWithValidRows,
-              reason: trimmedReason,
-            },
-          }
-        )
-      );
+      return mergeExecutionBatches(responses);
     },
     onSuccess: async (data) => {
+      setBatchProgress(null);
       setExecutionResult(data);
       setFormError(null);
       await Promise.all([
@@ -315,6 +376,7 @@ export function DataImportTab({
       ]);
     },
     onError: (err) => {
+      setBatchProgress(null);
       if (handleSensitiveError(err, () => executeMutation.mutate())) {
         return;
       }
@@ -342,8 +404,7 @@ export function DataImportTab({
   };
 
   const handleDownloadFailedRows = () => {
-    const headers =
-      executionResult?.job.headers ?? validationResult?.job.headers ?? [];
+    const headers = executionResult?.headers ?? validationResult?.headers ?? [];
     const failedRows = executionResult
       ? executionResult.rows
           .filter((r) => r.outcome === 'failed')
@@ -375,6 +436,9 @@ export function DataImportTab({
     (field) => field.required && !mappedTargetFields.has(field.key)
   );
 
+  const plannedBatchCount = parsed
+    ? Math.max(1, Math.ceil(parsed.rows.length / IMPORT_BATCH_SIZE))
+    : 0;
   const failedPreviewRows =
     validationResult?.rows.filter((r) => r.status === 'failed') ?? [];
   const failedResultRows =
@@ -458,13 +522,14 @@ export function DataImportTab({
         <CardHeader>
           <CardTitle>2. Upload File &amp; Parsing Options</CardTitle>
           <CardDescription>
-            Supports CSV and XLSX files (max 5 MB, 500 records per batch).
-            Re-uploading a corrected failed-rows CSV automatically ignores
-            diagnostic columns.
+            Supports CSV and XLSX files (max 10 MB, up to 10,000 records; files
+            over {IMPORT_BATCH_SIZE} rows are automatically split into atomic{' '}
+            {IMPORT_BATCH_SIZE}-record batches while preserving exact source
+            line diagnostics).
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1.5">
               <Label htmlFor="import-date-format">Source Date Format</Label>
               <Select
@@ -523,6 +588,19 @@ export function DataImportTab({
                 />
               </div>
             ) : null}
+
+            <div className="space-y-1.5">
+              <Label htmlFor="import-source-system">
+                Source System (optional)
+              </Label>
+              <Input
+                id="import-source-system"
+                value={sourceSystem}
+                onChange={(e) => setSourceSystem(e.target.value)}
+                placeholder="e.g. fit-n-fast-legacy"
+                maxLength={80}
+              />
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-4">
@@ -542,8 +620,15 @@ export function DataImportTab({
             {parsed && !parsed.fileError ? (
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
                 <Badge tone="success">
-                  {parsed.rows.length} record{parsed.rows.length === 1 ? '' : 's'}
+                  {parsed.rows.length} record
+                  {parsed.rows.length === 1 ? '' : 's'}
                 </Badge>
+                {plannedBatchCount > 1 ? (
+                  <Badge tone="info">
+                    {plannedBatchCount} automatic batches (max{' '}
+                    {IMPORT_BATCH_SIZE}/batch)
+                  </Badge>
+                ) : null}
                 <Badge tone="neutral">{parsed.format.toUpperCase()}</Badge>
                 {parsed.sheetNames.length > 1 ? (
                   <Select
@@ -623,7 +708,11 @@ export function DataImportTab({
                         <td className="px-3.5 py-2.5">
                           <Select
                             aria-label={`Map column ${header}`}
-                            value={isExcluded ? '__exclude__' : (mapping[header] ?? '')}
+                            value={
+                              isExcluded
+                                ? '__exclude__'
+                                : (mapping[header] ?? '')
+                            }
                             onChange={(e) => {
                               const val = e.target.value;
                               if (val === '__exclude__' || val === '') {
@@ -684,8 +773,13 @@ export function DataImportTab({
               >
                 <Upload className="h-4 w-4" />
                 {validateMutation.isPending
-                  ? 'Validating...'
-                  : 'Validate Upload'}
+                  ? batchProgress?.phase === 'validate' &&
+                    batchProgress.total > 1
+                    ? `Validating batch ${batchProgress.current} of ${batchProgress.total}...`
+                    : 'Validating...'
+                  : plannedBatchCount > 1
+                    ? `Validate Upload (${plannedBatchCount} Batches)`
+                    : 'Validate Upload'}
               </Button>
             </div>
           </CardContent>
@@ -703,14 +797,36 @@ export function DataImportTab({
               <div>
                 <CardTitle>4. Validation Preview &amp; Save</CardTitle>
                 <CardDescription>
-                  Job{' '}
-                  <span className="font-mono">
-                    {validationResult.job.jobId}
-                  </span>{' '}
-                  · SHA-256{' '}
-                  <span className="font-mono">
-                    {validationResult.job.fileFingerprint.slice(0, 12)}
-                  </span>
+                  {validationResult.batchCount > 1 ? (
+                    <>
+                      {validationResult.batchCount} validated batch jobs ·{' '}
+                      <span className="font-mono">
+                        {validationResult.batchJobIds[0]}
+                      </span>{' '}
+                      …{' '}
+                      <span className="font-mono">
+                        {
+                          validationResult.batchJobIds[
+                            validationResult.batchJobIds.length - 1
+                          ]
+                        }
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      Job{' '}
+                      <span className="font-mono">
+                        {validationResult.batchJobIds[0]}
+                      </span>{' '}
+                      · SHA-256{' '}
+                      <span className="font-mono">
+                        {(validationResult.fileFingerprints[0] ?? '').slice(
+                          0,
+                          12
+                        )}
+                      </span>
+                    </>
+                  )}
                 </CardDescription>
               </div>
               {failedPreviewRows.length > 0 ? (
@@ -733,7 +849,7 @@ export function DataImportTab({
                   Total Records
                 </p>
                 <p className="mt-1 text-xl font-semibold text-[var(--ink-primary)]">
-                  {validationResult.job.summary.totalRecords}
+                  {validationResult.summary.totalRecords}
                 </p>
               </div>
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3.5">
@@ -741,7 +857,7 @@ export function DataImportTab({
                   Ready to Import
                 </p>
                 <p className="mt-1 text-xl font-semibold text-emerald-950">
-                  {validationResult.job.summary.readyCount}
+                  {validationResult.summary.readyCount}
                 </p>
               </div>
               <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-3.5">
@@ -749,7 +865,7 @@ export function DataImportTab({
                   Already Imported
                 </p>
                 <p className="mt-1 text-xl font-semibold text-sky-950">
-                  {validationResult.job.summary.alreadyImportedCount}
+                  {validationResult.summary.alreadyImportedCount}
                 </p>
               </div>
               <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-3.5">
@@ -757,18 +873,18 @@ export function DataImportTab({
                   Failed Validation
                 </p>
                 <p className="mt-1 text-xl font-semibold text-rose-950">
-                  {validationResult.job.summary.failedCount}
+                  {validationResult.summary.failedCount}
                 </p>
               </div>
             </div>
 
-            {validationResult.job.financialControlTotals.length > 0 ? (
+            {validationResult.financialControlTotals.length > 0 ? (
               <div className="space-y-2">
                 <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
                   Financial Control Totals (Ready Rows)
                 </h4>
                 <div className="grid gap-3 md:grid-cols-2">
-                  {validationResult.job.financialControlTotals.map((total) => (
+                  {validationResult.financialControlTotals.map((total) => (
                     <div
                       key={total.currency}
                       className="rounded-2xl border border-slate-200 bg-white p-3.5 text-xs"
@@ -907,8 +1023,13 @@ export function DataImportTab({
                   >
                     <CheckCircle2 className="h-4 w-4" />
                     {executeMutation.isPending
-                      ? 'Saving Records...'
-                      : `Save to ${tenantName}`}
+                      ? batchProgress?.phase === 'execute' &&
+                        batchProgress.total > 1
+                        ? `Saving batch ${batchProgress.current} of ${batchProgress.total}...`
+                        : 'Saving Records...'
+                      : validationResult.batchCount > 1
+                        ? `Save to ${tenantName} (${validationResult.batchCount} Batches)`
+                        : `Save to ${tenantName}`}
                   </Button>
                 </div>
               </div>
@@ -920,7 +1041,11 @@ export function DataImportTab({
                   <div className="flex items-center gap-2">
                     <CheckCircle2 className="h-5 w-5 text-emerald-700" />
                     <span className="text-sm font-semibold text-emerald-950">
-                      Import Complete ({executionResult.job.status})
+                      Import Complete ({executionResult.status}
+                      {executionResult.batchCount > 1
+                        ? ` · ${executionResult.batchCount} batches`
+                        : ''}
+                      )
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -951,25 +1076,25 @@ export function DataImportTab({
                   <div className="rounded-xl bg-white p-3">
                     <span className="text-slate-500">Submitted</span>
                     <p className="mt-0.5 text-lg font-semibold text-slate-900">
-                      {executionResult.job.summary.totalRecords}
+                      {executionResult.summary.totalRecords}
                     </p>
                   </div>
                   <div className="rounded-xl bg-white p-3">
                     <span className="text-emerald-700">Imported</span>
                     <p className="mt-0.5 text-lg font-semibold text-emerald-900">
-                      {executionResult.job.summary.importedCount}
+                      {executionResult.summary.importedCount}
                     </p>
                   </div>
                   <div className="rounded-xl bg-white p-3">
                     <span className="text-sky-700">Previously Imported</span>
                     <p className="mt-0.5 text-lg font-semibold text-sky-900">
-                      {executionResult.job.summary.alreadyImportedCount}
+                      {executionResult.summary.alreadyImportedCount}
                     </p>
                   </div>
                   <div className="rounded-xl bg-white p-3">
                     <span className="text-rose-700">Failed</span>
                     <p className="mt-0.5 text-lg font-semibold text-rose-900">
-                      {executionResult.job.summary.failedCount}
+                      {executionResult.summary.failedCount}
                     </p>
                   </div>
                 </div>

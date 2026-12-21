@@ -3,6 +3,8 @@ import {
   normalizeImportPhone,
   normalizeLookupKey,
   parseExplicitDate,
+  parseExternalIdField,
+  parseIsoTimestampField,
   parseMajorAmountToMinor,
   resolveBranchReference,
   resolveCustomerReference,
@@ -34,6 +36,7 @@ export type GymPlanLookupItem = {
   currency: string;
   features: string[];
   status: 'active' | 'archived';
+  externalId?: string | null;
 };
 
 export type NormalizedGymPlanRow = {
@@ -46,6 +49,10 @@ export type NormalizedGymPlanRow = {
   priceMinor: number;
   currency: string;
   features: string[];
+  status: 'active' | 'archived';
+  externalId: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 };
 
 export type NormalizedGymMembershipRow = {
@@ -53,14 +60,20 @@ export type NormalizedGymMembershipRow = {
   branchName: string;
   branchTimeZone: string;
   customerId: string;
+  customerExternalId: string | null;
   customerPhone: string | null;
   customerEmail: string | null;
   planId: string;
+  planExternalId: string | null;
   planName: string;
   startDate: string;
   startDateMissingInImport: boolean;
   endDate: string;
+  renewalCount: number;
   notes: string | null;
+  externalId: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 };
 
 export type NormalizedGymCombinedRegisterRow = {
@@ -70,11 +83,15 @@ export type NormalizedGymCombinedRegisterRow = {
   emergencyContactPhone: string | null;
   branchTimeZone: string;
   planId: string;
+  planExternalId: string | null;
   planName: string;
   startDate: string;
   startDateMissingInImport: boolean;
   endDate: string;
   membershipNotes: string | null;
+  membershipExternalId: string | null;
+  membershipCreatedAt: string | null;
+  membershipUpdatedAt: string | null;
 };
 
 export const GYM_IMPORT_FIELD_SPECS: Record<
@@ -86,6 +103,7 @@ export const GYM_IMPORT_FIELD_SPECS: Record<
 > = {
   gym_plans: {
     allowedFields: [
+      'externalId',
       'branchName',
       'name',
       'category',
@@ -94,23 +112,33 @@ export const GYM_IMPORT_FIELD_SPECS: Record<
       'price',
       'currency',
       'features',
+      'status',
+      'createdAt',
+      'updatedAt',
     ],
     requiredFields: ['name', 'durationMonths', 'price'],
   },
   gym_memberships: {
     allowedFields: [
+      'externalId',
       'branchName',
+      'customerExternalId',
       'customerPhone',
       'customerEmail',
+      'planExternalId',
       'planName',
       'startDate',
       'endDate',
+      'renewalCount',
       'notes',
+      'createdAt',
+      'updatedAt',
     ],
-    requiredFields: ['planName', 'endDate'],
+    requiredFields: ['endDate'],
   },
   gym_customer_membership_register: {
     allowedFields: [
+      'externalId',
       'branchName',
       'fullName',
       'phone',
@@ -118,32 +146,103 @@ export const GYM_IMPORT_FIELD_SPECS: Record<
       'dateJoined',
       'notes',
       'status',
+      'photoCrop',
+      'legacyHasImage',
+      'createdAt',
+      'updatedAt',
+      'archivedAt',
       'memberCode',
       'emergencyContactName',
       'emergencyContactPhone',
+      'planExternalId',
       'planName',
       'startDate',
       'endDate',
       'membershipNotes',
+      'membershipExternalId',
     ],
-    requiredFields: ['fullName', 'phone', 'planName', 'endDate'],
+    requiredFields: ['fullName', 'phone', 'endDate'],
   },
 };
 
 export function resolveGymPlanReference(params: {
+  rawPlanExternalId?: string;
   rawPlanName: string;
   branchId: string;
   branchCurrency: string;
   plans: ReadonlyArray<GymPlanLookupItem>;
 }): { plan: GymPlanLookupItem | null; error: ImportFieldError | null } {
+  const extRes = parseExternalIdField(
+    params.rawPlanExternalId,
+    'planExternalId'
+  );
+  if (extRes.error) {
+    return { plan: null, error: extRes.error };
+  }
+  const externalCandidate = extRes.value;
   const candidate = params.rawPlanName.trim();
+
+  if (externalCandidate) {
+    const extMatches = params.plans.filter(
+      (plan) => plan.externalId === externalCandidate
+    );
+    if (extMatches.length === 0) {
+      return {
+        plan: null,
+        error: {
+          field: 'planExternalId',
+          code: 'PLAN_NOT_FOUND',
+          message: `Membership plan with planExternalId "${externalCandidate}" was not found.`,
+        },
+      };
+    }
+    const eligible = extMatches.filter(
+      (plan) =>
+        plan.status === 'active' &&
+        (plan.branchId === null || plan.branchId === params.branchId)
+    );
+    if (eligible.length === 0) {
+      const hasBranchArchived = extMatches.some(
+        (plan) =>
+          plan.status === 'archived' &&
+          (plan.branchId === null || plan.branchId === params.branchId)
+      );
+      return {
+        plan: null,
+        error: hasBranchArchived
+          ? {
+              field: 'planExternalId',
+              code: 'PLAN_ARCHIVED',
+              message: `Membership plan "${externalCandidate}" is archived and cannot be assigned.`,
+            }
+          : {
+              field: 'planExternalId',
+              code: 'PLAN_BRANCH_MISMATCH',
+              message: `Membership plan "${externalCandidate}" belongs to a different branch than the customer.`,
+            },
+      };
+    }
+    const chosen = eligible[0]!;
+    if (chosen.currency !== params.branchCurrency) {
+      return {
+        plan: null,
+        error: {
+          field: 'planExternalId',
+          code: 'PLAN_CURRENCY_MISMATCH',
+          message: `Plan "${chosen.name}" currency (${chosen.currency}) does not match branch currency (${params.branchCurrency}).`,
+        },
+      };
+    }
+    return { plan: chosen, error: null };
+  }
+
   if (!candidate) {
     return {
       plan: null,
       error: {
         field: 'planName',
         code: 'REQUIRED_FIELD_MISSING',
-        message: 'Membership plan name is required.',
+        message: 'Membership plan name or planExternalId is required.',
       },
     };
   }
@@ -354,6 +453,38 @@ export function validateGymPlanImportRow(params: {
         .filter((item) => item.length > 0)
     : [];
 
+  const rawStatus =
+    (params.fields.status ?? '').trim().toLowerCase() || 'active';
+  let status: 'active' | 'archived' = 'active';
+  if (rawStatus !== 'active' && rawStatus !== 'archived') {
+    errors.push({
+      field: 'status',
+      code: 'INVALID_STATUS',
+      message: `Status "${params.fields.status}" must be "active" or "archived".`,
+    });
+  } else {
+    status = rawStatus;
+  }
+
+  const extRes = parseExternalIdField(params.fields.externalId, 'externalId');
+  if (extRes.error) {
+    errors.push(extRes.error);
+  }
+  const createdRes = parseIsoTimestampField(
+    params.fields.createdAt,
+    'createdAt'
+  );
+  if (createdRes.error) {
+    errors.push(createdRes.error);
+  }
+  const updatedRes = parseIsoTimestampField(
+    params.fields.updatedAt,
+    'updatedAt'
+  );
+  if (updatedRes.error) {
+    errors.push(updatedRes.error);
+  }
+
   if (errors.length > 0 || durationMonths === null || priceMinor === null) {
     return { normalized: null, errors };
   }
@@ -369,6 +500,10 @@ export function validateGymPlanImportRow(params: {
       priceMinor,
       currency,
       features,
+      status,
+      externalId: extRes.value,
+      createdAt: createdRes.value,
+      updatedAt: updatedRes.value,
     },
     errors: [],
   };
@@ -400,6 +535,7 @@ export function validateGymMembershipImportRow(params: {
   }
 
   let resolvedCustomer: CustomerLookupItem | null = null;
+  let customerExternalId: string | null = null;
   let customerPhone: string | null = null;
   let customerEmail: string | null = null;
   let resolvedPlan: GymPlanLookupItem | null = null;
@@ -407,17 +543,20 @@ export function validateGymMembershipImportRow(params: {
   if (branchRes.branch) {
     const custRes = resolveCustomerReference({
       branchId: branchRes.branch.branchId,
+      rawExternalId: params.fields.customerExternalId ?? '',
       rawPhone: params.fields.customerPhone ?? '',
       rawEmail: params.fields.customerEmail ?? '',
       defaultCountryCode: params.options.defaultCountryCode,
       customers: params.customers,
     });
     resolvedCustomer = custRes.customer;
+    customerExternalId = custRes.normalizedExternalId;
     customerPhone = custRes.normalizedPhone;
     customerEmail = custRes.normalizedEmail;
     errors.push(...custRes.errors);
 
     const planRes = resolveGymPlanReference({
+      rawPlanExternalId: params.fields.planExternalId ?? '',
       rawPlanName: params.fields.planName ?? '',
       branchId: branchRes.branch.branchId,
       branchCurrency: branchRes.branch.currency,
@@ -427,11 +566,14 @@ export function validateGymMembershipImportRow(params: {
     if (planRes.error) {
       errors.push(planRes.error);
     }
-  } else if (!(params.fields.planName ?? '').trim()) {
+  } else if (
+    !(params.fields.planName ?? '').trim() &&
+    !(params.fields.planExternalId ?? '').trim()
+  ) {
     errors.push({
       field: 'planName',
       code: 'REQUIRED_FIELD_MISSING',
-      message: 'Membership plan name is required.',
+      message: 'Membership plan name or planExternalId is required.',
     });
   }
 
@@ -485,6 +627,39 @@ export function validateGymMembershipImportRow(params: {
     });
   }
 
+  let renewalCount = 0;
+  const rawRenewalCount = (params.fields.renewalCount ?? '').trim();
+  if (rawRenewalCount) {
+    if (!/^\d+$/.test(rawRenewalCount)) {
+      errors.push({
+        field: 'renewalCount',
+        code: 'INVALID_VALUE',
+        message: 'renewalCount must be a non-negative integer.',
+      });
+    } else {
+      renewalCount = Number(rawRenewalCount);
+    }
+  }
+
+  const extRes = parseExternalIdField(params.fields.externalId, 'externalId');
+  if (extRes.error) {
+    errors.push(extRes.error);
+  }
+  const createdRes = parseIsoTimestampField(
+    params.fields.createdAt,
+    'createdAt'
+  );
+  if (createdRes.error) {
+    errors.push(createdRes.error);
+  }
+  const updatedRes = parseIsoTimestampField(
+    params.fields.updatedAt,
+    'updatedAt'
+  );
+  if (updatedRes.error) {
+    errors.push(updatedRes.error);
+  }
+
   if (
     errors.length > 0 ||
     !branchRes.branch ||
@@ -501,14 +676,20 @@ export function validateGymMembershipImportRow(params: {
       branchName: branchRes.branch.name,
       branchTimeZone: branchRes.branch.timezone,
       customerId: resolvedCustomer.customerId,
+      customerExternalId,
       customerPhone,
       customerEmail,
       planId: resolvedPlan.planId,
+      planExternalId: resolvedPlan.externalId ?? null,
       planName: resolvedPlan.name,
       startDate,
       startDateMissingInImport,
       endDate,
+      renewalCount,
       notes: (params.fields.notes ?? '').trim() || null,
+      externalId: extRes.value,
+      createdAt: createdRes.value,
+      updatedAt: updatedRes.value,
     },
     errors: [],
     warnings,
@@ -545,6 +726,7 @@ export function validateGymCombinedRegisterRow(params: {
   let resolvedPlan: GymPlanLookupItem | null = null;
   if (branchRes.branch) {
     const planRes = resolveGymPlanReference({
+      rawPlanExternalId: params.fields.planExternalId ?? '',
       rawPlanName: params.fields.planName ?? '',
       branchId: branchRes.branch.branchId,
       branchCurrency: branchRes.branch.currency,
@@ -554,11 +736,14 @@ export function validateGymCombinedRegisterRow(params: {
     if (planRes.error) {
       errors.push(planRes.error);
     }
-  } else if (!(params.fields.planName ?? '').trim()) {
+  } else if (
+    !(params.fields.planName ?? '').trim() &&
+    !(params.fields.planExternalId ?? '').trim()
+  ) {
     errors.push({
       field: 'planName',
       code: 'REQUIRED_FIELD_MISSING',
-      message: 'Membership plan name is required.',
+      message: 'Membership plan name or planExternalId is required.',
     });
   }
 
@@ -632,6 +817,14 @@ export function validateGymCombinedRegisterRow(params: {
     });
   }
 
+  const memExtRes = parseExternalIdField(
+    params.fields.membershipExternalId,
+    'membershipExternalId'
+  );
+  if (memExtRes.error) {
+    errors.push(memExtRes.error);
+  }
+
   if (
     errors.length > 0 ||
     !custValidation.normalized ||
@@ -651,11 +844,15 @@ export function validateGymCombinedRegisterRow(params: {
       emergencyContactPhone,
       branchTimeZone: branchRes.branch.timezone,
       planId: resolvedPlan.planId,
+      planExternalId: resolvedPlan.externalId ?? null,
       planName: resolvedPlan.name,
       startDate,
       startDateMissingInImport,
       endDate,
       membershipNotes: (params.fields.membershipNotes ?? '').trim() || null,
+      membershipExternalId: memExtRes.value,
+      membershipCreatedAt: custValidation.normalized.createdAt,
+      membershipUpdatedAt: custValidation.normalized.updatedAt,
     },
     errors: [],
     warnings,

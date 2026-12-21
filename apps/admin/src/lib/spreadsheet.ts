@@ -18,8 +18,10 @@ export type ParsedSpreadsheetResult = {
   fileError: string | null;
 };
 
-export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024;
-export const MAX_IMPORT_ROWS = 500;
+export const MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024;
+export const IMPORT_BATCH_SIZE = 500;
+export const MAX_IMPORT_ROWS = IMPORT_BATCH_SIZE;
+export const MAX_IMPORT_TOTAL_ROWS = 10_000;
 export const MAX_IMPORT_COLUMNS = 50;
 export const MAX_IMPORT_CELL_LENGTH = 2000;
 
@@ -201,7 +203,7 @@ export function parseCsvWithSourceLines(
   }
 
   const dataRecords = records.slice(1);
-  if (dataRecords.length > MAX_IMPORT_ROWS) {
+  if (dataRecords.length > MAX_IMPORT_TOTAL_ROWS) {
     return {
       fileName,
       format: 'csv',
@@ -209,7 +211,7 @@ export function parseCsvWithSourceLines(
       selectedSheet: null,
       headers: [],
       rows: [],
-      fileError: `File has ${dataRecords.length} records, exceeding the ${MAX_IMPORT_ROWS}-record batch limit.`,
+      fileError: `File has ${dataRecords.length} records, exceeding the ${MAX_IMPORT_TOTAL_ROWS}-record upload limit.`,
     };
   }
 
@@ -299,7 +301,7 @@ export async function parseSpreadsheetFile(params: {
       selectedSheet: null,
       headers: [],
       rows: [],
-      fileError: 'File exceeds the 5 MB upload limit.',
+      fileError: 'File exceeds the 10 MB upload limit.',
     };
   }
 
@@ -385,7 +387,7 @@ export async function parseSpreadsheetFile(params: {
       }
 
       const dataRows = nonEmptyRows.slice(1);
-      if (dataRows.length > MAX_IMPORT_ROWS) {
+      if (dataRows.length > MAX_IMPORT_TOTAL_ROWS) {
         return {
           fileName: params.file.name,
           format: 'xlsx',
@@ -393,7 +395,7 @@ export async function parseSpreadsheetFile(params: {
           selectedSheet,
           headers: [],
           rows: [],
-          fileError: `Worksheet has ${dataRows.length} records, exceeding the ${MAX_IMPORT_ROWS}-record batch limit.`,
+          fileError: `Worksheet has ${dataRows.length} records, exceeding the ${MAX_IMPORT_TOTAL_ROWS}-record upload limit.`,
         };
       }
 
