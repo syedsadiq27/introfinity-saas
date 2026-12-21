@@ -5,7 +5,14 @@ import {
   Plus_Jakarta_Sans,
   Space_Grotesk,
 } from 'next/font/google';
+import {
+  readPublicRuntimeConfigFromEnv,
+  RUNTIME_CONFIG_SCRIPT_ID,
+  serializeRuntimeConfigJson,
+} from '@saas/ui/runtime-config';
 import './globals.css';
+
+export const dynamic = 'force-dynamic';
 
 const plusJakarta = Plus_Jakarta_Sans({
   variable: '--font-sans',
@@ -46,12 +53,21 @@ export default function WebsiteRootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const runtimeConfigJson = serializeRuntimeConfigJson(
+    readPublicRuntimeConfigFromEnv()
+  );
+
   return (
     <html
       lang="en"
       className={`${plusJakarta.variable} ${spaceGrotesk.variable} ${barlowCondensed.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full bg-[#f7f5f0] font-sans text-[#111214]">
+        <script
+          id={RUNTIME_CONFIG_SCRIPT_ID}
+          type="application/json"
+          dangerouslySetInnerHTML={{ __html: runtimeConfigJson }}
+        />
         {children}
       </body>
     </html>

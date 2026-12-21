@@ -91,7 +91,31 @@ test('parseEnv prevents accidental production targeting and misconfiguration', a
         FIREBASE_PROJECT_ID: 'fast-and-fit-staging',
         FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080',
       },
-      expected: /must not set Firebase emulator/,
+      expected: /must not set Firebase or Storage emulator/,
+    },
+    {
+      name: 'staging rejects STORAGE_EMULATOR_HOST',
+      env: {
+        APP_ENV: 'staging',
+        FIREBASE_PROJECT_ID: 'fast-and-fit-staging',
+        STORAGE_MEDIA_BUCKET: 'introfinity-staging-media',
+        STORAGE_BACKUP_BUCKET: 'introfinity-staging-backups',
+        STORAGE_EMULATOR_HOST: '127.0.0.1:9199',
+      },
+      expected: /must not set Firebase or Storage emulator/,
+    },
+    {
+      name: 'rejects identical STORAGE_MEDIA_BUCKET and STORAGE_BACKUP_BUCKET',
+      env: {
+        APP_ENV: 'local',
+        FIREBASE_PROJECT_ID: 'demo-fast-and-fit',
+        FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080',
+        FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
+        STORAGE_EMULATOR_HOST: '127.0.0.1:9199',
+        STORAGE_MEDIA_BUCKET: 'shared-bucket-name',
+        STORAGE_BACKUP_BUCKET: 'shared-bucket-name',
+      },
+      expected: /must be distinct buckets/,
     },
   ];
 

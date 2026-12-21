@@ -8,7 +8,6 @@ import {
 } from 'firebase-admin/app';
 import { type Auth, getAuth } from 'firebase-admin/auth';
 import { type Firestore, getFirestore } from 'firebase-admin/firestore';
-import { type Storage, getStorage } from 'firebase-admin/storage';
 import type { AppEnv } from '../../config/env';
 
 export const APP_ENV_TOKEN = Symbol('APP_ENV_TOKEN');
@@ -20,7 +19,6 @@ export class FirebaseService implements OnApplicationShutdown {
   private readonly app: App;
   readonly firestore: Firestore;
   readonly auth: Auth;
-  readonly storage: Storage;
 
   constructor(@Inject(APP_ENV_TOKEN) private readonly env: AppEnv) {
     const appName = `api-${env.appEnv}-${env.firebaseProjectId}-${randomUUID()}`;
@@ -28,7 +26,6 @@ export class FirebaseService implements OnApplicationShutdown {
       this.app = initializeApp(
         {
           projectId: env.firebaseProjectId,
-          storageBucket: `${env.firebaseProjectId}.appspot.com`,
         },
         appName
       );
@@ -37,7 +34,6 @@ export class FirebaseService implements OnApplicationShutdown {
         {
           credential: applicationDefault(),
           projectId: env.firebaseProjectId,
-          storageBucket: `${env.firebaseProjectId}.appspot.com`,
         },
         appName
       );
@@ -45,7 +41,6 @@ export class FirebaseService implements OnApplicationShutdown {
 
     this.firestore = getFirestore(this.app);
     this.auth = getAuth(this.app);
-    this.storage = getStorage(this.app);
   }
 
   async isFirestoreReachable(

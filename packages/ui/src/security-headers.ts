@@ -4,24 +4,24 @@ export function resolveDomainTopologyFromNextEnv(
   env: Record<string, string | undefined>
 ): DomainTopology {
   const protocolRaw =
-    env.NEXT_PUBLIC_PLATFORM_PROTOCOL ?? env.PLATFORM_PROTOCOL;
+    env.PLATFORM_PROTOCOL || env.NEXT_PUBLIC_PLATFORM_PROTOCOL;
   const protocol =
     protocolRaw === 'http' || protocolRaw === 'https' ? protocolRaw : undefined;
 
   return resolveDomainTopology({
     baseDomain:
-      env.NEXT_PUBLIC_PLATFORM_BASE_DOMAIN ?? env.PLATFORM_BASE_DOMAIN,
+      env.PLATFORM_BASE_DOMAIN || env.NEXT_PUBLIC_PLATFORM_BASE_DOMAIN,
     parentDomain:
-      env.NEXT_PUBLIC_PLATFORM_PARENT_DOMAIN ?? env.PLATFORM_PARENT_DOMAIN,
+      env.PLATFORM_PARENT_DOMAIN || env.NEXT_PUBLIC_PLATFORM_PARENT_DOMAIN,
     tenantSubdomainBase:
-      env.NEXT_PUBLIC_PLATFORM_TENANT_SUBDOMAIN_BASE ??
-      env.PLATFORM_TENANT_SUBDOMAIN_BASE,
+      env.PLATFORM_TENANT_SUBDOMAIN_BASE ||
+      env.NEXT_PUBLIC_PLATFORM_TENANT_SUBDOMAIN_BASE,
     protocol,
     marketingOrigin:
-      env.NEXT_PUBLIC_WEBSITE_URL ?? env.PLATFORM_MARKETING_ORIGIN,
-    adminOrigin: env.NEXT_PUBLIC_ADMIN_URL ?? env.PLATFORM_ADMIN_ORIGIN,
-    portalOrigin: env.NEXT_PUBLIC_PORTAL_URL ?? env.PLATFORM_PORTAL_ORIGIN,
-    apiOrigin: env.NEXT_PUBLIC_API_BASE_URL ?? env.PLATFORM_API_ORIGIN,
+      env.PLATFORM_MARKETING_ORIGIN || env.NEXT_PUBLIC_WEBSITE_URL,
+    adminOrigin: env.PLATFORM_ADMIN_ORIGIN || env.NEXT_PUBLIC_ADMIN_URL,
+    portalOrigin: env.PLATFORM_PORTAL_ORIGIN || env.NEXT_PUBLIC_PORTAL_URL,
+    apiOrigin: env.PLATFORM_API_ORIGIN || env.NEXT_PUBLIC_API_BASE_URL,
   });
 }
 

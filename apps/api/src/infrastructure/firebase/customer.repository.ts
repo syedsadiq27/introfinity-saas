@@ -286,6 +286,9 @@ export class CustomerRepository {
         return true;
       },
       getItemId: (customer) => customer.customerId,
+      exactBatchSize:
+        !searchLower &&
+        (params.actorScope.type === 'tenant' || Boolean(params.branchId)),
     });
   }
 

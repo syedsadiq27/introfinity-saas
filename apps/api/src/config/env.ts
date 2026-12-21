@@ -4,6 +4,7 @@ import {
   normalizeOrigin,
   resolveDomainTopology,
 } from './domain-policy';
+import type { StorageConfig } from '../infrastructure/storage/object-storage.port';
 import type {
   CdnPurgeConfig,
   CustomDomainSecurityConfig,
@@ -16,6 +17,7 @@ import type {
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '0.0.0.0']);
 const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const GCS_BUCKET_NAME_RE = /^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/;
 
 function extractHostname(hostPort: string): string {
   const trimmed = hostPort.trim();
@@ -121,6 +123,9 @@ const rawEnvSchema = z.object({
   FIRESTORE_EMULATOR_HOST: z.string().trim().optional(),
   FIREBASE_AUTH_EMULATOR_HOST: z.string().trim().optional(),
   FIREBASE_STORAGE_EMULATOR_HOST: z.string().trim().optional(),
+  STORAGE_EMULATOR_HOST: z.string().trim().optional(),
+  STORAGE_MEDIA_BUCKET: z.string().trim().optional(),
+  STORAGE_BACKUP_BUCKET: z.string().trim().optional(),
   GOOGLE_APPLICATION_CREDENTIALS: z.string().trim().optional(),
 });
 
@@ -134,6 +139,7 @@ export type AppEnv = {
   cdnPurge: CdnPurgeConfig;
   customDomainSecurity: CustomDomainSecurityConfig;
   transactionalEmail: TransactionalEmailConfig;
+  storage: StorageConfig;
   firebaseProjectId: string;
   firestoreEmulatorHost?: string;
   firebaseAuthEmulatorHost?: string;
@@ -149,6 +155,7 @@ export function createDefaultSecurityEnv(
   | 'cdnPurge'
   | 'customDomainSecurity'
   | 'transactionalEmail'
+  | 'storage'
 > {
   const isLocalOrTest = appEnv === 'local' || appEnv === 'test';
   return {
@@ -179,6 +186,16 @@ export function createDefaultSecurityEnv(
       replyTo: null,
       apiKey: null,
       endpoint: null,
+    },
+    storage: {
+      provider: 'gcs',
+      mediaBucket: isLocalOrTest
+        ? 'demo-fast-and-fit-media'
+        : 'prod-project-media',
+      backupBucket: isLocalOrTest
+        ? 'demo-fast-and-fit-backups'
+        : 'prod-project-backups',
+      emulatorHost: isLocalOrTest ? '127.0.0.1:9199' : undefined,
     },
   };
 }
@@ -228,11 +245,16 @@ export function parseEnv(
       source.FIREBASE_AUTH_EMULATOR_HOST || undefined,
     FIREBASE_STORAGE_EMULATOR_HOST:
       source.FIREBASE_STORAGE_EMULATOR_HOST || undefined,
+    STORAGE_EMULATOR_HOST: source.STORAGE_EMULATOR_HOST || undefined,
+    STORAGE_MEDIA_BUCKET: source.STORAGE_MEDIA_BUCKET || undefined,
+    STORAGE_BACKUP_BUCKET: source.STORAGE_BACKUP_BUCKET || undefined,
     GOOGLE_APPLICATION_CREDENTIALS:
       source.GOOGLE_APPLICATION_CREDENTIALS || undefined,
   });
 
   const isLocalOrTest = parsed.APP_ENV === 'local' || parsed.APP_ENV === 'test';
+  const effectiveStorageEmulatorHost =
+    parsed.STORAGE_EMULATOR_HOST || parsed.FIREBASE_STORAGE_EMULATOR_HOST;
 
   if (isLocalOrTest) {
     if (!parsed.FIREBASE_PROJECT_ID.startsWith('demo-')) {
@@ -243,16 +265,16 @@ export function parseEnv(
     if (
       !parsed.FIRESTORE_EMULATOR_HOST ||
       !parsed.FIREBASE_AUTH_EMULATOR_HOST ||
-      !parsed.FIREBASE_STORAGE_EMULATOR_HOST
+      !effectiveStorageEmulatorHost
     ) {
       throw new Error(
-        'Local and test environments require FIRESTORE_EMULATOR_HOST, FIREBASE_AUTH_EMULATOR_HOST, and FIREBASE_STORAGE_EMULATOR_HOST.'
+        'Local and test environments require FIRESTORE_EMULATOR_HOST, FIREBASE_AUTH_EMULATOR_HOST, and STORAGE_EMULATOR_HOST (or FIREBASE_STORAGE_EMULATOR_HOST).'
       );
     }
     if (
       !isLoopbackHostPort(parsed.FIRESTORE_EMULATOR_HOST) ||
       !isLoopbackHostPort(parsed.FIREBASE_AUTH_EMULATOR_HOST) ||
-      !isLoopbackHostPort(parsed.FIREBASE_STORAGE_EMULATOR_HOST)
+      !isLoopbackHostPort(effectiveStorageEmulatorHost)
     ) {
       throw new Error(
         'Local and test emulator hosts must point to loopback host:port addresses.'
@@ -272,10 +294,11 @@ export function parseEnv(
     if (
       parsed.FIRESTORE_EMULATOR_HOST ||
       parsed.FIREBASE_AUTH_EMULATOR_HOST ||
-      parsed.FIREBASE_STORAGE_EMULATOR_HOST
+      parsed.FIREBASE_STORAGE_EMULATOR_HOST ||
+      parsed.STORAGE_EMULATOR_HOST
     ) {
       throw new Error(
-        'Staging and production environments must not set Firebase emulator host variables.'
+        'Staging and production environments must not set Firebase or Storage emulator host variables.'
       );
     }
     if (parsed.PLATFORM_PROTOCOL === 'http') {
@@ -515,6 +538,28 @@ export function parseEnv(
     endpoint,
   };
 
+  const mediaBucket =
+    parsed.STORAGE_MEDIA_BUCKET || `${parsed.FIREBASE_PROJECT_ID}-media`;
+  const backupBucket =
+    parsed.STORAGE_BACKUP_BUCKET || `${parsed.FIREBASE_PROJECT_ID}-backups`;
+  if (!GCS_BUCKET_NAME_RE.test(mediaBucket)) {
+    throw new Error(`Invalid STORAGE_MEDIA_BUCKET name: '${mediaBucket}'.`);
+  }
+  if (!GCS_BUCKET_NAME_RE.test(backupBucket)) {
+    throw new Error(`Invalid STORAGE_BACKUP_BUCKET name: '${backupBucket}'.`);
+  }
+  if (mediaBucket === backupBucket) {
+    throw new Error(
+      'STORAGE_MEDIA_BUCKET and STORAGE_BACKUP_BUCKET must be distinct buckets.'
+    );
+  }
+  const storage: StorageConfig = {
+    provider: 'gcs',
+    mediaBucket,
+    backupBucket,
+    emulatorHost: isLocalOrTest ? effectiveStorageEmulatorHost : undefined,
+  };
+
   return {
     appEnv: parsed.APP_ENV,
     port: parsed.PORT,
@@ -525,9 +570,10 @@ export function parseEnv(
     cdnPurge,
     customDomainSecurity,
     transactionalEmail,
+    storage,
     firebaseProjectId: parsed.FIREBASE_PROJECT_ID,
     firestoreEmulatorHost: parsed.FIRESTORE_EMULATOR_HOST,
     firebaseAuthEmulatorHost: parsed.FIREBASE_AUTH_EMULATOR_HOST,
-    firebaseStorageEmulatorHost: parsed.FIREBASE_STORAGE_EMULATOR_HOST,
+    firebaseStorageEmulatorHost: effectiveStorageEmulatorHost,
   };
 }

@@ -9,7 +9,9 @@
     ".": "./src/index.ts",
     "./tokens.css": "./src/tokens.css",
     "./domain-config": "./src/domain-config.ts",
-    "./security-headers": "./src/security-headers.ts"
+    "./security-headers": "./src/security-headers.ts",
+    "./origin-protection": "./src/origin-protection.ts",
+    "./runtime-config": "./src/runtime-config.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

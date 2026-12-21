@@ -4,7 +4,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { FirebaseService } from './firebase.service';
+import type { AppEnv } from '../../config/env';
+import {
+  assertTenantScopedRelativeObjectKey,
+  OBJECT_STORAGE_PORT,
+  type ObjectStoragePort,
+} from '../storage/object-storage.port';
+import { APP_ENV_TOKEN } from './firebase.service';
 
 export const ALLOWED_IMAGE_MIME_TYPES = [
   'image/jpeg',
@@ -104,24 +110,12 @@ export function validatePrivateImageUpload(params: {
   };
 }
 
-function assertTenantScopedPath(tenantId: string, objectPath: string): void {
-  const prefix = `tenants/${tenantId}/`;
-  if (
-    !objectPath.startsWith(prefix) ||
-    objectPath.includes('..') ||
-    objectPath.includes('//')
-  ) {
-    throw new BadRequestException({
-      code: 'VALIDATION_ERROR',
-      message: 'Invalid tenant-scoped private storage path',
-    });
-  }
-}
-
 @Injectable()
 export class PrivateStorageService {
   constructor(
-    @Inject(FirebaseService) private readonly firebase: FirebaseService
+    @Inject(OBJECT_STORAGE_PORT)
+    private readonly storage: ObjectStoragePort,
+    @Inject(APP_ENV_TOKEN) private readonly env: AppEnv
   ) {}
 
   async putPrivateObject(params: {
@@ -129,39 +123,41 @@ export class PrivateStorageService {
     objectPath: string;
     buffer: Buffer;
     contentType: AllowedImageMimeType;
-  }): Promise<void> {
-    assertTenantScopedPath(params.tenantId, params.objectPath);
-    const file = this.firebase.storage.bucket().file(params.objectPath);
-    await file.save(params.buffer, {
-      resumable: false,
+  }): Promise<{ sha256: string; sizeBytes: number }> {
+    assertTenantScopedRelativeObjectKey(params.tenantId, params.objectPath);
+    const meta = await this.storage.putObject({
+      bucket: this.env.storage.mediaBucket,
+      objectKey: params.objectPath,
+      buffer: params.buffer,
+      contentType: params.contentType,
+      cacheControl: 'private, no-store',
       metadata: {
-        contentType: params.contentType,
-        cacheControl: 'private, no-store',
+        tenantId: params.tenantId,
       },
     });
+    return { sha256: meta.sha256, sizeBytes: meta.sizeBytes };
   }
 
   async getPrivateObject(params: {
     tenantId: string;
     objectPath: string;
-  }): Promise<{ buffer: Buffer; contentType: string }> {
-    assertTenantScopedPath(params.tenantId, params.objectPath);
-    const file = this.firebase.storage.bucket().file(params.objectPath);
-    try {
-      const [buffer] = await file.download();
-      const contentType =
-        detectImageMimeType(buffer) ?? 'application/octet-stream';
-      return { buffer, contentType };
-    } catch (err) {
-      const code = (err as { code?: number | string })?.code;
-      if (code === 404 || code === '404') {
-        throw new NotFoundException({
-          code: 'NOT_FOUND',
-          message: 'Private media asset not found',
-        });
-      }
-      throw err;
+  }): Promise<{ buffer: Buffer; contentType: string; sha256: string }> {
+    assertTenantScopedRelativeObjectKey(params.tenantId, params.objectPath);
+    const obj = await this.storage.getObject({
+      bucket: this.env.storage.mediaBucket,
+      objectKey: params.objectPath,
+    });
+    if (!obj) {
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Private media asset not found',
+      });
     }
+    const contentType =
+      detectImageMimeType(obj.buffer) ??
+      obj.contentType ??
+      'application/octet-stream';
+    return { buffer: obj.buffer, contentType, sha256: obj.sha256 };
   }
 
   async deletePrivateObjectBestEffort(params: {
@@ -169,11 +165,11 @@ export class PrivateStorageService {
     objectPath: string;
   }): Promise<void> {
     try {
-      assertTenantScopedPath(params.tenantId, params.objectPath);
-      await this.firebase.storage
-        .bucket()
-        .file(params.objectPath)
-        .delete({ ignoreNotFound: true });
+      assertTenantScopedRelativeObjectKey(params.tenantId, params.objectPath);
+      await this.storage.deleteObject({
+        bucket: this.env.storage.mediaBucket,
+        objectKey: params.objectPath,
+      });
     } catch {
       return;
     }

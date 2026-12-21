@@ -39,6 +39,9 @@ import { TenantInquiryRepository } from './tenant-inquiry.repository';
 import { TenantRepository } from './tenant.repository';
 import { WebsiteRepository } from './website.repository';
 import { BillingPdfService } from '../pdf/billing-pdf.service';
+import { GcsObjectStorageAdapter } from '../storage/gcs-object-storage.adapter';
+import { TenantMediaBackupService } from '../storage/media-backup.service';
+import { OBJECT_STORAGE_PORT } from '../storage/object-storage.port';
 
 @Global()
 @Module({})
@@ -49,6 +52,12 @@ export class FirebaseModule {
       providers: [
         { provide: APP_ENV_TOKEN, useValue: env },
         FirebaseService,
+        GcsObjectStorageAdapter,
+        {
+          provide: OBJECT_STORAGE_PORT,
+          useExisting: GcsObjectStorageAdapter,
+        },
+        TenantMediaBackupService,
         PrivateStorageService,
         IdentityRepository,
         ImportRepository,
@@ -94,6 +103,9 @@ export class FirebaseModule {
       exports: [
         APP_ENV_TOKEN,
         FirebaseService,
+        GcsObjectStorageAdapter,
+        OBJECT_STORAGE_PORT,
+        TenantMediaBackupService,
         PrivateStorageService,
         IdentityRepository,
         ImportRepository,

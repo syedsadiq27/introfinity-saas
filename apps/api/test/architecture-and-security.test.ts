@@ -83,6 +83,12 @@ test('enforces backend module boundaries across apps/api/src', () => {
       );
     }
 
+    assert.doesNotMatch(
+      content,
+      /from\s+['"]firebase-admin\/storage['"]/,
+      `File ${rel} must not couple storage to firebase-admin/storage; use OBJECT_STORAGE_PORT (@google-cloud/storage)`
+    );
+
     if (rel.endsWith('-policy.ts') || rel.endsWith('.policy.ts')) {
       assert.doesNotMatch(
         content,

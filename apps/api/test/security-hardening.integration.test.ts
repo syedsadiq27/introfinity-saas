@@ -531,3 +531,160 @@ test('Phase 8D: origin protection rejects direct requests without edge secret wh
     await app.close();
   }
 });
+
+test('Phase 8D: website image replacement, unpublish, suspension, ETag rotation, and multi-replica cache behavior', async () => {
+  process.env.FIRESTORE_EMULATOR_HOST =
+    process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
+  process.env.FIREBASE_AUTH_EMULATOR_HOST =
+    process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
+  process.env.FIREBASE_STORAGE_EMULATOR_HOST =
+    process.env.FIREBASE_STORAGE_EMULATOR_HOST || '127.0.0.1:9199';
+
+  await seedSyntheticEmulator();
+
+  const env = parseEnv({
+    APP_ENV: 'test',
+    PORT: '3001',
+    FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID ?? 'demo-fast-and-fit',
+    FIRESTORE_EMULATOR_HOST: process.env.FIRESTORE_EMULATOR_HOST,
+    FIREBASE_AUTH_EMULATOR_HOST: process.env.FIREBASE_AUTH_EMULATOR_HOST,
+    STORAGE_EMULATOR_HOST: process.env.FIREBASE_STORAGE_EMULATOR_HOST,
+    RATE_LIMIT_ENABLED: 'false',
+  });
+
+  const replicaA = await createApp(env);
+  const replicaB = await createApp(env);
+  await Promise.all([replicaA.init(), replicaB.init()]);
+
+  try {
+    const serverA = replicaA.getHttpServer();
+    const serverB = replicaB.getHttpServer();
+    const adminToken = await signInEmulatorUser('admin@synthetic.example');
+    const ownerToken = await signInEmulatorUser('owner-a@synthetic.example');
+
+    await request(serverA)
+      .put('/v1/platform/tenants/ten-alpha/subscription')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        planCode: 'growth',
+        status: 'active',
+        enabledProducts: ['gym'],
+      });
+
+    const pngV1 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64'
+    );
+    const pngV2 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+
+    const upload1 = await request(serverA)
+      .put('/v1/tenants/ten-alpha/website/media/logo')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Content-Type', 'image/png')
+      .send(pngV1);
+    assert.equal(upload1.status, 200);
+
+    const pub1 = await request(serverA)
+      .post('/v1/tenants/ten-alpha/website/publish')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(pub1.status, 200);
+
+    const siteA1 = await request(serverA).get(
+      '/v1/public/sites/alpha-athletics'
+    );
+    const siteB1 = await request(serverB).get(
+      '/v1/public/sites/alpha-athletics'
+    );
+    assert.equal(siteA1.status, 200);
+    assert.equal(siteB1.status, 200);
+    const logoUrlV1: string = siteA1.body.site.branding.logoUrl;
+    assert.ok(logoUrlV1.includes('?v='));
+    const etagV1 = siteA1.headers.etag;
+    assert.ok(etagV1);
+
+    const mediaV1 = await request(serverA).get(logoUrlV1);
+    assert.equal(mediaV1.status, 200);
+    assert.equal(
+      mediaV1.headers['cache-control'],
+      'public, max-age=3600, s-maxage=86400, immutable'
+    );
+
+    const upload2 = await request(serverA)
+      .put('/v1/tenants/ten-alpha/website/media/logo')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Content-Type', 'image/png')
+      .send(pngV2);
+    assert.equal(upload2.status, 200);
+
+    const pub2 = await request(serverA)
+      .post('/v1/tenants/ten-alpha/website/publish')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(pub2.status, 200);
+
+    const siteA2 = await request(serverA).get(
+      '/v1/public/sites/alpha-athletics'
+    );
+    assert.equal(siteA2.status, 200);
+    const logoUrlV2: string = siteA2.body.site.branding.logoUrl;
+    assert.notEqual(logoUrlV2, logoUrlV1);
+    assert.notEqual(siteA2.headers.etag, etagV1);
+
+    const staleQueryMedia = await request(serverA).get(logoUrlV1);
+    assert.equal(staleQueryMedia.status, 200);
+    assert.equal(
+      staleQueryMedia.headers['cache-control'],
+      'public, max-age=60, s-maxage=300, must-revalidate'
+    );
+
+    const freshQueryMedia = await request(serverA).get(logoUrlV2);
+    assert.equal(freshQueryMedia.status, 200);
+    assert.equal(
+      freshQueryMedia.headers['cache-control'],
+      'public, max-age=3600, s-maxage=86400, immutable'
+    );
+
+    const unpub = await request(serverA)
+      .post('/v1/tenants/ten-alpha/website/unpublish')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(unpub.status, 200);
+
+    const afterUnpubA = await request(serverA).get(
+      '/v1/public/sites/alpha-athletics'
+    );
+    assert.equal(afterUnpubA.status, 404);
+
+    const repub = await request(serverA)
+      .post('/v1/tenants/ten-alpha/website/publish')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(repub.status, 200);
+
+    const suspendRes = await request(serverA)
+      .post('/v1/platform/tenants/ten-alpha/lifecycle')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        status: 'suspended',
+        reason: 'Phase 8D cache revocation verification',
+      });
+    assert.equal(suspendRes.status, 200);
+
+    const afterSuspendSite = await request(serverA).get(
+      '/v1/public/sites/alpha-athletics'
+    );
+    assert.equal(afterSuspendSite.status, 404);
+    const afterSuspendMedia = await request(serverA).get(logoUrlV2);
+    assert.equal(afterSuspendMedia.status, 404);
+    const afterSuspendPortal = await request(serverB)
+      .get('/v1/tenants/ten-alpha/customers')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(afterSuspendPortal.status, 403);
+    assert.equal(
+      afterSuspendPortal.headers['cache-control'],
+      'private, no-store'
+    );
+  } finally {
+    await Promise.all([replicaA.close(), replicaB.close()]);
+  }
+});

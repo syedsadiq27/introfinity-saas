@@ -519,6 +519,7 @@ export async function paginateFilteredFirestoreQuery<T>(params: {
   isAuthorized: (item: T) => boolean;
   matchesFilter?: (item: T) => boolean;
   getItemId: (item: T) => string;
+  exactBatchSize?: boolean;
 }): Promise<{ items: T[]; nextCursor: string | null }> {
   const cappedLimit = Math.min(Math.max(params.limit, 1), 100);
 
@@ -549,7 +550,9 @@ export async function paginateFilteredFirestoreQuery<T>(params: {
     lastSeenSnap = cursorSnap;
   }
 
-  const batchSize = Math.min(Math.max(cappedLimit * 2, 50), 200);
+  const batchSize = params.exactBatchSize
+    ? cappedLimit + 1
+    : Math.min(Math.max(cappedLimit * 2, 50), 200);
   const matched: T[] = [];
   while (matched.length <= cappedLimit) {
     let query = params.baseQuery.limit(batchSize);

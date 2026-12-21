@@ -617,8 +617,25 @@ test('Phase 8D path token redaction, origin protection, trusted proxy IP, CDN pu
   const workerMod = (await import(pathToFileURL(workerModulePath).href)) as {
     resolveEdgeOrigin: (
       hostname: string,
-      env: Record<string, string | undefined>
+      env: Record<string, string | undefined>,
+      pathname?: string
     ) => unknown;
+    buildEdgeCacheKey: (params: {
+      originalHost: string;
+      pathname: string;
+      search: string;
+      method: string;
+      decision: unknown;
+    }) => string | null;
+    buildEdgeFetchInit: (params: {
+      method: string;
+      headers: Headers;
+      body: BodyInit | null | undefined;
+    }) => RequestInit & { cf?: Record<string, unknown> };
+    isResponseEligibleForHostCache: (
+      status: number,
+      cacheControlHeader: string | null
+    ) => boolean;
     buildUpstreamRequestHeaders: (
       incoming: Headers,
       host: string,
@@ -654,51 +671,166 @@ test('Phase 8D path token redaction, origin protection, trusted proxy IP, CDN pu
     ).kind,
     'reserved_corporate'
   );
-  assert.deepEqual(
-    workerMod.resolveEdgeOrigin('saas.introfinity.com', edgeEnv),
-    {
-      kind: 'proxy',
-      targetOrigin: edgeEnv.WEBSITE_ORIGIN,
-      cacheablePublic: true,
-    }
+  const marketingDecision = workerMod.resolveEdgeOrigin(
+    'saas.introfinity.com',
+    edgeEnv
   );
-  assert.deepEqual(
-    workerMod.resolveEdgeOrigin('admin.introfinity.com', edgeEnv),
-    {
-      kind: 'proxy',
-      targetOrigin: edgeEnv.ADMIN_ORIGIN,
-      cacheablePublic: false,
-    }
-  );
-  assert.deepEqual(
-    workerMod.resolveEdgeOrigin('portal.introfinity.com', edgeEnv),
-    {
-      kind: 'proxy',
-      targetOrigin: edgeEnv.PORTAL_ORIGIN,
-      cacheablePublic: false,
-    }
-  );
-  assert.deepEqual(
-    workerMod.resolveEdgeOrigin('api.introfinity.com', edgeEnv),
-    {
-      kind: 'proxy',
-      targetOrigin: edgeEnv.API_ORIGIN,
-      cacheablePublic: false,
-    }
-  );
-  assert.deepEqual(
-    workerMod.resolveEdgeOrigin('fastnfit.introfinity.com', edgeEnv),
-    {
-      kind: 'proxy',
-      targetOrigin: edgeEnv.WEBSITE_ORIGIN,
-      cacheablePublic: true,
-    }
-  );
-  assert.deepEqual(workerMod.resolveEdgeOrigin('www.fitnfast.in', edgeEnv), {
+  assert.deepEqual(marketingDecision, {
     kind: 'proxy',
+    surface: 'website',
     targetOrigin: edgeEnv.WEBSITE_ORIGIN,
     cacheablePublic: true,
   });
+  const adminDecision = workerMod.resolveEdgeOrigin(
+    'admin.introfinity.com',
+    edgeEnv
+  );
+  assert.deepEqual(adminDecision, {
+    kind: 'proxy',
+    surface: 'admin',
+    targetOrigin: edgeEnv.ADMIN_ORIGIN,
+    cacheablePublic: false,
+  });
+  const portalDecision = workerMod.resolveEdgeOrigin(
+    'portal.introfinity.com',
+    edgeEnv
+  );
+  assert.deepEqual(portalDecision, {
+    kind: 'proxy',
+    surface: 'portal',
+    targetOrigin: edgeEnv.PORTAL_ORIGIN,
+    cacheablePublic: false,
+  });
+  const privateApiDecision = workerMod.resolveEdgeOrigin(
+    'api.introfinity.com',
+    edgeEnv,
+    '/v1/tenants/ten-alpha/customers'
+  );
+  assert.deepEqual(privateApiDecision, {
+    kind: 'proxy',
+    surface: 'api',
+    targetOrigin: edgeEnv.API_ORIGIN,
+    cacheablePublic: false,
+  });
+  const publicApiDecision = workerMod.resolveEdgeOrigin(
+    'api.introfinity.com',
+    edgeEnv,
+    '/v1/public/sites/fastnfit'
+  );
+  assert.deepEqual(publicApiDecision, {
+    kind: 'proxy',
+    surface: 'api',
+    targetOrigin: edgeEnv.API_ORIGIN,
+    cacheablePublic: true,
+  });
+  const tenantADecision = workerMod.resolveEdgeOrigin(
+    'fastnfit.introfinity.com',
+    edgeEnv
+  );
+  const tenantBDecision = workerMod.resolveEdgeOrigin(
+    'ironcore.introfinity.com',
+    edgeEnv
+  );
+  const customDomainDecision = workerMod.resolveEdgeOrigin(
+    'www.fitnfast.in',
+    edgeEnv
+  );
+  assert.deepEqual(tenantADecision, {
+    kind: 'proxy',
+    surface: 'website',
+    targetOrigin: edgeEnv.WEBSITE_ORIGIN,
+    cacheablePublic: true,
+  });
+  assert.deepEqual(customDomainDecision, {
+    kind: 'proxy',
+    surface: 'website',
+    targetOrigin: edgeEnv.WEBSITE_ORIGIN,
+    cacheablePublic: true,
+  });
+
+  const keyTenantA = workerMod.buildEdgeCacheKey({
+    originalHost: 'fastnfit.introfinity.com',
+    pathname: '/',
+    search: '',
+    method: 'GET',
+    decision: tenantADecision,
+  });
+  const keyTenantB = workerMod.buildEdgeCacheKey({
+    originalHost: 'ironcore.introfinity.com',
+    pathname: '/',
+    search: '',
+    method: 'GET',
+    decision: tenantBDecision,
+  });
+  const keyCustomDomain = workerMod.buildEdgeCacheKey({
+    originalHost: 'www.fitnfast.in',
+    pathname: '/',
+    search: '',
+    method: 'GET',
+    decision: customDomainDecision,
+  });
+  assert.equal(keyTenantA, 'https://fastnfit.introfinity.com/');
+  assert.equal(keyTenantB, 'https://ironcore.introfinity.com/');
+  assert.equal(keyCustomDomain, 'https://www.fitnfast.in/');
+  assert.notEqual(keyTenantA, keyTenantB);
+  assert.notEqual(keyTenantA, keyCustomDomain);
+
+  assert.equal(
+    workerMod.buildEdgeCacheKey({
+      originalHost: 'portal.introfinity.com',
+      pathname: '/t/ten-alpha',
+      search: '',
+      method: 'GET',
+      decision: portalDecision,
+    }),
+    null
+  );
+  assert.equal(
+    workerMod.buildEdgeCacheKey({
+      originalHost: 'api.introfinity.com',
+      pathname: '/v1/tenants/ten-alpha/customers',
+      search: '',
+      method: 'GET',
+      decision: privateApiDecision,
+    }),
+    null
+  );
+  assert.equal(
+    workerMod.buildEdgeCacheKey({
+      originalHost: 'fastnfit.introfinity.com',
+      pathname: '/v1/public/sites/fastnfit/inquiries',
+      search: '',
+      method: 'POST',
+      decision: tenantADecision,
+    }),
+    null
+  );
+
+  const upstreamInit = workerMod.buildEdgeFetchInit({
+    method: 'GET',
+    headers: new Headers(),
+    body: null,
+  });
+  assert.deepEqual(upstreamInit.cf, {
+    cacheEverything: false,
+    cacheTtl: 0,
+  });
+
+  assert.equal(
+    workerMod.isResponseEligibleForHostCache(
+      200,
+      'public, max-age=0, s-maxage=60, stale-while-revalidate=300'
+    ),
+    true
+  );
+  assert.equal(
+    workerMod.isResponseEligibleForHostCache(404, 'public, s-maxage=60'),
+    false
+  );
+  assert.equal(
+    workerMod.isResponseEligibleForHostCache(200, 'private, no-store'),
+    false
+  );
 
   const spoofedHeaders = new Headers({
     'x-edge-origin-secret': 'spoofed-value',

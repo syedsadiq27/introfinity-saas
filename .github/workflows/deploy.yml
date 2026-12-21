@@ -19,8 +19,13 @@ on:
           - staging
           - production-lean
           - production-scaled
-      deploy_firebase_rules:
-        description: Deploy Firestore rules, indexes, and Storage rules
+      image_tag:
+        description: Existing immutable image tag to promote (leave empty to build from current commit SHA)
+        required: false
+        default: ''
+        type: string
+      deploy_firestore_rules:
+        description: Deploy Firestore security rules and composite indexes
         required: false
         default: true
         type: boolean
@@ -39,7 +44,7 @@ jobs:
     environment: ${{ inputs.environment }}
     env:
       GCP_REGION: asia-south1
-      IMAGE_TAG: ${{ github.sha }}
+      RESOLVED_IMAGE_TAG: ${{ inputs.image_tag != '' && inputs.image_tag || github.sha }}
 
     steps:
       - uses: actions/checkout@v4
@@ -54,41 +59,31 @@ jobs:
         uses: google-github-actions/setup-gcloud@v2
 
       - name: Configure Artifact Registry Docker auth
+        if: ${{ inputs.image_tag == '' }}
         run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
 
-      - name: Build and push immutable container images
+      - name: Build and push environment-agnostic immutable container images
+        if: ${{ inputs.image_tag == '' }}
         run: |
-          REGISTRY="${GCP_REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.ARTIFACT_REGISTRY_REPO }}"
-
-          docker build -f infrastructure/docker/api.Dockerfile \
-            -t "${REGISTRY}/api:${IMAGE_TAG}" .
-          docker push "${REGISTRY}/api:${IMAGE_TAG}"
-
-          for APP in website portal admin; do
+          REGISTRY="${GCP_REGION}-docker.pkg.dev/${{ vars.ARTIFACT_REGISTRY_PROJECT_ID }}/${{ vars.ARTIFACT_REGISTRY_REPO }}"
+          for APP in api website portal admin; do
             docker build -f "infrastructure/docker/${APP}.Dockerfile" \
-              --build-arg NEXT_PUBLIC_PLATFORM_BASE_DOMAIN="${{ vars.PLATFORM_BASE_DOMAIN }}" \
-              --build-arg NEXT_PUBLIC_PLATFORM_PARENT_DOMAIN="${{ vars.PLATFORM_PARENT_DOMAIN }}" \
-              --build-arg NEXT_PUBLIC_PLATFORM_TENANT_SUBDOMAIN_BASE="${{ vars.PLATFORM_TENANT_SUBDOMAIN_BASE }}" \
-              --build-arg NEXT_PUBLIC_PLATFORM_PROTOCOL="https" \
-              --build-arg NEXT_PUBLIC_WEBSITE_URL="${{ vars.PLATFORM_MARKETING_ORIGIN }}" \
-              --build-arg NEXT_PUBLIC_ADMIN_URL="${{ vars.PLATFORM_ADMIN_ORIGIN }}" \
-              --build-arg NEXT_PUBLIC_PORTAL_URL="${{ vars.PLATFORM_PORTAL_ORIGIN }}" \
-              --build-arg NEXT_PUBLIC_API_BASE_URL="${{ vars.PLATFORM_API_ORIGIN }}" \
-              --build-arg NEXT_PUBLIC_FIREBASE_PROJECT_ID="${{ vars.GCP_PROJECT_ID }}" \
-              --build-arg NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN="${{ vars.FIREBASE_AUTH_DOMAIN }}" \
-              --build-arg NEXT_PUBLIC_FIREBASE_API_KEY="${{ vars.FIREBASE_WEB_API_KEY }}" \
-              -t "${REGISTRY}/${APP}:${IMAGE_TAG}" .
-            docker push "${REGISTRY}/${APP}:${IMAGE_TAG}"
+              -t "${REGISTRY}/${APP}:${RESOLVED_IMAGE_TAG}" .
+            docker push "${REGISTRY}/${APP}:${RESOLVED_IMAGE_TAG}"
           done
 
-      - name: Deploy Cloud Run services with configured resource caps
+      - name: Deploy Cloud Run services with runtime environment configuration and origin protection
         run: |
-          REGISTRY="${GCP_REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.ARTIFACT_REGISTRY_REPO }}"
+          REGISTRY="${GCP_REGION}-docker.pkg.dev/${{ vars.ARTIFACT_REGISTRY_PROJECT_ID }}/${{ vars.ARTIFACT_REGISTRY_REPO }}"
           PROFILE="${{ inputs.scaling_profile }}"
+
+          COMMON_PUBLIC_RUNTIME_ENV="PLATFORM_BASE_DOMAIN=${{ vars.PLATFORM_BASE_DOMAIN }},PLATFORM_PARENT_DOMAIN=${{ vars.PLATFORM_PARENT_DOMAIN }},PLATFORM_TENANT_SUBDOMAIN_BASE=${{ vars.PLATFORM_TENANT_SUBDOMAIN_BASE }},PLATFORM_PROTOCOL=https,PLATFORM_MARKETING_ORIGIN=${{ vars.PLATFORM_MARKETING_ORIGIN }},PLATFORM_ADMIN_ORIGIN=${{ vars.PLATFORM_ADMIN_ORIGIN }},PLATFORM_PORTAL_ORIGIN=${{ vars.PLATFORM_PORTAL_ORIGIN }},PLATFORM_API_ORIGIN=${{ vars.PLATFORM_API_ORIGIN }}"
+          FIREBASE_WEB_RUNTIME_ENV="FIREBASE_PROJECT_ID=${{ vars.GCP_PROJECT_ID }},FIREBASE_AUTH_DOMAIN=${{ vars.FIREBASE_AUTH_DOMAIN }},FIREBASE_WEB_API_KEY=${{ vars.FIREBASE_WEB_API_KEY }}"
 
           deploy_service() {
             SERVICE="$1"
-            EXTRA_ARGS="$2"
+            RUNTIME_SA="$2"
+            EXTRA_ARGS="$3"
             CPU=$(jq -r ".profiles[\"${PROFILE}\"].${SERVICE}.cpu" infrastructure/gcp/cloud-run/service-limits.json)
             MEM=$(jq -r ".profiles[\"${PROFILE}\"].${SERVICE}.memory" infrastructure/gcp/cloud-run/service-limits.json)
             MIN=$(jq -r ".profiles[\"${PROFILE}\"].${SERVICE}.minInstances" infrastructure/gcp/cloud-run/service-limits.json)
@@ -99,8 +94,8 @@ jobs:
             gcloud run deploy "saas-${SERVICE}" \
               --project "${{ vars.GCP_PROJECT_ID }}" \
               --region "${GCP_REGION}" \
-              --image "${REGISTRY}/${SERVICE}:${IMAGE_TAG}" \
-              --service-account "saas-${SERVICE}-runtime@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
+              --image "${REGISTRY}/${SERVICE}:${RESOLVED_IMAGE_TAG}" \
+              --service-account "${RUNTIME_SA}@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
               --cpu "${CPU}" \
               --memory "${MEM}" \
               --min-instances "${MIN}" \
@@ -113,24 +108,40 @@ jobs:
               ${EXTRA_ARGS}
           }
 
-          deploy_service api \
-            "--set-env-vars=APP_ENV=${{ inputs.environment }},FIREBASE_PROJECT_ID=${{ vars.GCP_PROJECT_ID }},PLATFORM_BASE_DOMAIN=${{ vars.PLATFORM_BASE_DOMAIN }},PLATFORM_PARENT_DOMAIN=${{ vars.PLATFORM_PARENT_DOMAIN }},PLATFORM_TENANT_SUBDOMAIN_BASE=${{ vars.PLATFORM_TENANT_SUBDOMAIN_BASE }},PLATFORM_PROTOCOL=https,PLATFORM_MARKETING_ORIGIN=${{ vars.PLATFORM_MARKETING_ORIGIN }},PLATFORM_ADMIN_ORIGIN=${{ vars.PLATFORM_ADMIN_ORIGIN }},PLATFORM_PORTAL_ORIGIN=${{ vars.PLATFORM_PORTAL_ORIGIN }},PLATFORM_API_ORIGIN=${{ vars.PLATFORM_API_ORIGIN }},TRUST_PROXY_HOPS=1,TRUST_CLOUDFLARE_CONNECTING_IP=true,CUSTOM_DOMAIN_VERIFICATION_REQUIRED=true,EMAIL_PROVIDER=${{ vars.EMAIL_PROVIDER }},EMAIL_FROM_ADDRESS=${{ vars.EMAIL_FROM_ADDRESS }},EMAIL_FROM_NAME=${{ vars.EMAIL_FROM_NAME }},EMAIL_REPLY_TO=${{ vars.EMAIL_REPLY_TO }},CDN_PURGE_PROVIDER=${{ vars.CDN_PURGE_PROVIDER }},CLOUDFLARE_ZONE_ID=${{ vars.CLOUDFLARE_ZONE_ID }} --set-secrets=EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest,EMAIL_PROVIDER_API_KEY=email-provider-api-key:latest,CLOUDFLARE_PURGE_API_TOKEN=cloudflare-purge-api-token:latest"
+          deploy_service api saas-api-runtime \
+            "--set-env-vars=APP_ENV=${{ inputs.environment }},FIREBASE_PROJECT_ID=${{ vars.GCP_PROJECT_ID }},STORAGE_MEDIA_BUCKET=${{ vars.STORAGE_MEDIA_BUCKET }},STORAGE_BACKUP_BUCKET=${{ vars.STORAGE_BACKUP_BUCKET }},${COMMON_PUBLIC_RUNTIME_ENV},TRUST_PROXY_HOPS=1,TRUST_CLOUDFLARE_CONNECTING_IP=true,CUSTOM_DOMAIN_VERIFICATION_REQUIRED=true,EMAIL_PROVIDER=${{ vars.EMAIL_PROVIDER }},EMAIL_FROM_ADDRESS=${{ vars.EMAIL_FROM_ADDRESS }},EMAIL_FROM_NAME=${{ vars.EMAIL_FROM_NAME }},EMAIL_REPLY_TO=${{ vars.EMAIL_REPLY_TO }},CDN_PURGE_PROVIDER=${{ vars.CDN_PURGE_PROVIDER }},CLOUDFLARE_ZONE_ID=${{ vars.CLOUDFLARE_ZONE_ID }} --set-secrets=EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest,EMAIL_PROVIDER_API_KEY=email-provider-api-key:latest,CLOUDFLARE_PURGE_API_TOKEN=cloudflare-purge-api-token:latest"
 
-          deploy_service website \
-            "--set-env-vars=INTERNAL_API_BASE_URL=${{ vars.PLATFORM_API_ORIGIN }} --set-secrets=EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest"
+          deploy_service website saas-web-runtime \
+            "--set-env-vars=${COMMON_PUBLIC_RUNTIME_ENV},INTERNAL_API_BASE_URL=${{ vars.PLATFORM_API_ORIGIN }} --set-secrets=EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest"
 
-          deploy_service portal ""
-          deploy_service admin ""
+          deploy_service portal saas-web-runtime \
+            "--set-env-vars=${COMMON_PUBLIC_RUNTIME_ENV},${FIREBASE_WEB_RUNTIME_ENV} --set-secrets=EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest"
 
-      - name: Deploy Firestore rules, indexes, and Storage rules
-        if: ${{ inputs.deploy_firebase_rules }}
+          deploy_service admin saas-web-runtime \
+            "--set-env-vars=${COMMON_PUBLIC_RUNTIME_ENV},${FIREBASE_WEB_RUNTIME_ENV} --set-secrets=EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest"
+
+      - name: Deploy Firestore security rules and composite indexes
+        if: ${{ inputs.deploy_firestore_rules }}
         run: |
           npx --yes firebase-tools@14 deploy \
             --config infrastructure/firebase/firebase.json \
             --project "${{ vars.GCP_PROJECT_ID }}" \
-            --only firestore:rules,firestore:indexes,storage
+            --only firestore:rules,firestore:indexes
 
-      - name: Post-deploy smoke verification
+      - name: Post-deploy smoke and origin-protection verification
         run: |
-          API_URL=$(gcloud run services describe saas-api --project "${{ vars.GCP_PROJECT_ID }}" --region "${GCP_REGION}" --format='value(status.url)')
-          curl -fsS "${API_URL}/v1/health" | grep -q '"status":"ok"'
+          for SERVICE in api website portal admin; do
+            URL=$(gcloud run services describe "saas-${SERVICE}" --project "${{ vars.GCP_PROJECT_ID }}" --region "${GCP_REGION}" --format='value(status.url)')
+            HEALTH_PATH="/api/health"
+            CHECK_PATH="/"
+            if [ "${SERVICE}" = "api" ]; then
+              HEALTH_PATH="/v1/health"
+              CHECK_PATH="/v1/ready"
+            fi
+            curl -fsS "${URL}${HEALTH_PATH}" | grep -q '"status":"ok"'
+            DIRECT_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${URL}${CHECK_PATH}")
+            if [ "${DIRECT_STATUS}" != "403" ]; then
+              echo "Expected 403 direct-origin block on ${SERVICE}${CHECK_PATH}, got ${DIRECT_STATUS}"
+              exit 1
+            fi
+          done

@@ -258,6 +258,8 @@ export class BillingPaymentRepository {
         return true;
       },
       getItemId: (item) => item.paymentId,
+      exactBatchSize:
+        params.actorScope.type === 'tenant' || Boolean(params.branchId),
     });
 
     const items = await this.hydratePaymentProjections(

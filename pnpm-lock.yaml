@@ -87,6 +87,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@google-cloud/storage':
+        specifier: ^8.4.0
+        version: 8.4.0
       '@nestjs/common':
         specifier: ^12.7.3
         version: 12.7.3(reflect-metadata@0.2.2)(rxjs@7.8.2)
@@ -3995,13 +3998,10 @@ snapshots:
   '@google-cloud/paginator@7.3.0':
     dependencies:
       extend: 3.0.2
-    optional: true
 
-  '@google-cloud/projectify@6.3.0':
-    optional: true
+  '@google-cloud/projectify@6.3.0': {}
 
-  '@google-cloud/promisify@6.3.0':
-    optional: true
+  '@google-cloud/promisify@6.3.0': {}
 
   '@google-cloud/storage@8.4.0':
     dependencies:
@@ -4021,7 +4021,6 @@ snapshots:
       teeny-request: 11.2.0
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   '@grpc/grpc-js@1.14.7':
     dependencies:
@@ -4340,8 +4339,7 @@ snapshots:
 
   '@noble/hashes@2.5.1': {}
 
-  '@nodable/entities@3.1.0':
-    optional: true
+  '@nodable/entities@3.1.0': {}
 
   '@opentelemetry/api-logs@0.223.0':
     dependencies:
@@ -4991,8 +4989,7 @@ snapshots:
     dependencies:
       color-convert: 2.0.1
 
-  anynum@1.0.1:
-    optional: true
+  anynum@1.0.1: {}
 
   append-field@1.0.0: {}
 
@@ -5020,7 +5017,6 @@ snapshots:
   async-retry@1.3.3:
     dependencies:
       retry: 0.13.1
-    optional: true
 
   async@3.2.6: {}
 
@@ -5238,7 +5234,6 @@ snapshots:
       inherits: 2.0.4
       readable-stream: 3.6.2
       stream-shift: 1.0.3
-    optional: true
 
   ecdsa-sig-formatter@1.0.11:
     dependencies:
@@ -5253,7 +5248,6 @@ snapshots:
   end-of-stream@1.4.5:
     dependencies:
       once: 1.4.0
-    optional: true
 
   enhanced-resolve@5.27.3:
     dependencies:
@@ -5435,7 +5429,6 @@ snapshots:
     dependencies:
       path-expression-matcher: 1.6.2
       xml-naming: 0.3.1
-    optional: true
 
   fast-xml-parser@5.12.1:
     dependencies:
@@ -5445,7 +5438,6 @@ snapshots:
       path-expression-matcher: 1.6.2
       strnum: 2.5.1
       xml-naming: 0.3.1
-    optional: true
 
   faye-websocket@0.11.4:
     dependencies:
@@ -5611,7 +5603,6 @@ snapshots:
       node-fetch: 3.3.2
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   gaxios@8.4.0:
     dependencies:
@@ -5711,8 +5702,7 @@ snapshots:
 
   hookified@3.3.0: {}
 
-  html-entities@2.6.0:
-    optional: true
+  html-entities@2.6.0: {}
 
   http-errors@2.0.1:
     dependencies:
@@ -5730,7 +5720,6 @@ snapshots:
       debug: 4.4.3(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   https-proxy-agent@7.0.6(supports-color@10.2.2):
     dependencies:
@@ -5777,8 +5766,7 @@ snapshots:
 
   is-stream@4.0.1: {}
 
-  is-unsafe@2.0.3:
-    optional: true
+  is-unsafe@2.0.3: {}
 
   isexe@2.0.0: {}
 
@@ -5974,8 +5962,7 @@ snapshots:
 
   mime@2.6.0: {}
 
-  mime@3.0.0:
-    optional: true
+  mime@3.0.0: {}
 
   minimatch@11.0.19:
     dependencies:
@@ -6116,8 +6103,7 @@ snapshots:
 
   path-exists@4.0.0: {}
 
-  path-expression-matcher@1.6.2:
-    optional: true
+  path-expression-matcher@1.6.2: {}
 
   path-key@3.1.1: {}
 
@@ -6258,7 +6244,6 @@ snapshots:
       inherits: 2.0.4
       string_decoder: 1.4.0
       util-deprecate: 1.0.2
-    optional: true
 
   readable-stream@4.8.0:
     dependencies:
@@ -6290,10 +6275,8 @@ snapshots:
   retry-request@9.2.0:
     dependencies:
       extend: 3.0.2
-    optional: true
 
-  retry@0.13.1:
-    optional: true
+  retry@0.13.1: {}
 
   router@2.3.0:
     dependencies:
@@ -6421,10 +6404,8 @@ snapshots:
   stream-events@1.0.5:
     dependencies:
       stubs: 3.0.0
-    optional: true
 
-  stream-shift@1.0.3:
-    optional: true
+  stream-shift@1.0.3: {}
 
   streamsearch@1.1.0: {}
 
@@ -6454,14 +6435,12 @@ snapshots:
   strnum@2.5.1:
     dependencies:
       anynum: 1.0.1
-    optional: true
 
   strtok3@10.10.1:
     dependencies:
       '@tokenizer/token': 1.0.0
 
-  stubs@3.0.0:
-    optional: true
+  stubs@3.0.0: {}
 
   styled-jsx@5.1.6(react@19.3.1):
     dependencies:
@@ -6521,7 +6500,6 @@ snapshots:
       stream-events: 1.0.5
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   teex@1.0.1:
     dependencies:
@@ -6637,8 +6615,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.4
 
-  util-deprecate@1.0.2:
-    optional: true
+  util-deprecate@1.0.2: {}
 
   vary@1.1.2: {}
 
@@ -6681,8 +6658,7 @@ snapshots:
       - bare-buffer
       - react-native-b4a
 
-  xml-naming@0.3.1:
-    optional: true
+  xml-naming@0.3.1: {}
 
   y18n@5.0.8: {}
 

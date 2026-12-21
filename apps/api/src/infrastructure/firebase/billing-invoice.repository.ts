@@ -305,6 +305,8 @@ export class BillingInvoiceRepository {
         return true;
       },
       getItemId: (item) => item.invoiceId,
+      exactBatchSize:
+        params.actorScope.type === 'tenant' || Boolean(params.branchId),
     });
 
     const items = await this.hydrateInvoiceProjections(

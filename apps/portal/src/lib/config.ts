@@ -1,37 +1,59 @@
 import { resolveDomainTopology } from '@saas/ui/domain-config';
+import { getClientRuntimeConfig } from '@saas/ui/runtime-config';
 
-const domains = resolveDomainTopology({
-  baseDomain: process.env.NEXT_PUBLIC_PLATFORM_BASE_DOMAIN || undefined,
-  parentDomain: process.env.NEXT_PUBLIC_PLATFORM_PARENT_DOMAIN || undefined,
-  tenantSubdomainBase:
-    process.env.NEXT_PUBLIC_PLATFORM_TENANT_SUBDOMAIN_BASE || undefined,
-  protocol: process.env.NEXT_PUBLIC_PLATFORM_PROTOCOL || undefined,
-  marketingOrigin: process.env.NEXT_PUBLIC_WEBSITE_URL || undefined,
-  adminOrigin: process.env.NEXT_PUBLIC_ADMIN_URL || undefined,
-  portalOrigin: process.env.NEXT_PUBLIC_PORTAL_URL || undefined,
-  apiOrigin: process.env.NEXT_PUBLIC_API_BASE_URL || undefined,
-  extraReservedSubdomains:
-    process.env.NEXT_PUBLIC_PLATFORM_EXTRA_RESERVED_SUBDOMAINS || undefined,
-});
+export function getPortalConfig() {
+  const runtime = getClientRuntimeConfig();
+  const domains = resolveDomainTopology({
+    baseDomain: runtime.platformBaseDomain,
+    parentDomain: runtime.platformParentDomain,
+    tenantSubdomainBase: runtime.platformTenantSubdomainBase,
+    protocol: runtime.platformProtocol,
+    marketingOrigin: runtime.websiteUrl,
+    adminOrigin: runtime.adminUrl,
+    portalOrigin: runtime.portalUrl,
+    apiOrigin: runtime.apiBaseUrl,
+    extraReservedSubdomains: runtime.extraReservedSubdomains,
+  });
 
-const projectId =
-  process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'demo-fast-and-fit';
+  const projectId = runtime.firebaseProjectId || 'demo-fast-and-fit';
+
+  return {
+    domains,
+    apiBaseUrl: domains.apiOrigin,
+    websiteBaseUrl: domains.marketingOrigin,
+    portalBaseUrl: domains.portalOrigin,
+    firebase: {
+      apiKey: runtime.firebaseApiKey || 'demo-local-api-key',
+      authDomain: runtime.firebaseAuthDomain || `${projectId}.firebaseapp.com`,
+      projectId,
+    },
+    firebaseAuthEmulatorHost:
+      runtime.firebaseAuthEmulatorHost || '127.0.0.1:9099',
+    isLocalEmulator:
+      Boolean(runtime.firebaseAuthEmulatorHost) || !runtime.firebaseApiKey,
+  };
+}
 
 export const portalConfig = {
-  domains,
-  apiBaseUrl: domains.apiOrigin,
-  websiteBaseUrl: domains.marketingOrigin,
-  portalBaseUrl: domains.portalOrigin,
-  firebase: {
-    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || 'demo-local-api-key',
-    authDomain:
-      process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ||
-      `${projectId}.firebaseapp.com`,
-    projectId,
+  get domains() {
+    return getPortalConfig().domains;
   },
-  firebaseAuthEmulatorHost:
-    process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099',
-  isLocalEmulator:
-    Boolean(process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST) ||
-    !process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+  get apiBaseUrl() {
+    return getPortalConfig().apiBaseUrl;
+  },
+  get websiteBaseUrl() {
+    return getPortalConfig().websiteBaseUrl;
+  },
+  get portalBaseUrl() {
+    return getPortalConfig().portalBaseUrl;
+  },
+  get firebase() {
+    return getPortalConfig().firebase;
+  },
+  get firebaseAuthEmulatorHost() {
+    return getPortalConfig().firebaseAuthEmulatorHost;
+  },
+  get isLocalEmulator() {
+    return getPortalConfig().isLocalEmulator;
+  },
 };

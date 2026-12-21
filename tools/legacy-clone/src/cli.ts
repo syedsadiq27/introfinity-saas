@@ -96,6 +96,7 @@ async function main(): Promise<void> {
     assertDemoProject(config.targetProjectId);
     const tenantId = process.env.MIGRATE_TENANT_ID?.trim() || 'ten-mig-fnf';
     const storageBucket =
+      process.env.STORAGE_MEDIA_BUCKET?.trim() ||
       process.env.FIREBASE_STORAGE_BUCKET?.trim() ||
       `${config.targetProjectId}.appspot.com`;
     const sourceDir =

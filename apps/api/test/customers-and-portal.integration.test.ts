@@ -1,10 +1,10 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Storage } from '@google-cloud/storage';
 import { deleteApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
-import { getStorage } from 'firebase-admin/storage';
 import request from 'supertest';
 import {
   acceptCustomerLinkResponseSchema,
@@ -79,7 +79,6 @@ test('Phase 6B customer management, private photo storage, verified portal coexi
     );
   const adminAuth = getAuth(helperApp);
   const adminDb = getFirestore(helperApp);
-  const adminBucket = getStorage(helperApp).bucket();
 
   const env = parseEnv({
     APP_ENV: 'test',
@@ -88,8 +87,13 @@ test('Phase 6B customer management, private photo storage, verified portal coexi
     FIREBASE_PROJECT_ID: PROJECT_ID,
     FIRESTORE_EMULATOR_HOST: process.env.FIRESTORE_EMULATOR_HOST,
     FIREBASE_AUTH_EMULATOR_HOST: process.env.FIREBASE_AUTH_EMULATOR_HOST,
-    FIREBASE_STORAGE_EMULATOR_HOST: process.env.FIREBASE_STORAGE_EMULATOR_HOST,
+    STORAGE_EMULATOR_HOST: process.env.FIREBASE_STORAGE_EMULATOR_HOST,
   });
+
+  const adminBucket = new Storage({
+    projectId: PROJECT_ID,
+    apiEndpoint: `http://${env.storage.emulatorHost}`,
+  }).bucket(env.storage.mediaBucket);
 
   const app = await createApp(env);
   await app.init();
