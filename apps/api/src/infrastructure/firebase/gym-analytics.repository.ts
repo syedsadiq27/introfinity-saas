@@ -101,7 +101,9 @@ export class GymAnalyticsRepository {
       (params.branchId
         ? authorizedBranches.find((b) => b.branchId === params.branchId)
             ?.timezone
-        : authorizedBranches[0]?.timezone) ?? tenantDefaultTz;
+        : authorizedBranches.length === 1
+          ? authorizedBranches[0]?.timezone
+          : tenantDefaultTz) ?? tenantDefaultTz;
 
     let window;
     try {

@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+import { runTenantBackup, runTenantRestore } from './backup-restore.js';
 import { loadSourceConfig, loadTargetConfig } from './config.js';
 import {
   assertDemoProject,
@@ -43,7 +45,45 @@ async function main(): Promise<void> {
     await runRehearsal(config.snapshotDir);
     return;
   }
-  throw new Error('Usage: tsx src/cli.ts <inventory|extract|load|verify|rehearse>');
+  if (command === 'backup') {
+    const config = loadTargetConfig();
+    assertLocalEmulatorTarget();
+    assertDemoProject(config.targetProjectId);
+    const tenantId = process.env.BACKUP_TENANT_ID?.trim() || 'ten-mig-fnf';
+    const passphrase =
+      process.env.BACKUP_PASSPHRASE?.trim() ||
+      'local-rehearsal-backup-passphrase-2026';
+    const backupDir = resolve(config.snapshotDir, '..', 'backups');
+    await runTenantBackup({
+      targetProjectId: config.targetProjectId,
+      tenantId,
+      backupDir,
+      passphrase,
+    });
+    return;
+  }
+  if (command === 'restore') {
+    const config = loadTargetConfig();
+    assertLocalEmulatorTarget();
+    assertDemoProject(config.targetProjectId);
+    const tenantId = process.env.BACKUP_TENANT_ID?.trim() || 'ten-mig-fnf';
+    const passphrase =
+      process.env.BACKUP_PASSPHRASE?.trim() ||
+      'local-rehearsal-backup-passphrase-2026';
+    const backupDir = resolve(config.snapshotDir, '..', 'backups');
+    const wipeBeforeRestore = process.argv.includes('--wipe');
+    await runTenantRestore({
+      targetProjectId: config.targetProjectId,
+      tenantId,
+      backupDir,
+      passphrase,
+      wipeBeforeRestore,
+    });
+    return;
+  }
+  throw new Error(
+    'Usage: tsx src/cli.ts <inventory|extract|load|verify|rehearse|backup|restore [--wipe]>'
+  );
 }
 
 main().catch((error: unknown) => {

@@ -8,6 +8,8 @@
     "load": "tsx src/cli.ts load",
     "verify": "tsx src/cli.ts verify",
     "rehearse": "tsx src/cli.ts rehearse",
+    "backup": "tsx src/cli.ts backup",
+    "restore": "tsx src/cli.ts restore",
     "test": "tsx --test src/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

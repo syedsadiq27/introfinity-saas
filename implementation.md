@@ -191,6 +191,12 @@ No production access or cutover until owner explicitly approves a written migrat
 - Resolve final delta/cutover strategy: explicit maintenance window or approved controlled synchronization. Avoid accidental dual writes and divergent ledgers.
 - Require encrypted/restricted backups, validated restoration, staged cutover, monitoring and rollback procedure. Define how to reconcile writes after cutover before rolling back.
 - Keep legacy application and data intact until retention, acceptance and rollback windows are closed by owner. No automatic deletion.
+- Production hardening (required before multi-instance production go-live; deferred from Gate 7D):
+  - **Distributed cache invalidation:** Cross-instance invalidation (e.g., Cloud Pub/Sub fan-out or Redis keyspace invalidation) for `PublicWebsiteSnapshotService` snapshots, custom-domain mappings, and media caches so tenant suspension, archival, unpublish, and operational rebuilds propagate sub-second across all API replicas.
+  - **Browser cache revocation:** Replace or bound client `max-age` windows on public website payloads and media with edge-controlled caching (`s-maxage`) and short/zero browser TTLs so emergency unpublish or suspension takes effect immediately for returning visitors.
+  - **CDN integration:** Put public website routes and versioned media behind a CDN supporting surrogate keys per `tenantSlug` and automated edge purge hooks wired into `PublicWebsiteSnapshotService`.
+  - **Production Firestore cost monitoring:** Configure Firestore read/write budget alerts, per-route read telemetry, Cloud Storage egress alerts, and in-memory/edge cache hit-ratio monitoring.
+- Written plan: [docs/migration/phase-8-migration-and-release-plan.md](docs/migration/phase-8-migration-and-release-plan.md).
 
 **Gate 8:** Rehearsal passed, reconciliation accepted, credentials/access verified, backup and recovery proven, cutover and rollback authorized. Production go-live is a separate owner decision.
 
