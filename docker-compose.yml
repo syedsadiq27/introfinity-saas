@@ -4,6 +4,8 @@ services:
       context: ./infrastructure/emulator
       dockerfile: Dockerfile
     image: gym-app-firebase-emulator:16.0.1
+    restart: unless-stopped
+    stop_grace_period: 45s
     ports:
       - '127.0.0.1:3001:3001'
       - '127.0.0.1:4000:4000'
@@ -20,6 +22,7 @@ services:
     environment:
       FIREBASE_PROJECT: demo-fast-and-fit
       GCLOUD_PROJECT: demo-fast-and-fit
+      EMULATOR_PERSIST_DATA: 'true'
     healthcheck:
       test:
         [
@@ -37,6 +40,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
+    restart: unless-stopped
     network_mode: 'service:firebase-emulator'
     depends_on:
       firebase-emulator:
@@ -45,7 +49,7 @@ services:
     environment:
       APP_ENV: local
       PORT: '3001'
-      CORS_ORIGINS: http://localhost:3000,http://localhost:3002,http://localhost:3003
+      CORS_ORIGINS: http://localhost:3000,http://localhost:3002,http://localhost:3003,http://127.0.0.1:3000,http://127.0.0.1:3002,http://127.0.0.1:3003
       FIREBASE_PROJECT_ID: demo-fast-and-fit
       FIRESTORE_EMULATOR_HOST: 127.0.0.1:8080
       FIREBASE_AUTH_EMULATOR_HOST: 127.0.0.1:9099
@@ -55,6 +59,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
+    restart: unless-stopped
     depends_on:
       - api
     ports:
@@ -64,11 +69,14 @@ services:
       NEXT_PUBLIC_PORTAL_URL: http://localhost:3002
       NEXT_PUBLIC_API_BASE_URL: http://localhost:3001
       INTERNAL_API_BASE_URL: http://firebase-emulator:3001
+      PLATFORM_PORTAL_ORIGIN: http://localhost:3002
+      PLATFORM_API_ORIGIN: http://localhost:3001
 
   portal:
     build:
       context: .
       dockerfile: Dockerfile.dev
+    restart: unless-stopped
     depends_on:
       - api
     ports:
@@ -76,13 +84,17 @@ services:
     command: pnpm --filter @saas/portal exec next dev --hostname 0.0.0.0 --port 3002
     environment:
       NEXT_PUBLIC_API_BASE_URL: http://localhost:3001
+      NEXT_PUBLIC_WEBSITE_URL: http://localhost:3000
       NEXT_PUBLIC_FIREBASE_PROJECT_ID: demo-fast-and-fit
       NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST: 127.0.0.1:9099
+      PLATFORM_API_ORIGIN: http://localhost:3001
+      PLATFORM_MARKETING_ORIGIN: http://localhost:3000
 
   admin:
     build:
       context: .
       dockerfile: Dockerfile.dev
+    restart: unless-stopped
     depends_on:
       - api
     ports:
@@ -90,5 +102,10 @@ services:
     command: pnpm --filter @saas/admin exec next dev --hostname 0.0.0.0 --port 3003
     environment:
       NEXT_PUBLIC_API_BASE_URL: http://localhost:3001
+      NEXT_PUBLIC_PORTAL_URL: http://localhost:3002
+      NEXT_PUBLIC_WEBSITE_URL: http://localhost:3000
       NEXT_PUBLIC_FIREBASE_PROJECT_ID: demo-fast-and-fit
       NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST: 127.0.0.1:9099
+      PLATFORM_API_ORIGIN: http://localhost:3001
+      PLATFORM_PORTAL_ORIGIN: http://localhost:3002
+      PLATFORM_MARKETING_ORIGIN: http://localhost:3000

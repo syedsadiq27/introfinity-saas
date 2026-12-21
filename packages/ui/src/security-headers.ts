@@ -73,6 +73,8 @@ export function buildContentSecurityPolicy(params: {
       'http://localhost:9099',
       'http://127.0.0.1:3001',
       'http://localhost:3001',
+      'http://127.0.0.1:*',
+      'http://localhost:*',
       'ws://localhost:*',
       'ws://127.0.0.1:*'
     );
@@ -80,7 +82,12 @@ export function buildContentSecurityPolicy(params: {
 
   const imgSrc = ["'self'", 'data:', 'blob:', topology.apiOrigin];
   if (!isHttpsProd) {
-    imgSrc.push('http://localhost:3001', 'http://127.0.0.1:3001');
+    imgSrc.push(
+      'http://localhost:3001',
+      'http://127.0.0.1:3001',
+      'http://localhost:*',
+      'http://127.0.0.1:*'
+    );
   }
 
   const directives = [

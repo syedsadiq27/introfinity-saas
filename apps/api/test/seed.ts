@@ -52,6 +52,21 @@ export async function clearEmulator(
   firestoreHost: string,
   authHost: string
 ): Promise<void> {
+  const isPersistentDevTarget =
+    firestoreHost === '127.0.0.1:8080' ||
+    firestoreHost === 'localhost:8080' ||
+    authHost === '127.0.0.1:9099' ||
+    authHost === 'localhost:9099';
+  if (
+    isPersistentDevTarget &&
+    process.env.CI !== 'true' &&
+    process.env.USE_EXISTING_TEST_EMULATOR !== 'true' &&
+    process.env.ALLOW_PERSISTENT_EMULATOR_RESET !== '1'
+  ) {
+    throw new Error(
+      'Refusing to clear the persistent local development emulator (127.0.0.1:8080/9099). Run tests via pnpm test:integration / pnpm test:e2e / pnpm benchmark:phase-8d (isolated disposable emulator), or run pnpm dev:db:reset -- --confirm-reset-local-dev for an intentional manual reset.'
+    );
+  }
   const firestoreRes = await fetch(
     `http://${firestoreHost}/emulator/v1/projects/${projectId}/databases/(default)/documents`,
     { method: 'DELETE' }

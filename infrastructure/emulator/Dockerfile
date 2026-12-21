@@ -7,7 +7,9 @@ RUN apk add --no-cache openjdk25-jre-headless \
 
 WORKDIR /firebase
 
+COPY entrypoint.sh /firebase/entrypoint.sh
+RUN chmod +x /firebase/entrypoint.sh
+
 EXPOSE 4000 4400 8080 9099 9199
 
-ENTRYPOINT ["firebase"]
-CMD ["emulators:start", "--project", "demo-fast-and-fit", "--only", "auth,firestore,storage"]
+ENTRYPOINT ["/firebase/entrypoint.sh"]
