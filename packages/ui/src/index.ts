@@ -8,7 +8,11 @@ export {
   getInitials,
   parseMajorToMinor,
 } from './lib/format';
-export { AppShell, type NavItem, type NavSection } from './components/app-shell';
+export {
+  AppShell,
+  type NavItem,
+  type NavSection,
+} from './components/app-shell';
 export { Badge, type BadgeProps } from './components/badge';
 export { Button, type ButtonProps } from './components/button';
 export {

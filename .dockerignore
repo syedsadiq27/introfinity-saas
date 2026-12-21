@@ -1,6 +1,15 @@
+.git
+.gitignore
 node_modules
 **/node_modules
 **/.next
 **/dist
-.git
-infrastructure/emulator/data
+.local
+data
+docs
+tools
+infrastructure/emulator
+**/*.log
+.env
+.env.*
+!.env.example

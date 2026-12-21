@@ -1,7 +1,12 @@
 'use client';
 
 import * as React from 'react';
-import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
+import {
+  motion,
+  useReducedMotion,
+  useScroll,
+  useTransform,
+} from 'motion/react';
 
 const STORY_CHAPTERS = [
   {
@@ -21,7 +26,8 @@ const STORY_CHAPTERS = [
   {
     number: '03',
     problem: 'Opening a second location doubles the guesswork.',
-    outcome: 'Branch managers focus on their floor while owners see the full picture.',
+    outcome:
+      'Branch managers focus on their floor while owners see the full picture.',
     detail:
       'Give each branch its own staff permissions, local hours, plans, and daily collections—while you track every club’s growth, cash flow, and member retention from one calm dashboard.',
   },

@@ -56,6 +56,23 @@ export interface paths {
         patch: operations["MeController_updateMe"];
         trace?: never;
     };
+    "/v1/me/revoke-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke all active refresh tokens for the authenticated user */
+        post: operations["MeController_revokeMySessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/platform/me": {
         parameters: {
             query?: never;
@@ -103,6 +120,23 @@ export interface paths {
         post?: never;
         /** Revoke platform operator permissions */
         delete: operations["PlatformAdminsController_revokeAdmin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/admins/{uid}/revoke-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke active Firebase Auth refresh tokens for a platform operator */
+        post: operations["PlatformAdminsController_revokeAdminSessions"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1623,6 +1657,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/website/custom-domain/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify DNS TXT ownership for the configured tenant custom domain */
+        post: operations["TenantWebsiteController_verifyCustomDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/website/media/{slot}": {
         parameters: {
             query?: never;
@@ -2210,6 +2261,8 @@ export interface components {
         };
         TenantDiscoveryRecord: {
             tenantId: string;
+            tenantSlug?: string | null;
+            tenantName?: string | null;
             staff: {
                 /** @enum {string} */
                 status: "active" | "suspended" | "removed";
@@ -2245,6 +2298,8 @@ export interface components {
             };
             tenants: {
                 tenantId: string;
+                tenantSlug?: string | null;
+                tenantName?: string | null;
                 staff: {
                     /** @enum {string} */
                     status: "active" | "suspended" | "removed";
@@ -2313,11 +2368,13 @@ export interface components {
                 uid: string;
                 email: string | null;
                 displayName: string | null;
+                emailVerified?: boolean;
                 /** @enum {string} */
                 status: "active" | "revoked";
                 permissions: ("platform:tenants:read" | "platform:tenants:create" | "platform:tenants:lifecycle" | "platform:tenants:recover_owner" | "platform:subscriptions:write" | "platform:admins:manage" | "platform:audit:read" | "platform:data:import" | "platform:data:export" | "platform:inquiries:read" | "platform:inquiries:write")[];
                 mfaRequired: boolean;
                 mfaVerified: boolean;
+                enrolledSecondFactors?: string[];
                 authTime: number;
                 freshAuthExpiresAt: string;
             };
@@ -2331,6 +2388,10 @@ export interface components {
                 label: string;
                 description: string;
             }[];
+        };
+        RevokeSessionsResponse: {
+            uid: string;
+            revokedAt: string;
         };
         PlatformOverviewResponse: {
             generatedAt: string;
@@ -5352,6 +5413,17 @@ export interface components {
             /** Format: date-time */
             unpublishedAt: string | null;
             customDomain: string | null;
+            customDomainVerification: {
+                /** @enum {string} */
+                status: "unconfigured" | "pending" | "verified";
+                txtHost: string | null;
+                txtValue: string | null;
+                /** Format: date-time */
+                verifiedAt: string | null;
+                /** Format: date-time */
+                lastCheckedAt: string | null;
+                lastError: string | null;
+            };
             branding: {
                 displayName: string;
                 tagline: string | null;
@@ -5478,6 +5550,17 @@ export interface components {
                 /** Format: date-time */
                 unpublishedAt: string | null;
                 customDomain: string | null;
+                customDomainVerification: {
+                    /** @enum {string} */
+                    status: "unconfigured" | "pending" | "verified";
+                    txtHost: string | null;
+                    txtValue: string | null;
+                    /** Format: date-time */
+                    verifiedAt: string | null;
+                    /** Format: date-time */
+                    lastCheckedAt: string | null;
+                    lastError: string | null;
+                };
                 branding: {
                     displayName: string;
                     tagline: string | null;
@@ -5666,6 +5749,20 @@ export interface components {
             version: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        VerifyCustomDomainResponse: {
+            customDomain: string;
+            verification: {
+                /** @enum {string} */
+                status: "unconfigured" | "pending" | "verified";
+                txtHost: string | null;
+                txtValue: string | null;
+                /** Format: date-time */
+                verifiedAt: string | null;
+                /** Format: date-time */
+                lastCheckedAt: string | null;
+                lastError: string | null;
+            };
         };
         TenantInquiryRecord: {
             inquiryId: string;
@@ -6911,6 +7008,47 @@ export interface operations {
             };
         };
     };
+    MeController_revokeMySessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session revocation confirmation */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeSessionsResponse"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
     PlatformSessionController_getPlatformMe: {
         parameters: {
             query?: never;
@@ -7145,6 +7283,70 @@ export interface operations {
             };
             /** @description Conflict or idempotency payload mismatch */
             409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    PlatformAdminsController_revokeAdminSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Firebase Auth UID of the target operator */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session revocation confirmation */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeSessionsResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
                     [name: string]: unknown;
@@ -14138,6 +14340,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetTenantWebsiteResponse"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    TenantWebsiteController_verifyCustomDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Custom domain ownership verification result */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyCustomDomainResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
                 };
             };
             /** @description Unauthenticated or revoked credential */

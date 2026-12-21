@@ -32,6 +32,7 @@ import {
   useAdminAuth,
   type PlatformPermissionKey,
 } from '@/providers/admin-auth-provider';
+import { MfaEnrollmentDialog } from './mfa-enrollment-dialog';
 import { ReauthDialog } from './reauth-dialog';
 
 export function AdminShell({
@@ -52,6 +53,7 @@ export function AdminShell({
     hasPermission,
     hasAnyPermission,
     openReauthModal,
+    openMfaEnrollModal,
     signOut,
   } = useAdminAuth();
 
@@ -92,6 +94,8 @@ export function AdminShell({
 
   if (platformMeError || !platformMe) {
     const isMfaError = platformMeError?.code === 'MFA_REQUIRED';
+    const isEmailVerificationError =
+      platformMeError?.code === 'EMAIL_VERIFICATION_REQUIRED';
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--surface-canvas)] px-4 py-12">
         <Card className="w-full max-w-md border-slate-200 shadow-md">
@@ -102,12 +106,16 @@ export function AdminShell({
             <CardTitle>
               {isMfaError
                 ? 'Multi-Factor Verification Required'
-                : 'Platform Operator Access Required'}
+                : isEmailVerificationError
+                  ? 'Email Verification Required'
+                  : 'Platform Operator Access Required'}
             </CardTitle>
             <CardDescription>
               {isMfaError
-                ? 'This environment requires an authenticator-based second factor before platform administration is permitted.'
-                : 'Your account does not hold active platform administration permissions. Sign in with an authorized operator account.'}
+                ? 'This environment requires TOTP authenticator MFA before platform administration is permitted. Enroll an authenticator or contact another platform admin for recovery.'
+                : isEmailVerificationError
+                  ? 'Verify your operator email address before accessing platform administration in this environment.'
+                  : 'Your account does not hold active platform administration permissions. Sign in with an authorized operator account.'}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -118,6 +126,12 @@ export function AdminShell({
               </span>
             </div>
             <div className="flex items-center justify-end gap-2">
+              {isMfaError ? (
+                <Button onClick={openMfaEnrollModal}>
+                  <ShieldCheck className="h-4 w-4" />
+                  Enroll TOTP MFA
+                </Button>
+              ) : null}
               <Button
                 variant="secondary"
                 onClick={() => {
@@ -130,6 +144,7 @@ export function AdminShell({
             </div>
           </CardContent>
         </Card>
+        <MfaEnrollmentDialog />
       </div>
     );
   }
@@ -340,6 +355,7 @@ export function AdminShell({
         )}
       </AppShell>
       <ReauthDialog />
+      <MfaEnrollmentDialog />
     </>
   );
 }

@@ -1,8 +1,14 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { Timestamp } from 'firebase-admin/firestore';
 import type { BranchRecord } from '../../business/branches/branches.types';
 import { PublicWebsiteRegistry } from '../../business/websites/public-website-registry.service';
 import {
+  createDefaultCustomDomainVerification,
   createDefaultWebsiteConfig,
   DEFAULT_ACCENT_COLOR,
   DEFAULT_INQUIRY_CTA_LABEL,
@@ -16,12 +22,19 @@ import {
 } from '../../business/websites/website-policy';
 import type {
   PublicWebsitePayload,
+  TenantCustomDomainVerification,
   TenantWebsiteBranchOverride,
   TenantWebsiteConfigRecord,
   TenantWebsiteHighlight,
   WebsiteMediaSlot,
 } from '../../business/websites/website.types';
-import { FirebaseService } from './firebase.service';
+import {
+  isValidTenantSlug,
+  validateTenantCustomDomain,
+} from '../../config/domain-policy';
+import type { AppEnv } from '../../config/env';
+import { CdnCachePurgeService } from '../cdn/cdn-cache-purge.service';
+import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
 import { mapSubscription, mapTenant, toIsoString } from './firestore-helpers';
 import { PrivateStorageService } from './private-storage.service';
 
@@ -399,6 +412,45 @@ export function mapWebsiteConfigRecord(
       ? Math.trunc(raw.publishedRevision)
       : null;
 
+  const customDomain = normalizeCustomDomain(nullableTrim(raw.customDomain));
+  const rawVerification =
+    raw.customDomainVerification &&
+    typeof raw.customDomainVerification === 'object'
+      ? (raw.customDomainVerification as Record<string, unknown>)
+      : null;
+
+  let customDomainVerification: TenantCustomDomainVerification;
+  if (!customDomain) {
+    customDomainVerification = createDefaultCustomDomainVerification();
+  } else if (rawVerification) {
+    const rawStatus = rawVerification.status;
+    const status =
+      rawStatus === 'verified' || rawStatus === 'pending'
+        ? rawStatus
+        : 'pending';
+    customDomainVerification = {
+      status,
+      txtHost: nullableTrim(rawVerification.txtHost),
+      txtValue: nullableTrim(rawVerification.txtValue),
+      verifiedAt: rawVerification.verifiedAt
+        ? toIsoString(rawVerification.verifiedAt)
+        : null,
+      lastCheckedAt: rawVerification.lastCheckedAt
+        ? toIsoString(rawVerification.lastCheckedAt)
+        : null,
+      lastError: nullableTrim(rawVerification.lastError),
+    };
+  } else {
+    customDomainVerification = {
+      status: 'pending',
+      txtHost: null,
+      txtValue: null,
+      verifiedAt: null,
+      lastCheckedAt: null,
+      lastError: null,
+    };
+  }
+
   return {
     tenantId,
     published,
@@ -408,7 +460,8 @@ export function mapWebsiteConfigRecord(
       draftRevision > publishedRevision,
     publishedAt: raw.publishedAt ? toIsoString(raw.publishedAt) : null,
     unpublishedAt: raw.unpublishedAt ? toIsoString(raw.unpublishedAt) : null,
-    customDomain: normalizeCustomDomain(nullableTrim(raw.customDomain)),
+    customDomain,
+    customDomainVerification,
     branding: {
       displayName: nullableTrim(brandingRaw.displayName) || tenantName,
       tagline: nullableTrim(brandingRaw.tagline),
@@ -489,7 +542,11 @@ export class PublicWebsiteSnapshotService {
     @Inject(PrivateStorageService)
     private readonly storage: PrivateStorageService,
     @Inject(PublicWebsiteRegistry)
-    private readonly productRegistry: PublicWebsiteRegistry
+    private readonly productRegistry: PublicWebsiteRegistry,
+    @Inject(APP_ENV_TOKEN) private readonly env: AppEnv,
+    @Optional()
+    @Inject(CdnCachePurgeService)
+    private readonly cdnPurge?: CdnCachePurgeService
   ) {}
 
   private trackTenantIndex(
@@ -657,6 +714,9 @@ export class PublicWebsiteSnapshotService {
           tenantSlug: normalizedSlug,
           published: true,
           tenantActive: true,
+          verified:
+            params.publishedConfig.customDomainVerification.status ===
+            'verified',
           updatedAt: now,
         },
         { merge: true }
@@ -687,6 +747,10 @@ export class PublicWebsiteSnapshotService {
     this.trackTenantIndex(params.tenantId, normalizedSlug, nextDomain);
     this.invalidateCache({
       tenantId: params.tenantId,
+      slug: normalizedSlug,
+      domains: [prevDomain, nextDomain],
+    });
+    await this.cdnPurge?.purgeTenantPublicWebsite({
       slug: normalizedSlug,
       domains: [prevDomain, nextDomain],
     });
@@ -738,6 +802,10 @@ export class PublicWebsiteSnapshotService {
     await batch.commit();
     this.invalidateCache({
       tenantId: params.tenantId,
+      slug: normalizedSlug,
+      domains: [...uniqueDomains],
+    });
+    await this.cdnPurge?.purgeTenantPublicWebsite({
       slug: normalizedSlug,
       domains: [...uniqueDomains],
     });
@@ -868,7 +936,13 @@ export class PublicWebsiteSnapshotService {
     slug: string
   ): Promise<PublicWebsiteSnapshotRecord> {
     const normalizedSlug = slug.trim().toLowerCase();
-    if (!normalizedSlug) {
+    if (
+      !normalizedSlug ||
+      !isValidTenantSlug(
+        normalizedSlug,
+        this.env.domainConfig.reservedSubdomains
+      )
+    ) {
       throw new NotFoundException({
         code: 'NOT_FOUND',
         message: 'Public website not found',
@@ -899,42 +973,56 @@ export class PublicWebsiteSnapshotService {
     return record;
   }
 
+  private async loadPublishedDomainResolution(
+    normalized: string
+  ): Promise<PublicDomainResolutionRecord | null> {
+    return this.domainCache.getOrLoad(normalized, async () => {
+      const snap = await this.firebase.firestore
+        .doc(`publicWebsiteDomains/${normalized}`)
+        .get();
+      if (!snap.exists) {
+        return null;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      const tenantId = String(data.tenantId ?? '');
+      const tenantSlug = String(data.tenantSlug ?? '')
+        .trim()
+        .toLowerCase();
+      const isPublished = data.published === true;
+      const isTenantActive = data.tenantActive === true;
+      const isVerified =
+        !this.env.customDomainSecurity.verificationRequired ||
+        data.verified === true;
+      if (
+        !tenantId ||
+        !tenantSlug ||
+        !isPublished ||
+        !isTenantActive ||
+        !isVerified
+      ) {
+        return null;
+      }
+      this.trackTenantIndex(tenantId, tenantSlug, normalized);
+      return {
+        tenantSlug,
+        customDomain: normalized,
+      };
+    });
+  }
+
   async resolvePublishedCustomDomain(
     host: string
   ): Promise<PublicDomainResolutionRecord> {
-    const normalized = normalizeCustomDomain(host);
-    if (!normalized) {
+    const validated = validateTenantCustomDomain(host, this.env.domainConfig);
+    if (!validated.valid || !validated.domain) {
       throw new NotFoundException({
         code: 'NOT_FOUND',
         message: 'Custom domain not found',
       });
     }
 
-    const resolution = await this.domainCache.getOrLoad(
-      normalized,
-      async () => {
-        const snap = await this.firebase.firestore
-          .doc(`publicWebsiteDomains/${normalized}`)
-          .get();
-        if (!snap.exists) {
-          return null;
-        }
-        const data = snap.data() as Record<string, unknown>;
-        const tenantId = String(data.tenantId ?? '');
-        const tenantSlug = String(data.tenantSlug ?? '')
-          .trim()
-          .toLowerCase();
-        const isPublished = data.published === true;
-        const isTenantActive = data.tenantActive === true;
-        if (!tenantId || !tenantSlug || !isPublished || !isTenantActive) {
-          return null;
-        }
-        this.trackTenantIndex(tenantId, tenantSlug, normalized);
-        return {
-          tenantSlug,
-          customDomain: normalized,
-        };
-      }
+    const resolution = await this.loadPublishedDomainResolution(
+      validated.domain
     );
 
     if (!resolution) {
@@ -944,6 +1032,17 @@ export class PublicWebsiteSnapshotService {
       });
     }
     return resolution;
+  }
+
+  async isPublishedCustomDomain(host: string): Promise<boolean> {
+    const validated = validateTenantCustomDomain(host, this.env.domainConfig);
+    if (!validated.valid || !validated.domain) {
+      return false;
+    }
+    const resolution = await this.loadPublishedDomainResolution(
+      validated.domain
+    );
+    return resolution !== null;
   }
 
   async readPublishedMediaBySlug(

@@ -2,6 +2,10 @@
 
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  DEFAULT_GC_TIME_MS,
+  OPERATIONAL_STALE_TIME_MS,
+} from '@/lib/query-defaults';
 
 type TenantWorkspaceContextValue = {
   tenantId: string;
@@ -30,7 +34,10 @@ export function TenantWorkspaceProvider({
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 30_000,
+            staleTime: OPERATIONAL_STALE_TIME_MS,
+            gcTime: DEFAULT_GC_TIME_MS,
+            refetchOnWindowFocus: false,
+            refetchOnReconnect: false,
             retry: (failureCount, error) => {
               const status =
                 error && typeof error === 'object' && 'status' in error

@@ -87,7 +87,8 @@ export default function PlatformInquiriesPage() {
   const canCreateTenant = hasPermission('platform:tenants:create');
 
   const queryParams = {
-    status: (statusFilter || undefined) as PlatformInquiry['status'] | undefined,
+    status: (statusFilter || undefined) as
+      PlatformInquiry['status'] | undefined,
     kind: (kindFilter || undefined) as PlatformInquiry['kind'] | undefined,
     search: search.trim() || undefined,
     limit: 100,
@@ -127,9 +128,7 @@ export default function PlatformInquiriesPage() {
     },
     onError: (err) => {
       setSaveError(
-        err instanceof ApiClientError
-          ? err.message
-          : 'Failed to update inquiry'
+        err instanceof ApiClientError ? err.message : 'Failed to update inquiry'
       );
     },
   });
@@ -374,9 +373,7 @@ export default function PlatformInquiriesPage() {
                     disabled={!canWrite}
                     value={editStatus}
                     onChange={(e) =>
-                      setEditStatus(
-                        e.target.value as PlatformInquiry['status']
-                      )
+                      setEditStatus(e.target.value as PlatformInquiry['status'])
                     }
                   >
                     <option value="new">New</option>

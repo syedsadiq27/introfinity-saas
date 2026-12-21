@@ -2,12 +2,7 @@
 
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  RefreshCw,
-  Scale,
-} from 'lucide-react';
+import { AlertTriangle, CheckCircle2, RefreshCw, Scale } from 'lucide-react';
 import {
   ApiClientError,
   tenantQueryKeys,
@@ -27,6 +22,7 @@ import {
   StatCard,
   formatDateTime,
 } from '@saas/ui';
+import { REPORT_STALE_TIME_MS } from '@/lib/query-defaults';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
@@ -39,6 +35,7 @@ export default function BillingReconciliationPage() {
     queryKey: keys.reconciliation({
       branchId: selectedBranchId ?? undefined,
     }),
+    staleTime: REPORT_STALE_TIME_MS,
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/billing/reconciliation', {

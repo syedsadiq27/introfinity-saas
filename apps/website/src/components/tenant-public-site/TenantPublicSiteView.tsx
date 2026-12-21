@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { GymPublicSections } from '@/components/gym-public-sections';
 import { TenantInquiryForm } from '@/components/tenant-inquiry-form';
+import { getTenantPortalEntryUrl } from '@/lib/config';
 import {
   resolvePublicMediaUrl,
   type PublicGymSectionData,
@@ -90,7 +91,9 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
     Record<string, boolean>
   >({});
 
-  const logoUrl = logoFailed ? null : resolvePublicMediaUrl(site.branding.logoUrl);
+  const logoUrl = logoFailed
+    ? null
+    : resolvePublicMediaUrl(site.branding.logoUrl);
   const heroUrl = heroFailed
     ? null
     : resolvePublicMediaUrl(site.branding.heroImageUrl);
@@ -126,6 +129,7 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
         `Hi ${site.branding.displayName}, I'd like to learn more and schedule a visit.`
       )}`
     : null;
+  const portalEntryUrl = getTenantPortalEntryUrl(site.slug);
 
   const primaryColor = site.branding.primaryColor || '#0f172a';
   const accentColor = site.branding.accentColor || '#059669';
@@ -204,6 +208,13 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
           </nav>
 
           <div className="flex items-center gap-2">
+            <a
+              href={portalEntryUrl}
+              className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/20 px-4 text-xs font-semibold text-white/90 transition-colors hover:border-white/50 hover:text-white sm:inline-flex"
+            >
+              Portal
+            </a>
+
             {whatsappUrl ? (
               <a
                 href={whatsappUrl}
@@ -264,6 +275,13 @@ export function TenantPublicSiteView({ site }: TenantPublicSiteViewProps) {
                     {item.label}
                   </a>
                 ))}
+                <a
+                  href={portalEntryUrl}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="py-1.5 font-[family-name:var(--font-display-gym)] text-xl font-bold uppercase tracking-wider text-white/75"
+                >
+                  Member &amp; Staff Portal
+                </a>
               </div>
             </motion.nav>
           ) : null}

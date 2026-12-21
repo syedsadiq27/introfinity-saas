@@ -64,6 +64,18 @@ export type TenantWebsiteSeo = {
   metaDescription: string | null;
 };
 
+export type CustomDomainVerificationStatus =
+  'unconfigured' | 'pending' | 'verified';
+
+export type TenantCustomDomainVerification = {
+  status: CustomDomainVerificationStatus;
+  txtHost: string | null;
+  txtValue: string | null;
+  verifiedAt: string | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+};
+
 export type TenantWebsiteConfigRecord = {
   tenantId: string;
   published: boolean;
@@ -71,6 +83,7 @@ export type TenantWebsiteConfigRecord = {
   publishedAt: string | null;
   unpublishedAt: string | null;
   customDomain: string | null;
+  customDomainVerification: TenantCustomDomainVerification;
   branding: TenantWebsiteBranding;
   contact: TenantWebsiteContact;
   visibility: TenantWebsiteVisibility;

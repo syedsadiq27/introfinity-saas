@@ -8,7 +8,6 @@ import {
   ArrowRight,
   BarChart3,
   CalendarClock,
-  CheckCircle2,
   FileText,
   MapPin,
   Plus,
@@ -35,6 +34,7 @@ import {
 import { CollectionTrendChart } from '@/components/collection-trend-chart';
 import { CustomerAvatar } from '@/components/customer-avatar';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
+import { REPORT_STALE_TIME_MS } from '@/lib/query-defaults';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
@@ -142,46 +142,6 @@ export default function TenantDashboardPage() {
       ),
   });
 
-  const reconciliationQuery = useQuery({
-    queryKey: keys.reconciliation({
-      branchId: selectedBranchId ?? undefined,
-    }),
-    enabled: canReadReconciliation,
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/billing/reconciliation', {
-          params: {
-            path: { tenantId },
-            query: {
-              branchId: selectedBranchId ?? undefined,
-            },
-          },
-        })
-      ),
-  });
-
-  const todayFinancialQuery = useQuery({
-    queryKey: keys.financialReport({
-      period: 'daily',
-      branchId: selectedBranchId ?? undefined,
-      includeHistorical: true,
-    }),
-    enabled: canReadPayments,
-    queryFn: async () =>
-      unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/billing/reports/financial', {
-          params: {
-            path: { tenantId },
-            query: {
-              period: 'daily',
-              branchId: selectedBranchId ?? undefined,
-              includeHistorical: true,
-            },
-          },
-        })
-      ),
-  });
-
   const monthlyFinancialQuery = useQuery({
     queryKey: keys.financialReport({
       period: 'monthly',
@@ -189,18 +149,22 @@ export default function TenantDashboardPage() {
       includeHistorical: true,
     }),
     enabled: canReadPayments,
+    staleTime: REPORT_STALE_TIME_MS,
     queryFn: async () =>
       unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/billing/reports/financial', {
-          params: {
-            path: { tenantId },
-            query: {
-              period: 'monthly',
-              branchId: selectedBranchId ?? undefined,
-              includeHistorical: true,
+        await apiClient.GET(
+          '/v1/tenants/{tenantId}/billing/reports/financial',
+          {
+            params: {
+              path: { tenantId },
+              query: {
+                period: 'monthly',
+                branchId: selectedBranchId ?? undefined,
+                includeHistorical: true,
+              },
             },
-          },
-        })
+          }
+        )
       ),
   });
 
@@ -214,9 +178,22 @@ export default function TenantDashboardPage() {
   const customersSummary = customersSummaryQuery.data?.summary;
   const membershipsSummary = membershipsSummaryQuery.data?.summary;
   const invoicesSummary = invoicesSummaryQuery.data?.summary;
-  const reconciliation = reconciliationQuery.data?.reconciliation;
-  const todayFinancial = todayFinancialQuery.data ?? null;
   const monthlyFinancial = monthlyFinancialQuery.data ?? null;
+  const todayCollectionsByCurrency = React.useMemo(() => {
+    if (!monthlyFinancial) {
+      return [];
+    }
+    return monthlyFinancial.byCurrency.map((summary) => {
+      const point = monthlyFinancial.trend.find(
+        (pt) =>
+          pt.currency === summary.currency && pt.bucket === monthlyFinancial.to
+      );
+      return {
+        currency: summary.currency,
+        netCollectionsMinor: point?.netCollectionsMinor ?? 0,
+      };
+    });
+  }, [monthlyFinancial]);
 
   const base = `/t/${tenantId}`;
 
@@ -270,16 +247,16 @@ export default function TenantDashboardPage() {
             <StatCard
               label="Today's Collections"
               value={
-                todayFinancialQuery.isLoading ? (
+                monthlyFinancialQuery.isLoading ? (
                   <Skeleton className="h-7 w-28" />
-                ) : !todayFinancial || todayFinancial.byCurrency.length === 0 ? (
+                ) : todayCollectionsByCurrency.length === 0 ? (
                   '0'
                 ) : (
                   <span className="flex flex-col gap-0.5 text-lg leading-tight">
-                    {todayFinancial.byCurrency.map((entry) => (
+                    {todayCollectionsByCurrency.map((entry) => (
                       <span key={entry.currency}>
                         {formatMinorCurrency(
-                          entry.current.netCollectionsMinor,
+                          entry.netCollectionsMinor,
                           entry.currency
                         )}
                       </span>
@@ -288,8 +265,8 @@ export default function TenantDashboardPage() {
                 )
               }
               hint={
-                todayFinancial
-                  ? `${todayFinancial.from} (${todayFinancial.timeZone}) · Click for reports`
+                monthlyFinancial
+                  ? `${monthlyFinancial.to} (${monthlyFinancial.timeZone}) · Click for reports`
                   : 'Net cash collected today'
               }
               icon={<Wallet className="h-4 w-4" />}
@@ -479,27 +456,17 @@ export default function TenantDashboardPage() {
             />
           ) : null}
           {canReadReconciliation ? (
-            <StatCard
-              label="Ledger Integrity"
-              value={
-                reconciliationQuery.isLoading ? (
-                  <Skeleton className="h-7 w-24" />
-                ) : reconciliation?.healthy ? (
-                  <span className="inline-flex items-center gap-1.5 text-emerald-700">
-                    <CheckCircle2 className="h-5 w-5" />
-                    Healthy
-                  </span>
-                ) : (
-                  `${reconciliation?.summary.issueCount ?? 0} issues`
-                )
-              }
-              hint={
-                reconciliation
-                  ? `${reconciliation.summary.ledgerEntriesChecked} entries verified`
-                  : 'Reconciliation check'
-              }
-              icon={<Scale className="h-4 w-4" />}
-            />
+            <Link
+              href={`${base}/billing/reconciliation`}
+              className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
+            >
+              <StatCard
+                label="Ledger Integrity"
+                value="Run check"
+                hint="Open on-demand financial reconciliation"
+                icon={<Scale className="h-4 w-4" />}
+              />
+            </Link>
           ) : null}
         </section>
       ) : null}

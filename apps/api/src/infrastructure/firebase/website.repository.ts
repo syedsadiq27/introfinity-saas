@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -10,23 +10,31 @@ import { Timestamp } from 'firebase-admin/firestore';
 import type { BranchRecord } from '../../business/branches/branches.types';
 import { PublicWebsiteRegistry } from '../../business/websites/public-website-registry.service';
 import {
+  createDefaultCustomDomainVerification,
   DEFAULT_ACCENT_COLOR,
   DEFAULT_INQUIRY_CTA_LABEL,
   DEFAULT_PRIMARY_COLOR,
-  normalizeCustomDomain,
   normalizeGalleryOrder,
   normalizeHexColor,
   normalizeSafeHttpUrl,
 } from '../../business/websites/website-policy';
 import type {
   PublicWebsitePayload,
+  TenantCustomDomainVerification,
   TenantWebsiteBranchOverride,
   TenantWebsiteConfigRecord,
   TenantWebsiteHighlight,
   WebsiteGallerySlot,
   WebsiteMediaSlot,
 } from '../../business/websites/website.types';
-import { FirebaseService } from './firebase.service';
+import { validateTenantCustomDomain } from '../../config/domain-policy';
+import type { AppEnv } from '../../config/env';
+import {
+  buildCustomDomainVerificationChallenge,
+  matchesCustomDomainTxtRecords,
+} from '../../config/security-policy';
+import { DnsTxtResolver } from '../dns/dns-txt-resolver.service';
+import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
 import { mapSubscription, mapTenant } from './firestore-helpers';
 import {
   PrivateStorageService,
@@ -79,7 +87,10 @@ export class WebsiteRepository {
     @Inject(PublicWebsiteRegistry)
     private readonly productRegistry: PublicWebsiteRegistry,
     @Inject(PublicWebsiteSnapshotService)
-    private readonly snapshots: PublicWebsiteSnapshotService
+    private readonly snapshots: PublicWebsiteSnapshotService,
+    @Inject(DnsTxtResolver)
+    private readonly dnsResolver: DnsTxtResolver,
+    @Inject(APP_ENV_TOKEN) private readonly env: AppEnv
   ) {}
 
   private async loadTenantWebsiteState(tenantId: string): Promise<{
@@ -266,10 +277,20 @@ export class WebsiteRepository {
         params.input.productSections
       );
 
-    const nextCustomDomain =
-      params.input.customDomain !== undefined
-        ? normalizeCustomDomain(params.input.customDomain)
-        : state.config.customDomain;
+    let nextCustomDomain = state.config.customDomain;
+    if (params.input.customDomain !== undefined) {
+      const domainValidation = validateTenantCustomDomain(
+        params.input.customDomain,
+        this.env.domainConfig
+      );
+      if (!domainValidation.valid) {
+        throw new BadRequestException({
+          code: 'VALIDATION_ERROR',
+          message: domainValidation.message,
+        });
+      }
+      nextCustomDomain = domainValidation.domain;
+    }
 
     const nextGalleryOrder =
       params.input.branding.galleryOrder !== undefined
@@ -280,6 +301,30 @@ export class WebsiteRepository {
     const publishedDomain = state.publishedConfig?.customDomain ?? null;
     const nextDraftRevision = readDraftRevision(state.rawDraft) + 1;
     const publishedRevision = readPublishedRevision(state.rawDraft);
+
+    let nextVerification: TenantCustomDomainVerification;
+    if (!nextCustomDomain) {
+      nextVerification = createDefaultCustomDomainVerification();
+    } else if (
+      nextCustomDomain !== prevDraftDomain ||
+      !state.config.customDomainVerification.txtHost ||
+      !state.config.customDomainVerification.txtValue
+    ) {
+      const challenge = buildCustomDomainVerificationChallenge(
+        nextCustomDomain,
+        randomBytes(16).toString('hex')
+      );
+      nextVerification = {
+        status: 'pending',
+        txtHost: challenge.txtHost,
+        txtValue: challenge.txtValue,
+        verifiedAt: null,
+        lastCheckedAt: null,
+        lastError: null,
+      };
+    } else {
+      nextVerification = state.config.customDomainVerification;
+    }
 
     const now = Timestamp.now();
     const configRef = db.doc(
@@ -310,6 +355,8 @@ export class WebsiteRepository {
             tenantSlug: state.tenantSlug,
             published: alreadyPublishedOnDomain,
             tenantActive: state.tenantStatus === 'active',
+            verified: false,
+            verifiedAt: null,
             updatedAt: now,
           },
           { merge: true }
@@ -344,6 +391,7 @@ export class WebsiteRepository {
           ? Timestamp.fromDate(new Date(state.config.unpublishedAt))
           : null,
         customDomain: nextCustomDomain,
+        customDomainVerification: nextVerification,
         branding: {
           displayName: params.input.branding.displayName.trim(),
           tagline: nullableTrim(params.input.branding.tagline),
@@ -453,6 +501,7 @@ export class WebsiteRepository {
           : null,
       unpublishedAt: params.publish ? null : now,
       customDomain: state.config.customDomain,
+      customDomainVerification: state.config.customDomainVerification,
       branding: state.config.branding,
       contact: state.config.contact,
       visibility: state.config.visibility,
@@ -624,6 +673,7 @@ export class WebsiteRepository {
           ? Timestamp.fromDate(new Date(state.config.unpublishedAt))
           : null,
         customDomain: state.config.customDomain,
+        customDomainVerification: state.config.customDomainVerification,
         branding: {
           ...state.config.branding,
           mediaSlots: nextMediaSlots,
@@ -708,6 +758,7 @@ export class WebsiteRepository {
           ? Timestamp.fromDate(new Date(state.config.unpublishedAt))
           : null,
         customDomain: state.config.customDomain,
+        customDomainVerification: state.config.customDomainVerification,
         branding: {
           ...state.config.branding,
           mediaSlots: nextMediaSlots,
@@ -766,6 +817,153 @@ export class WebsiteRepository {
       branches: state.branches,
       mediaBasePath: `/v1/tenants/${encodeURIComponent(tenantId)}/website/media`,
     });
+  }
+
+  async verifyCustomDomainOwnership(params: {
+    tenantId: string;
+    actorUid: string;
+    requestId: string;
+  }): Promise<{
+    customDomain: string;
+    verification: TenantCustomDomainVerification;
+  }> {
+    const db = this.firebase.firestore;
+    const state = await this.loadTenantWebsiteState(params.tenantId);
+    const customDomain = state.config.customDomain;
+    if (!customDomain) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Configure a custom domain before verifying ownership',
+      });
+    }
+
+    let txtHost = state.config.customDomainVerification.txtHost;
+    let txtValue = state.config.customDomainVerification.txtValue;
+    if (!txtHost || !txtValue) {
+      const challenge = buildCustomDomainVerificationChallenge(
+        customDomain,
+        randomBytes(16).toString('hex')
+      );
+      txtHost = challenge.txtHost;
+      txtValue = challenge.txtValue;
+    }
+
+    let matched = false;
+    let lastError: string | null = null;
+    try {
+      const records = await this.dnsResolver.resolveTxtRecords(txtHost);
+      matched = matchesCustomDomainTxtRecords(records, txtValue);
+      if (!matched) {
+        lastError =
+          'Expected DNS TXT verification record was not found at the verification host';
+      }
+    } catch {
+      matched = false;
+      lastError = 'DNS TXT lookup failed for the verification host';
+    }
+
+    const now = Timestamp.now();
+    const nowIso = now.toDate().toISOString();
+    const nextVerification: TenantCustomDomainVerification = matched
+      ? {
+          status: 'verified',
+          txtHost,
+          txtValue,
+          verifiedAt: nowIso,
+          lastCheckedAt: nowIso,
+          lastError: null,
+        }
+      : {
+          status: 'pending',
+          txtHost,
+          txtValue,
+          verifiedAt: null,
+          lastCheckedAt: nowIso,
+          lastError,
+        };
+
+    const configRef = db.doc(
+      `tenants/${params.tenantId}/websiteConfig/default`
+    );
+    const publishedRef = db.doc(
+      `tenants/${params.tenantId}/websiteConfig/published`
+    );
+    const domainRef = db.doc(`publicWebsiteDomains/${customDomain}`);
+
+    await db.runTransaction(async (tx) => {
+      const [publishedSnap, domainSnap] = await Promise.all([
+        tx.get(publishedRef),
+        tx.get(domainRef),
+      ]);
+
+      tx.set(
+        configRef,
+        {
+          customDomainVerification: nextVerification,
+          updatedByUid: params.actorUid,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+
+      if (publishedSnap.exists) {
+        const pubData = publishedSnap.data() as Record<string, unknown>;
+        if (nullableTrim(pubData.customDomain) === customDomain) {
+          tx.set(
+            publishedRef,
+            {
+              customDomainVerification: nextVerification,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        }
+      }
+
+      if (
+        domainSnap.exists &&
+        String((domainSnap.data() as Record<string, unknown>).tenantId) ===
+          params.tenantId
+      ) {
+        tx.set(
+          domainRef,
+          {
+            verified: matched,
+            verifiedAt: matched ? now : null,
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+      }
+
+      const auditId = randomUUID();
+      tx.set(db.doc(`tenants/${params.tenantId}/auditLogs/${auditId}`), {
+        eventId: auditId,
+        actorUid: params.actorUid,
+        action: matched
+          ? 'tenant.website.custom_domain_verified'
+          : 'tenant.website.custom_domain_verification_failed',
+        targetType: 'website',
+        targetId: customDomain,
+        tenantId: params.tenantId,
+        requestId: params.requestId,
+        metadata: {
+          customDomain,
+          status: nextVerification.status,
+        },
+        createdAt: now,
+      });
+    });
+
+    this.snapshots.invalidateCache({
+      tenantId: params.tenantId,
+      domains: [customDomain],
+    });
+
+    return {
+      customDomain,
+      verification: nextVerification,
+    };
   }
 
   async resolveCustomDomain(host: string): Promise<{

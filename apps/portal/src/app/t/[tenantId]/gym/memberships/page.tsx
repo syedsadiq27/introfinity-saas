@@ -155,7 +155,10 @@ export default function GymMembershipsPage() {
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/branches', {
-          params: { path: { tenantId }, query: { status: 'active', limit: 50 } },
+          params: {
+            path: { tenantId },
+            query: { status: 'active', limit: 50 },
+          },
         })
       ),
   });
@@ -549,9 +552,7 @@ export default function GymMembershipsPage() {
                       {formatCalendarDate(m.startDate)} →{' '}
                       {formatCalendarDate(m.endDate)}
                     </span>
-                    <span>
-                      {branchNameById.get(m.branchId) ?? m.branchId}
-                    </span>
+                    <span>{branchNameById.get(m.branchId) ?? m.branchId}</span>
                   </div>
 
                   <div className="flex flex-wrap justify-end gap-1.5">

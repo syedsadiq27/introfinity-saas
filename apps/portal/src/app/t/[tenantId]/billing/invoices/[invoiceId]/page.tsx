@@ -143,10 +143,16 @@ export default function InvoiceDetailPage() {
         customerId: invoice.customerId,
         amountMinor,
         method: payMethod,
-        ...(payExtRef.trim() ? { externalTransactionId: payExtRef.trim() } : {}),
+        ...(payExtRef.trim()
+          ? { externalTransactionId: payExtRef.trim() }
+          : {}),
         ...(payNotes.trim() ? { notes: payNotes.trim() } : {}),
         ...(allocMinor > 0
-          ? { allocations: [{ invoiceId: invoice.invoiceId, amountMinor: allocMinor }] }
+          ? {
+              allocations: [
+                { invoiceId: invoice.invoiceId, amountMinor: allocMinor },
+              ],
+            }
           : {}),
       };
       const idempotencyKey = payIdem.resolveKey(body);

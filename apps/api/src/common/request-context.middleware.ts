@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { writeStructuredLog } from './logger';
+import { redactUrlPathForLog, writeStructuredLog } from './logger';
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -21,10 +21,12 @@ export function requestContextMiddleware(
 
   const startedAt = Date.now();
   res.on('finish', () => {
+    const rawPath = req.originalUrl || req.url || '';
+    const sanitizedPath = redactUrlPathForLog(rawPath);
     writeStructuredLog('info', 'http_request', {
       requestId,
       method: req.method,
-      path: req.originalUrl || req.url,
+      path: sanitizedPath,
       statusCode: res.statusCode,
       durationMs: Date.now() - startedAt,
     });

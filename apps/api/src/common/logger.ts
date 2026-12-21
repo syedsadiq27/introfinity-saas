@@ -1,13 +1,28 @@
 const SENSITIVE_KEY_PATTERN =
-  /authorization|token|secret|password|passwd|apikey|api_key|credential|private_key|cookie|session/i;
+  /authorization|token|rawtoken|idtoken|refreshtoken|accesstoken|secret|clientsecret|originsecret|purgetoken|password|passwd|passphrase|apikey|api_key|credential|private_key|privatekey|cookie|set-cookie|session|smtppass|email|phone|whatsapp|address|txtvalue/i;
 const BEARER_PATTERN = /Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi;
 const JWT_PATTERN =
   /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const SHARED_DOCUMENT_PATH_PATTERN = /(\/v1\/shared-documents\/)([^/?#]+)/gi;
+const SENSITIVE_PATH_TOKEN_PATTERN =
+  /(\/(?:tokens?|invites?|invitations?|verify|reset-password)\/)([A-Za-z0-9\-._~%+/=]{16,})/gi;
+
+export function redactUrlPathForLog(rawUrl: string): string {
+  const withoutFragment = rawUrl.split('#')[0] ?? rawUrl;
+  const pathOnly = withoutFragment.split('?')[0] ?? withoutFragment;
+  return pathOnly
+    .replace(SHARED_DOCUMENT_PATH_PATTERN, '$1[REDACTED_TOKEN]')
+    .replace(SENSITIVE_PATH_TOKEN_PATTERN, '$1[REDACTED_TOKEN]');
+}
 
 function sanitizeString(value: string): string {
   return value
     .replace(BEARER_PATTERN, 'Bearer [REDACTED]')
-    .replace(JWT_PATTERN, '[REDACTED_JWT]');
+    .replace(JWT_PATTERN, '[REDACTED_JWT]')
+    .replace(EMAIL_PATTERN, '[REDACTED_EMAIL]')
+    .replace(SHARED_DOCUMENT_PATH_PATTERN, '$1[REDACTED_TOKEN]')
+    .replace(SENSITIVE_PATH_TOKEN_PATTERN, '$1[REDACTED_TOKEN]');
 }
 
 export function redactForLog(value: unknown, key = ''): unknown {

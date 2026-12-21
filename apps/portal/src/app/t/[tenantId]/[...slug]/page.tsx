@@ -4,7 +4,14 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, Layers } from 'lucide-react';
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@saas/ui';
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@saas/ui';
 
 export default function TenantSectionUnavailablePage() {
   const params = useParams<{ tenantId: string; slug: string[] }>();

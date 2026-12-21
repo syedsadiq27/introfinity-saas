@@ -110,6 +110,8 @@ export type UserProfileRecord = {
 
 export type TenantDiscoveryRecord = {
   tenantId: string;
+  tenantSlug?: string | null;
+  tenantName?: string | null;
   staff: {
     status: 'active' | 'suspended' | 'removed';
     roleId: string;

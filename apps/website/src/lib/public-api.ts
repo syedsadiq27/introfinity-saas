@@ -1,3 +1,8 @@
+import { cache } from 'react';
+import { getBrowserApiBaseUrl, getServerApiBaseUrl } from './config';
+
+export { getBrowserApiBaseUrl, getServerApiBaseUrl };
+
 export type PublicWebsiteHighlight = {
   title: string;
   description: string;
@@ -77,52 +82,57 @@ export type PublicWebsiteSite = {
   updatedAt: string | null;
 };
 
-export function getServerApiBaseUrl(): string {
-  return (
-    process.env.INTERNAL_API_BASE_URL ||
-    process.env.NEXT_PUBLIC_API_BASE_URL ||
-    'http://127.0.0.1:3001'
-  ).replace(/\/+$/, '');
-}
-
-export function getBrowserApiBaseUrl(): string {
-  return (
-    process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3001'
-  ).replace(/\/+$/, '');
-}
-
-export function resolvePublicMediaUrl(relativePath: string | null): string | null {
+export function resolvePublicMediaUrl(
+  relativePath: string | null
+): string | null {
   if (!relativePath) {
     return null;
   }
-  if (relativePath.startsWith('http://') || relativePath.startsWith('https://')) {
+  if (
+    relativePath.startsWith('http://') ||
+    relativePath.startsWith('https://')
+  ) {
     return relativePath;
   }
   return `${getBrowserApiBaseUrl()}${relativePath}`;
 }
 
-export async function fetchPublicTenantSite(
-  tenantSlug: string
-): Promise<PublicWebsiteSite | null> {
-  const url = `${getServerApiBaseUrl()}/v1/public/sites/${encodeURIComponent(tenantSlug)}`;
-  try {
-    const res = await fetch(url, { cache: 'no-store' });
-    if (!res.ok) {
+function buildInternalApiHeaders(): Record<string, string> {
+  const edgeSecret = process.env.EDGE_ORIGIN_VERIFY_SECRET?.trim();
+  if (!edgeSecret) {
+    return {};
+  }
+  return { 'x-edge-origin-secret': edgeSecret };
+}
+
+export const fetchPublicTenantSite = cache(
+  async (tenantSlug: string): Promise<PublicWebsiteSite | null> => {
+    const url = `${getServerApiBaseUrl()}/v1/public/sites/${encodeURIComponent(tenantSlug)}`;
+    try {
+      const res = await fetch(url, {
+        cache: 'no-store',
+        headers: buildInternalApiHeaders(),
+      });
+      if (!res.ok) {
+        return null;
+      }
+      const json = (await res.json()) as { site?: PublicWebsiteSite };
+      return json.site ?? null;
+    } catch {
       return null;
     }
-    const json = (await res.json()) as { site?: PublicWebsiteSite };
-    return json.site ?? null;
-  } catch {
-    return null;
   }
-}
+);
 
 export async function resolveCustomDomainSlug(
   host: string
 ): Promise<string | null> {
   const url = `${getServerApiBaseUrl()}/v1/public/sites/resolve?host=${encodeURIComponent(host)}`;
   try {
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await fetch(url, {
+      cache: 'no-store',
+      headers: buildInternalApiHeaders(),
+    });
     if (!res.ok) {
       return null;
     }
@@ -133,7 +143,10 @@ export async function resolveCustomDomainSlug(
   }
 }
 
-export function formatMinorMoney(amountMinor: number, currency: string): string {
+export function formatMinorMoney(
+  amountMinor: number,
+  currency: string
+): string {
   const zeroDecimal = new Set(['JPY', 'KRW', 'VND', 'CLP', 'ISK']);
   const code = currency.toUpperCase();
   const value = zeroDecimal.has(code) ? amountMinor : amountMinor / 100;

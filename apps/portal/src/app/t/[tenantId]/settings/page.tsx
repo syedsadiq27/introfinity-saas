@@ -555,9 +555,7 @@ export default function TenantSettingsPage() {
                         <input
                           type="checkbox"
                           checked={gymAutoDispatch}
-                          onChange={(e) =>
-                            setGymAutoDispatch(e.target.checked)
-                          }
+                          onChange={(e) => setGymAutoDispatch(e.target.checked)}
                           disabled={!can('gym:settings:write')}
                           className="h-3.5 w-3.5 rounded accent-[var(--brand-primary)]"
                         />

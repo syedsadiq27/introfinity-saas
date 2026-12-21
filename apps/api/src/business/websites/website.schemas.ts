@@ -36,6 +36,17 @@ export const websiteBranchOverrideSchema = z
   })
   .strict();
 
+export const customDomainVerificationSchema = z
+  .object({
+    status: z.enum(['unconfigured', 'pending', 'verified']),
+    txtHost: z.string().nullable(),
+    txtValue: z.string().nullable(),
+    verifiedAt: z.string().datetime().nullable(),
+    lastCheckedAt: z.string().datetime().nullable(),
+    lastError: z.string().nullable(),
+  })
+  .strict();
+
 export const tenantWebsiteConfigSchema = z
   .object({
     tenantId: z.string().min(1),
@@ -44,6 +55,7 @@ export const tenantWebsiteConfigSchema = z
     publishedAt: z.string().datetime().nullable(),
     unpublishedAt: z.string().datetime().nullable(),
     customDomain: z.string().nullable(),
+    customDomainVerification: customDomainVerificationSchema,
     branding: z
       .object({
         displayName: z.string().min(1),
@@ -281,5 +293,12 @@ export const uploadWebsiteMediaResponseSchema = z
     assetPath: z.string().min(1),
     version: z.string().min(1),
     updatedAt: z.string().datetime(),
+  })
+  .strict();
+
+export const verifyCustomDomainResponseSchema = z
+  .object({
+    customDomain: z.string().min(1),
+    verification: customDomainVerificationSchema,
   })
   .strict();

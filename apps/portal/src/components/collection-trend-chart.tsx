@@ -60,9 +60,7 @@ export function CollectionTrendChart({
             Legacy historical receipts
           </span>
         </div>
-        <span>
-          Peak: {formatMinorCurrency(maxMinor, currency)}
-        </span>
+        <span>Peak: {formatMinorCurrency(maxMinor, currency)}</span>
       </div>
 
       <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 p-3">

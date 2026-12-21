@@ -27,10 +27,7 @@ import {
 } from '@saas/ui';
 import { formatMinorCurrency } from '@/lib/formatters';
 import { getImportTypeLabel } from '@/lib/import-definitions';
-import {
-  buildReimportableErrorCsv,
-  downloadTextFile,
-} from '@/lib/spreadsheet';
+import { buildReimportableErrorCsv, downloadTextFile } from '@/lib/spreadsheet';
 import { useAdminAuth } from '@/providers/admin-auth-provider';
 
 type ActivityResponse =
@@ -143,9 +140,7 @@ export function DataActivityTab({ tenantId }: DataActivityTabProps) {
                 aria-label="Filter by operation type"
                 value={actionFilter}
                 onChange={(e) =>
-                  setActionFilter(
-                    e.target.value as 'all' | 'import' | 'export'
-                  )
+                  setActionFilter(e.target.value as 'all' | 'import' | 'export')
                 }
               >
                 <option value="all">All operations</option>
@@ -338,7 +333,9 @@ export function DataActivityTab({ tenantId }: DataActivityTabProps) {
                     {jobDetailQuery.data.job.fileName}
                   </p>
                 </div>
-                {jobDetailQuery.data.rows.some((r) => r.outcome === 'failed') ? (
+                {jobDetailQuery.data.rows.some(
+                  (r) => r.outcome === 'failed'
+                ) ? (
                   <Button
                     type="button"
                     variant="secondary"

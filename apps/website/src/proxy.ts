@@ -1,30 +1,51 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import {
-  normalizeRequestHost,
-  resolveTenantSlugForHost,
+  DOMAIN_UNAVAILABLE_PATH,
+  resolveWebsiteRouteAction,
 } from '@/lib/domain-routing';
 
+const PUBLIC_EDGE_CACHE_HEADER =
+  'public, max-age=0, s-maxage=60, stale-while-revalidate=300';
+
 export async function proxy(request: NextRequest) {
-  const host = normalizeRequestHost(
-    request.headers.get('x-forwarded-host') ?? request.headers.get('host')
-  );
-  if (!host) {
-    return NextResponse.next();
+  const hostHeader =
+    request.headers.get('x-forwarded-host') ?? request.headers.get('host');
+  const decision = await resolveWebsiteRouteAction({
+    hostHeader,
+    pathname: request.nextUrl.pathname,
+    search: request.nextUrl.search,
+  });
+
+  if (decision.action === 'next') {
+    const response = NextResponse.next();
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      response.headers.set('Cache-Control', PUBLIC_EDGE_CACHE_HEADER);
+      response.headers.set('Vary', 'Host');
+    }
+    return response;
   }
 
-  const pathname = request.nextUrl.pathname;
-  if (pathname.startsWith('/sites/')) {
-    return NextResponse.next();
+  if (decision.action === 'redirect') {
+    const target = decision.location.startsWith('/')
+      ? new URL(decision.location, request.nextUrl.origin)
+      : new URL(decision.location);
+    return NextResponse.redirect(target, decision.status);
   }
 
-  const tenantSlug = await resolveTenantSlugForHost(host);
   const url = request.nextUrl.clone();
-  url.pathname = tenantSlug
-    ? `/sites/${encodeURIComponent(tenantSlug)}`
-    : '/sites/__domain-unavailable__';
-  return NextResponse.rewrite(url);
+  url.pathname = decision.pathname;
+  const response = NextResponse.rewrite(url);
+  if (decision.pathname === DOMAIN_UNAVAILABLE_PATH) {
+    response.headers.set('Cache-Control', 'private, no-store');
+  } else if (request.method === 'GET' || request.method === 'HEAD') {
+    response.headers.set('Cache-Control', PUBLIC_EDGE_CACHE_HEADER);
+    response.headers.set('Vary', 'Host');
+  }
+  return response;
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)'],
+  matcher: [
+    '/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)',
+  ],
 };

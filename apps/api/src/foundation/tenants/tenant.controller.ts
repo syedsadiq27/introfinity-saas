@@ -24,7 +24,10 @@ import {
   getPermissionProductKey,
   isRegisteredTenantPermission,
 } from '../access-control/access-policy';
-import { CurrentIdentity } from '../identity/auth.decorators';
+import {
+  CurrentIdentity,
+  RequireRevocationCheck,
+} from '../identity/auth.decorators';
 import type { VerifiedIdentity } from '../identity/identity.types';
 import {
   listTenantAuditQuerySchema,
@@ -63,6 +66,7 @@ export class TenantController {
 
   @Get('context')
   @RequireTenantMembership()
+  @RequireRevocationCheck()
   @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({
     summary:
@@ -171,6 +175,7 @@ export class TenantController {
 
   @Patch()
   @RequireTenantPermission('tenant:settings:write')
+  @RequireRevocationCheck()
   @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({ summary: 'Update allowlisted tenant settings' })
   @ApiZodBody('UpdateTenantSettingsRequest')

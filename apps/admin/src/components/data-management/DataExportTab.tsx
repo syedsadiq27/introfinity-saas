@@ -53,9 +53,7 @@ interface DataExportTabProps {
 }
 
 function formatMetricLabel(metric: string): string {
-  return metric
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  return metric.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 export function DataExportTab({
@@ -287,7 +285,9 @@ export function DataExportTab({
                         {dataset.label}
                       </span>
                       <Badge tone={dataset.productKey ? 'info' : 'neutral'}>
-                        {dataset.productKey ? dataset.productKey.toUpperCase() : 'CORE'}
+                        {dataset.productKey
+                          ? dataset.productKey.toUpperCase()
+                          : 'CORE'}
                       </Badge>
                     </div>
                     <p className="mt-1 text-xs text-[var(--ink-muted)]">
@@ -404,8 +404,8 @@ export function DataExportTab({
                 </p>
                 <p className="mt-1 text-xs font-medium text-slate-800">
                   {branchId
-                    ? branches.find((b) => b.branchId === branchId)?.name ??
-                      branchId
+                    ? (branches.find((b) => b.branchId === branchId)?.name ??
+                      branchId)
                     : 'All branches'}{' '}
                   · {dateFrom || 'Start'} to {dateTo || 'Present'}
                 </p>

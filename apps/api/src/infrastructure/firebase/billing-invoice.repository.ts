@@ -59,7 +59,7 @@ function parseInvoiceStatus(raw: unknown): InvoiceStatus {
   return 'issued';
 }
 
-function mapInvoiceProjection(
+export function mapInvoiceProjection(
   invoiceId: string,
   data: Record<string, unknown>
 ): InvoiceProjectionRecord {

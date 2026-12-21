@@ -156,8 +156,21 @@ Recorded explicitly from Gate 7D approval and `implementation.md`:
 - [x] Field mappings, currency (`INR` minor units), timezone (`Asia/Kolkata`), historical read-only receipts, and zero-fabrication operational ledger rules documented and rehearsed.
 - [x] Idempotent migration proven across repeated runs (`created: 0, conflicts: 0, immutabilityConflicts: 0`, identical SHA-256 checksums).
 - [x] Financial & count reconciliation balanced 100% (`174` receipts = `₹390,850.00`; `614` customers; `602` memberships; `0` operational financial records).
-- [x] Encrypted backup (`AES-256-GCM`), destructive wipe, restoration, and automated post-restore SHA-256 + financial reconciliation drill proven (`2,020/2,020` docs matched, `0` mismatches).
+- [x] Encrypted backup (`AES-256-GCM`), destructive wipe, restoration, and automated post-restore SHA-256 + financial reconciliation drill proven (`5,474/5,474` docs matched in v2 canonical API rehearsal, `0` mismatches).
 - [x] Cutover maintenance window, post-cutover write reconciliation, rollback procedure, and legacy non-deletion policy documented.
 - [x] Phase 8 production hardening requirements (distributed cache invalidation, browser cache revocation, CDN integration, production Firestore cost monitoring) recorded in `implementation.md` and this plan.
-- [ ] **Owner Gate 8 Approval** (required before staging/production hardening work).
+- [x] **Gate 8A Approved for Local Development** (`3745d0d`).
+- [x] **Phase 8B — Domain Architecture & Environment Configuration** implemented and verified locally (`docs/deployment/phase-8b-domain-and-environment-architecture.md`).
+- [ ] **Owner Gate 8B Approval** (stop point prior to staging provisioning / DNS / deployment).
 - [ ] **Separate Owner Production Go-Live Authorization** (only after staging verification, production hardening completion, and credential/access sign-off).
+
+---
+
+## 10. Carried-Forward Production Cutover Checklist (From Gate 8A Approval)
+
+These items were explicitly deferred from local development and **must** be completed before production cutover:
+
+- [ ] **Unresolved / quarantined active memberships (7 records):** Resolve the 5 cross-branch plan assignments (`AMBIGUOUS_PLAN_BRANCH_ASSIGNMENT`) and 2 malformed customer phone numbers (`CUSTOMER_QUARANTINED_MALFORMED_PHONE`) with the tenant owner before final cutover extraction.
+- [ ] **Real private customer photo migration (615 real-branch photos):** Execute controlled `tools/legacy-clone` `migrate-photos` dry-run and real run from legacy Cloud Storage to private tenant-scoped Storage (`tenants/{tenantId}/customers/{customerId}/...`) with SHA-256 verification.
+- [ ] **Cloud Storage backup & recovery verification:** Verify encrypted Cloud Storage object backup/restore parity alongside Firestore v2 backup/restore in staging before production go-live.
+- [ ] **Actual legacy Excel export validation:** Validate the real production legacy Excel export file end-to-end through the canonical Admin import/export verification workflow prior to cutover.

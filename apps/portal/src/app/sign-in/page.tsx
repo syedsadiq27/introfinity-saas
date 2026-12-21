@@ -1,12 +1,13 @@
 'use client';
 
 import * as React from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Dumbbell, Lock } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
+  Badge,
   Button,
   Card,
   CardContent,
@@ -16,7 +17,12 @@ import {
   ErrorAlert,
   Input,
   Label,
+  Skeleton,
 } from '@saas/ui';
+import {
+  isValidTenantSlug,
+  sanitizeRedirectPath,
+} from '@saas/ui/domain-config';
 import { portalConfig } from '@/lib/config';
 import { useAuth } from '@/providers/auth-provider';
 
@@ -27,10 +33,27 @@ const signInSchema = z.object({
 
 type SignInFormValues = z.infer<typeof signInSchema>;
 
-export default function SignInPage() {
+function SignInFormContent() {
   const { user, loading, signIn } = useAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [submitError, setSubmitError] = React.useState<string | null>(null);
+
+  const rawNext = searchParams.get('next');
+  const rawTenant = searchParams.get('tenant')?.trim().toLowerCase() ?? '';
+  const validTenantHint = isValidTenantSlug(
+    rawTenant,
+    portalConfig.domains.reservedSubdomains
+  )
+    ? rawTenant
+    : null;
+  const defaultTarget = validTenantHint
+    ? `/enter/${encodeURIComponent(validTenantHint)}`
+    : '/workspaces';
+  const sanitizedNext = sanitizeRedirectPath(rawNext, defaultTarget);
+  const safeRedirectTarget = sanitizedNext.startsWith('/sign-in')
+    ? defaultTarget
+    : sanitizedNext;
 
   const form = useForm<SignInFormValues>({
     resolver: zodResolver(signInSchema),
@@ -39,15 +62,15 @@ export default function SignInPage() {
 
   React.useEffect(() => {
     if (!loading && user) {
-      router.replace('/workspaces');
+      router.replace(safeRedirectTarget);
     }
-  }, [loading, user, router]);
+  }, [loading, user, router, safeRedirectTarget]);
 
   const onSubmit = async (values: SignInFormValues) => {
     setSubmitError(null);
     try {
       await signIn(values.email, values.password);
-      router.replace('/workspaces');
+      router.replace(safeRedirectTarget);
     } catch (error) {
       setSubmitError(
         error instanceof Error
@@ -70,6 +93,11 @@ export default function SignInPage() {
           <p className="mt-1 text-sm text-[var(--ink-muted)]">
             Access your gym operations workspace or member portal.
           </p>
+          {validTenantHint ? (
+            <div className="mt-3">
+              <Badge tone="brand">Workspace entry: {validTenantHint}</Badge>
+            </div>
+          ) : null}
         </div>
 
         <Card>
@@ -134,7 +162,8 @@ export default function SignInPage() {
                   Local Firebase Emulator Mode
                 </p>
                 <p className="mt-1">
-                  Seeded owner: <code className="font-mono">owner-a@synthetic.example</code>
+                  Seeded owner:{' '}
+                  <code className="font-mono">owner-a@synthetic.example</code>
                 </p>
               </div>
             ) : null}
@@ -142,5 +171,19 @@ export default function SignInPage() {
         </Card>
       </div>
     </div>
+  );
+}
+
+export default function SignInPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center p-6">
+          <Skeleton className="h-64 w-full max-w-md" />
+        </div>
+      }
+    >
+      <SignInFormContent />
+    </React.Suspense>
   );
 }

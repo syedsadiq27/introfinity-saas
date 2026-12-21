@@ -573,7 +573,9 @@ export function MembershipBillingDialog({
                             {selectedPlan.name}
                           </span>
                           {selectedPlan.category ? (
-                            <Badge tone="neutral">{selectedPlan.category}</Badge>
+                            <Badge tone="neutral">
+                              {selectedPlan.category}
+                            </Badge>
                           ) : null}
                         </div>
                         {selectedPlan.description ? (
@@ -698,7 +700,8 @@ export function MembershipBillingDialog({
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between">
                         <Label htmlFor="pay-amount">
-                          Payment Amount ({selectedPlan?.currency ?? 'Currency'})
+                          Payment Amount ({selectedPlan?.currency ?? 'Currency'}
+                          )
                         </Label>
                         {selectedPlan && fullPayableMinor > 0 ? (
                           <button

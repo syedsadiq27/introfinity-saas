@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Inject, Patch } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Inject,
+  Patch,
+  Post,
+  Req,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   ApiStandardErrors,
@@ -7,9 +15,10 @@ import {
 } from '../../common/openapi-schemas';
 import { parseOrThrow } from '../../common/validation';
 import { IdentityRepository } from '../../infrastructure/firebase/identity.repository';
-import { CurrentIdentity } from './auth.decorators';
+import { CurrentIdentity, RequireRevocationCheck } from './auth.decorators';
 import { updateMeBodySchema } from './identity.schemas';
 import type {
+  AuthenticatedRequest,
   TenantDiscoveryRecord,
   UserProfileRecord,
   VerifiedIdentity,
@@ -30,6 +39,7 @@ export class MeController {
   ) {}
 
   @Get()
+  @RequireRevocationCheck()
   @ApiOperation({
     summary: 'Get verified user profile and tenant discovery list',
   })
@@ -47,6 +57,7 @@ export class MeController {
   }
 
   @Patch()
+  @RequireRevocationCheck()
   @ApiOperation({ summary: 'Update allowlisted self-profile fields' })
   @ApiZodBody('UpdateMeRequest')
   @ApiZodResponse(200, 'UpdateMeResponse', 'Updated user profile')
@@ -65,5 +76,27 @@ export class MeController {
       input.displayName
     );
     return { profile };
+  }
+
+  @Post('revoke-sessions')
+  @RequireRevocationCheck()
+  @ApiOperation({
+    summary: 'Revoke all active refresh tokens for the authenticated user',
+  })
+  @ApiZodResponse(
+    201,
+    'RevokeSessionsResponse',
+    'Session revocation confirmation'
+  )
+  @ApiStandardErrors([401, 403])
+  async revokeMySessions(
+    @CurrentIdentity() identity: VerifiedIdentity,
+    @Req() request: AuthenticatedRequest
+  ): Promise<{ uid: string; revokedAt: string }> {
+    return this.identityRepository.revokeUserSessions({
+      targetUid: identity.uid,
+      actorUid: identity.uid,
+      requestId: request.requestId ?? 'unknown',
+    });
   }
 }

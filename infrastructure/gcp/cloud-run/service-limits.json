@@ -1,0 +1,119 @@
+{
+  "region": "asia-south1",
+  "profiles": {
+    "staging": {
+      "api": {
+        "cpu": "1",
+        "memory": "512Mi",
+        "minInstances": 0,
+        "maxInstances": 2,
+        "concurrency": 80,
+        "timeoutSeconds": 60,
+        "cpuThrottling": true
+      },
+      "website": {
+        "cpu": "1",
+        "memory": "512Mi",
+        "minInstances": 0,
+        "maxInstances": 2,
+        "concurrency": 80,
+        "timeoutSeconds": 30,
+        "cpuThrottling": true
+      },
+      "portal": {
+        "cpu": "1",
+        "memory": "512Mi",
+        "minInstances": 0,
+        "maxInstances": 2,
+        "concurrency": 80,
+        "timeoutSeconds": 30,
+        "cpuThrottling": true
+      },
+      "admin": {
+        "cpu": "1",
+        "memory": "512Mi",
+        "minInstances": 0,
+        "maxInstances": 1,
+        "concurrency": 80,
+        "timeoutSeconds": 30,
+        "cpuThrottling": true
+      }
+    },
+    "production-lean": {
+      "api": {
+        "cpu": "1",
+        "memory": "512Mi",
+        "minInstances": 0,
+        "maxInstances": 3,
+        "concurrency": 80,
+        "timeoutSeconds": 60,
+        "cpuThrottling": true
+      },
+      "website": {
+        "cpu": "1",
+        "memory": "512Mi",
+        "minInstances": 0,
+        "maxInstances": 3,
+        "concurrency": 80,
+        "timeoutSeconds": 30,
+        "cpuThrottling": true
+      },
+      "portal": {
+        "cpu": "1",
+        "memory": "512Mi",
+        "minInstances": 0,
+        "maxInstances": 3,
+        "concurrency": 80,
+        "timeoutSeconds": 30,
+        "cpuThrottling": true
+      },
+      "admin": {
+        "cpu": "1",
+        "memory": "512Mi",
+        "minInstances": 0,
+        "maxInstances": 2,
+        "concurrency": 80,
+        "timeoutSeconds": 30,
+        "cpuThrottling": true
+      }
+    },
+    "production-scaled": {
+      "api": {
+        "cpu": "1",
+        "memory": "1Gi",
+        "minInstances": 1,
+        "maxInstances": 8,
+        "concurrency": 80,
+        "timeoutSeconds": 60,
+        "cpuThrottling": true
+      },
+      "website": {
+        "cpu": "1",
+        "memory": "512Mi",
+        "minInstances": 1,
+        "maxInstances": 6,
+        "concurrency": 80,
+        "timeoutSeconds": 30,
+        "cpuThrottling": true
+      },
+      "portal": {
+        "cpu": "1",
+        "memory": "512Mi",
+        "minInstances": 0,
+        "maxInstances": 5,
+        "concurrency": 80,
+        "timeoutSeconds": 30,
+        "cpuThrottling": true
+      },
+      "admin": {
+        "cpu": "1",
+        "memory": "512Mi",
+        "minInstances": 0,
+        "maxInstances": 2,
+        "concurrency": 80,
+        "timeoutSeconds": 30,
+        "cpuThrottling": true
+      }
+    }
+  }
+}

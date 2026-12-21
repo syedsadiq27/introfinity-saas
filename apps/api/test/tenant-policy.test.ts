@@ -24,6 +24,8 @@ import {
   isTenantRoutePath,
   validateTenantLifecycleTransition,
 } from '../src/foundation/tenants/tenant-policy';
+import { resolveDomainTopology } from '../src/config/domain-policy';
+import { createDefaultSecurityEnv } from '../src/config/env';
 import { LocalNotificationAdapter } from '../src/infrastructure/notifications/notification.adapter';
 
 const BASE_TENANT: TenantRecord = {
@@ -531,6 +533,8 @@ test('LocalNotificationAdapter fails closed in staging and production', async ()
     appEnv: 'production',
     port: 3001,
     corsOrigins: [],
+    domainConfig: resolveDomainTopology(),
+    ...createDefaultSecurityEnv('production'),
     firebaseProjectId: 'real-prod-id',
   });
 

@@ -486,11 +486,7 @@ export default function BranchesPage() {
               >
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={saveMutation.isPending}
-              >
+              <Button type="submit" size="sm" disabled={saveMutation.isPending}>
                 {saveMutation.isPending
                   ? 'Saving…'
                   : form.branchId

@@ -34,7 +34,9 @@ import {
   hashInvitationToken,
   validateTenantLifecycleTransition,
 } from '../../foundation/tenants/tenant-policy';
-import { FirebaseService } from './firebase.service';
+import { isValidTenantSlug } from '../../config/domain-policy';
+import type { AppEnv } from '../../config/env';
+import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
 import { PublicWebsiteSnapshotService } from './public-website-snapshot.service';
 import {
   DEFAULT_INVITE_TTL_HOURS,
@@ -66,7 +68,8 @@ export class TenantRepository {
   constructor(
     @Inject(FirebaseService) private readonly firebase: FirebaseService,
     @Inject(PublicWebsiteSnapshotService)
-    private readonly publicWebsiteSnapshots: PublicWebsiteSnapshotService
+    private readonly publicWebsiteSnapshots: PublicWebsiteSnapshotService,
+    @Inject(APP_ENV_TOKEN) private readonly env: AppEnv
   ) {}
 
   async provisionTenant(input: {
@@ -90,6 +93,17 @@ export class TenantRepository {
   }> {
     const normalizedEmail = input.ownerEmail.trim().toLowerCase();
     const normalizedSlug = input.slug.trim().toLowerCase();
+    if (
+      !isValidTenantSlug(
+        normalizedSlug,
+        this.env.domainConfig.reservedSubdomains
+      )
+    ) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Tenant slug is reserved and cannot be used',
+      });
+    }
     const normalizedProducts = [
       ...new Set(
         (input.enabledProducts ?? [])

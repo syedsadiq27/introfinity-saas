@@ -89,6 +89,19 @@ export class BillingReconciliationRepository {
       return true;
     };
 
+    const scopedQuery = (collectionName: string): FirebaseFirestore.Query => {
+      let query: FirebaseFirestore.Query = db.collection(
+        `tenants/${params.tenantId}/${collectionName}`
+      );
+      if (params.branchId) {
+        query = query.where('branchId', '==', params.branchId);
+      }
+      if (params.customerId) {
+        query = query.where('customerId', '==', params.customerId);
+      }
+      return query;
+    };
+
     const [
       ledgerSnap,
       invoicesSnap,
@@ -99,14 +112,14 @@ export class BillingReconciliationRepository {
       openingBalancesSnap,
       accountsSnap,
     ] = await Promise.all([
-      db.collection(`tenants/${params.tenantId}/ledgerEntries`).get(),
-      db.collection(`tenants/${params.tenantId}/invoices`).get(),
-      db.collection(`tenants/${params.tenantId}/invoiceProjections`).get(),
-      db.collection(`tenants/${params.tenantId}/payments`).get(),
-      db.collection(`tenants/${params.tenantId}/paymentProjections`).get(),
-      db.collection(`tenants/${params.tenantId}/creditNoteProjections`).get(),
-      db.collection(`tenants/${params.tenantId}/openingBalances`).get(),
-      db.collection(`tenants/${params.tenantId}/customerBillingAccounts`).get(),
+      scopedQuery('ledgerEntries').get(),
+      scopedQuery('invoices').get(),
+      scopedQuery('invoiceProjections').get(),
+      scopedQuery('payments').get(),
+      scopedQuery('paymentProjections').get(),
+      scopedQuery('creditNoteProjections').get(),
+      scopedQuery('openingBalances').get(),
+      scopedQuery('customerBillingAccounts').get(),
     ]);
 
     const issues: ReconciliationIssue[] = [];

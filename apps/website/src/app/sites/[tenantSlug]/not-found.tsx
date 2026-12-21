@@ -1,7 +1,9 @@
-import Link from 'next/link';
 import { ArrowLeft, Globe } from 'lucide-react';
+import { getWebsiteDomainTopology } from '@/lib/config';
 
 export default function TenantPublicSiteNotFound() {
+  const marketingOrigin = getWebsiteDomainTopology().marketingOrigin;
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#f8f7f4] px-4 py-16">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
@@ -15,13 +17,13 @@ export default function TenantPublicSiteNotFound() {
           This business website is either not published yet or does not exist.
         </p>
         <div className="mt-6">
-          <Link
-            href="/"
+          <a
+            href={marketingOrigin}
             className="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Return to Athletic Ops
-          </Link>
+            Return to Platform Home
+          </a>
         </div>
       </div>
     </div>

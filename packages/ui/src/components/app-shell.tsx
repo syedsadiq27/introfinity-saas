@@ -30,7 +30,11 @@ export function AppShell({
 }: {
   brand: React.ReactNode;
   sections: NavSection[];
-  renderLink: (item: NavItem, className: string, onNavigate?: () => void) => React.ReactNode;
+  renderLink: (
+    item: NavItem,
+    className: string,
+    onNavigate?: () => void
+  ) => React.ReactNode;
   topBarLeft?: React.ReactNode;
   topBarRight?: React.ReactNode;
   banner?: React.ReactNode;
@@ -128,7 +132,9 @@ export function AppShell({
             </button>
             {topBarLeft}
           </div>
-          <div className="flex shrink-0 items-center gap-2.5">{topBarRight}</div>
+          <div className="flex shrink-0 items-center gap-2.5">
+            {topBarRight}
+          </div>
         </header>
 
         {banner}

@@ -31,6 +31,10 @@ import {
   Skeleton,
   Textarea,
 } from '@saas/ui';
+import {
+  buildTenantPortalEntryUrl,
+  buildTenantPublicSiteUrl,
+} from '@saas/ui/domain-config';
 import { WebsiteMediaSlotCard } from '@/components/website/WebsiteMediaSlotCard';
 import { WebsitePreviewDialog } from '@/components/website/WebsitePreviewDialog';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
@@ -346,6 +350,38 @@ export default function TenantWebsiteManagementPage() {
     },
   });
 
+  const verifyDomainMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiClient.POST(
+        '/v1/tenants/{tenantId}/website/custom-domain/verify',
+        {
+          params: { path: { tenantId } },
+        }
+      );
+      return unwrapApiResponse(res);
+    },
+    onSuccess: (res) => {
+      setSaveError(null);
+      setFeedback(
+        res.verification.status === 'verified'
+          ? `Ownership verified for ${res.customDomain}.`
+          : (res.verification.lastError ??
+              'DNS TXT record not detected yet. Allow time for DNS propagation and try again.')
+      );
+      void queryClient.invalidateQueries({
+        queryKey: tenantQueryKeys(tenantId).website(),
+      });
+    },
+    onError: (err) => {
+      setFeedback(null);
+      setSaveError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Failed to verify custom domain'
+      );
+    },
+  });
+
   if (!canRead) {
     return (
       <ErrorAlert
@@ -357,8 +393,19 @@ export default function TenantWebsiteManagementPage() {
 
   const data = websiteQuery.data;
   const hasGymProduct = data?.enabledProducts.includes('gym') ?? false;
+  const verifiedCustomDomain =
+    data?.config.customDomainVerification.status === 'verified'
+      ? data.config.customDomain
+      : null;
   const publicSiteUrl = data
-    ? `${portalConfig.websiteBaseUrl}/sites/${data.tenantSlug}`
+    ? buildTenantPublicSiteUrl(
+        data.tenantSlug,
+        portalConfig.domains,
+        verifiedCustomDomain
+      )
+    : null;
+  const portalEntryUrl = data
+    ? buildTenantPortalEntryUrl(data.tenantSlug, portalConfig.domains)
     : null;
 
   return (
@@ -454,6 +501,9 @@ export default function TenantWebsiteManagementPage() {
               <span className="font-mono text-[var(--ink-muted)]">
                 {publicSiteUrl}
               </span>
+              {portalEntryUrl ? (
+                <Badge tone="info">Portal entry: {portalEntryUrl}</Badge>
+              ) : null}
               {data.config.customDomain ? (
                 <Badge tone="neutral">
                   Custom domain: {data.config.customDomain}
@@ -735,6 +785,73 @@ export default function TenantWebsiteManagementPage() {
                         />
                       </div>
                     </div>
+                    {data.config.customDomain ? (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-slate-800">
+                              Domain Ownership Verification
+                            </span>
+                            <Badge
+                              tone={
+                                data.config.customDomainVerification.status ===
+                                'verified'
+                                  ? 'success'
+                                  : 'warning'
+                              }
+                            >
+                              {data.config.customDomainVerification.status ===
+                              'verified'
+                                ? 'Verified'
+                                : 'Pending DNS TXT'}
+                            </Badge>
+                          </div>
+                          {canWrite ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              disabled={verifyDomainMutation.isPending}
+                              onClick={() => verifyDomainMutation.mutate()}
+                            >
+                              {verifyDomainMutation.isPending
+                                ? 'Checking DNS…'
+                                : 'Verify Domain'}
+                            </Button>
+                          ) : null}
+                        </div>
+                        {data.config.customDomainVerification.txtHost &&
+                        data.config.customDomainVerification.txtValue ? (
+                          <div className="mt-2.5 grid gap-1.5 text-slate-600">
+                            <p>
+                              Add a DNS{' '}
+                              <span className="font-semibold">TXT</span> record
+                              before activating{' '}
+                              <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-900">
+                                {data.config.customDomain}
+                              </code>
+                              :
+                            </p>
+                            <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono text-[11px] text-slate-800">
+                              <div>
+                                <span className="text-slate-500">Host: </span>
+                                {data.config.customDomainVerification.txtHost}
+                              </div>
+                              <div className="mt-1 break-all">
+                                <span className="text-slate-500">Value: </span>
+                                {data.config.customDomainVerification.txtValue}
+                              </div>
+                            </div>
+                          </div>
+                        ) : null}
+                        {data.config.customDomainVerification.lastError ? (
+                          <p className="mt-2 text-amber-700">
+                            Last check:{' '}
+                            {data.config.customDomainVerification.lastError}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <div className="space-y-1.5">
                       <label
                         htmlFor="web-meta-desc"
@@ -770,7 +887,9 @@ export default function TenantWebsiteManagementPage() {
                     title="Brand Logo"
                     helperText="Square logo shown in the website header."
                     hasAsset={Boolean(data.config.branding.mediaSlots.logo)}
-                    assetVersion={data.config.branding.mediaSlotVersions.logo ?? null}
+                    assetVersion={
+                      data.config.branding.mediaSlotVersions.logo ?? null
+                    }
                     canWrite={canWrite}
                     onChanged={() => {
                       void queryClient.invalidateQueries({
@@ -787,7 +906,9 @@ export default function TenantWebsiteManagementPage() {
                     title="Hero Banner Photo"
                     helperText="Full-width hero photograph behind your headline."
                     hasAsset={Boolean(data.config.branding.mediaSlots.hero)}
-                    assetVersion={data.config.branding.mediaSlotVersions.hero ?? null}
+                    assetVersion={
+                      data.config.branding.mediaSlotVersions.hero ?? null
+                    }
                     canWrite={canWrite}
                     onChanged={() => {
                       void queryClient.invalidateQueries({
@@ -852,7 +973,8 @@ export default function TenantWebsiteManagementPage() {
                             queryKey: tenantQueryKeys(tenantId).website(),
                           });
                           void queryClient.invalidateQueries({
-                            queryKey: tenantQueryKeys(tenantId).websitePreview(),
+                            queryKey:
+                              tenantQueryKeys(tenantId).websitePreview(),
                           });
                         }}
                       />
@@ -1030,141 +1152,143 @@ export default function TenantWebsiteManagementPage() {
 
           {activeTab === 'branches' ? (
             <div className="space-y-4">
-              {data.branches.filter((b) => b.status === 'active').map((branch) => {
-                const draft = branchDrafts[branch.branchId] ?? {
-                  visible: true,
-                  publicDescription: '',
-                  businessHours: '',
-                  publicPhone: branch.phone ?? '',
-                  publicAddress: branch.location ?? '',
-                  mapUrl: '',
-                };
+              {data.branches
+                .filter((b) => b.status === 'active')
+                .map((branch) => {
+                  const draft = branchDrafts[branch.branchId] ?? {
+                    visible: true,
+                    publicDescription: '',
+                    businessHours: '',
+                    publicPhone: branch.phone ?? '',
+                    publicAddress: branch.location ?? '',
+                    mapUrl: '',
+                  };
 
-                return (
-                  <Card key={branch.branchId}>
-                    <CardHeader className="flex-row items-center justify-between gap-4">
-                      <div>
-                        <CardTitle>{branch.name}</CardTitle>
-                        <CardDescription>{branch.location}</CardDescription>
-                      </div>
-                      <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                        <input
-                          type="checkbox"
-                          disabled={!canWrite}
-                          checked={draft.visible}
-                          onChange={(e) =>
-                            setBranchDrafts((prev) => ({
-                              ...prev,
-                              [branch.branchId]: {
-                                ...draft,
-                                visible: e.target.checked,
-                              },
-                            }))
-                          }
-                          className="h-4 w-4 accent-slate-900"
-                        />
-                        Show on website
-                      </label>
-                    </CardHeader>
-                    <CardContent className="grid gap-4 sm:grid-cols-2">
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-slate-600">
-                          Business Hours
+                  return (
+                    <Card key={branch.branchId}>
+                      <CardHeader className="flex-row items-center justify-between gap-4">
+                        <div>
+                          <CardTitle>{branch.name}</CardTitle>
+                          <CardDescription>{branch.location}</CardDescription>
+                        </div>
+                        <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                          <input
+                            type="checkbox"
+                            disabled={!canWrite}
+                            checked={draft.visible}
+                            onChange={(e) =>
+                              setBranchDrafts((prev) => ({
+                                ...prev,
+                                [branch.branchId]: {
+                                  ...draft,
+                                  visible: e.target.checked,
+                                },
+                              }))
+                            }
+                            className="h-4 w-4 accent-slate-900"
+                          />
+                          Show on website
                         </label>
-                        <Input
-                          disabled={!canWrite}
-                          value={draft.businessHours}
-                          onChange={(e) =>
-                            setBranchDrafts((prev) => ({
-                              ...prev,
-                              [branch.branchId]: {
-                                ...draft,
-                                businessHours: e.target.value,
-                              },
-                            }))
-                          }
-                          placeholder="Mon–Sat 6:00 AM – 10:00 PM · Sun 8:00 AM – 8:00 PM"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-slate-600">
-                          Public Phone
-                        </label>
-                        <Input
-                          disabled={!canWrite}
-                          value={draft.publicPhone}
-                          onChange={(e) =>
-                            setBranchDrafts((prev) => ({
-                              ...prev,
-                              [branch.branchId]: {
-                                ...draft,
-                                publicPhone: e.target.value,
-                              },
-                            }))
-                          }
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-slate-600">
-                          Public Address
-                        </label>
-                        <Input
-                          disabled={!canWrite}
-                          value={draft.publicAddress}
-                          onChange={(e) =>
-                            setBranchDrafts((prev) => ({
-                              ...prev,
-                              [branch.branchId]: {
-                                ...draft,
-                                publicAddress: e.target.value,
-                              },
-                            }))
-                          }
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-slate-600">
-                          Google Maps URL (https://)
-                        </label>
-                        <Input
-                          disabled={!canWrite}
-                          value={draft.mapUrl}
-                          onChange={(e) =>
-                            setBranchDrafts((prev) => ({
-                              ...prev,
-                              [branch.branchId]: {
-                                ...draft,
-                                mapUrl: e.target.value,
-                              },
-                            }))
-                          }
-                          placeholder="https://maps.google.com/?q=..."
-                        />
-                      </div>
-                      <div className="space-y-1.5 sm:col-span-2">
-                        <label className="text-xs font-medium text-slate-600">
-                          Public Branch Description
-                        </label>
-                        <Textarea
-                          disabled={!canWrite}
-                          rows={2}
-                          value={draft.publicDescription}
-                          onChange={(e) =>
-                            setBranchDrafts((prev) => ({
-                              ...prev,
-                              [branch.branchId]: {
-                                ...draft,
-                                publicDescription: e.target.value,
-                              },
-                            }))
-                          }
-                          placeholder="Parking availability, specialized studios, or branch highlights."
-                        />
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })}
+                      </CardHeader>
+                      <CardContent className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium text-slate-600">
+                            Business Hours
+                          </label>
+                          <Input
+                            disabled={!canWrite}
+                            value={draft.businessHours}
+                            onChange={(e) =>
+                              setBranchDrafts((prev) => ({
+                                ...prev,
+                                [branch.branchId]: {
+                                  ...draft,
+                                  businessHours: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="Mon–Sat 6:00 AM – 10:00 PM · Sun 8:00 AM – 8:00 PM"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium text-slate-600">
+                            Public Phone
+                          </label>
+                          <Input
+                            disabled={!canWrite}
+                            value={draft.publicPhone}
+                            onChange={(e) =>
+                              setBranchDrafts((prev) => ({
+                                ...prev,
+                                [branch.branchId]: {
+                                  ...draft,
+                                  publicPhone: e.target.value,
+                                },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium text-slate-600">
+                            Public Address
+                          </label>
+                          <Input
+                            disabled={!canWrite}
+                            value={draft.publicAddress}
+                            onChange={(e) =>
+                              setBranchDrafts((prev) => ({
+                                ...prev,
+                                [branch.branchId]: {
+                                  ...draft,
+                                  publicAddress: e.target.value,
+                                },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium text-slate-600">
+                            Google Maps URL (https://)
+                          </label>
+                          <Input
+                            disabled={!canWrite}
+                            value={draft.mapUrl}
+                            onChange={(e) =>
+                              setBranchDrafts((prev) => ({
+                                ...prev,
+                                [branch.branchId]: {
+                                  ...draft,
+                                  mapUrl: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="https://maps.google.com/?q=..."
+                          />
+                        </div>
+                        <div className="space-y-1.5 sm:col-span-2">
+                          <label className="text-xs font-medium text-slate-600">
+                            Public Branch Description
+                          </label>
+                          <Textarea
+                            disabled={!canWrite}
+                            rows={2}
+                            value={draft.publicDescription}
+                            onChange={(e) =>
+                              setBranchDrafts((prev) => ({
+                                ...prev,
+                                [branch.branchId]: {
+                                  ...draft,
+                                  publicDescription: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="Parking availability, specialized studios, or branch highlights."
+                          />
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
             </div>
           ) : null}
 
@@ -1251,7 +1375,9 @@ export default function TenantWebsiteManagementPage() {
                           facilitiesText: e.target.value,
                         }))
                       }
-                      placeholder={'Olympic Lifting Platforms\nFunctional Turf Zone\nCardio Deck\nRecovery & Sauna'}
+                      placeholder={
+                        'Olympic Lifting Platforms\nFunctional Turf Zone\nCardio Deck\nRecovery & Sauna'
+                      }
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -1272,7 +1398,9 @@ export default function TenantWebsiteManagementPage() {
                           servicesText: e.target.value,
                         }))
                       }
-                      placeholder={'1-on-1 Personal Training\nStrength & Conditioning Classes\nBody Composition Scans\nNutrition Coaching'}
+                      placeholder={
+                        '1-on-1 Personal Training\nStrength & Conditioning Classes\nBody Composition Scans\nNutrition Coaching'
+                      }
                     />
                   </div>
                 </div>

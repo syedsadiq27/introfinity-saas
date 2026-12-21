@@ -9,6 +9,7 @@ import {
   isValidLocale,
   isValidTimeZone,
 } from '../../common/localization';
+import { isValidTenantSlug } from '../../config/domain-policy';
 import { isRegisteredProductKey } from '../access-control/access-policy';
 import { SUBSCRIPTION_STATUSES, TENANT_STATUSES } from './tenant.types';
 
@@ -165,8 +166,11 @@ export const provisionTenantBodySchema = z
       .trim()
       .toLowerCase()
       .min(2)
-      .max(64)
-      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+      .max(63)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+      .refine((value) => isValidTenantSlug(value), {
+        message: 'Tenant slug is reserved and cannot be used',
+      }),
     ownerEmail: z.string().trim().email().max(254),
     timezone: ianaTimezoneSchema.default('UTC'),
     currency: isoCurrencySchema.default('USD'),

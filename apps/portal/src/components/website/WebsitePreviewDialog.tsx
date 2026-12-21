@@ -10,13 +10,7 @@ import {
   unwrapApiResponse,
   type components,
 } from '@saas/api-client';
-import {
-  Badge,
-  Dialog,
-  DialogContent,
-  ErrorAlert,
-  Skeleton,
-} from '@saas/ui';
+import { Badge, Dialog, DialogContent, ErrorAlert, Skeleton } from '@saas/ui';
 import { portalConfig } from '@/lib/config';
 import { useAuth } from '@/providers/auth-provider';
 
@@ -46,7 +40,9 @@ function extractSlotFromMediaUrl(url: string | null): MediaSlot | null {
     return null;
   }
   const clean = url.split('?')[0] ?? '';
-  const match = clean.match(/\/media\/(logo|hero|gallery_1|gallery_2|gallery_3)$/);
+  const match = clean.match(
+    /\/media\/(logo|hero|gallery_1|gallery_2|gallery_3)$/
+  );
   return (match?.[1] as MediaSlot | undefined) ?? null;
 }
 
@@ -64,9 +60,12 @@ export function WebsitePreviewDialog({
     queryKey: tenantQueryKeys(tenantId).websitePreview(),
     enabled: open,
     queryFn: async () => {
-      const res = await apiClient.GET('/v1/tenants/{tenantId}/website/preview', {
-        params: { path: { tenantId } },
-      });
+      const res = await apiClient.GET(
+        '/v1/tenants/{tenantId}/website/preview',
+        {
+          params: { path: { tenantId } },
+        }
+      );
       return unwrapApiResponse(res).site as PublicWebsitePayload;
     },
   });
@@ -191,7 +190,9 @@ export function WebsitePreviewDialog({
                 /sites/{site.slug}
               </span>
               <Badge tone={site.published ? 'success' : 'warning'}>
-                {site.published ? 'Published live (draft preview)' : 'Draft preview'}
+                {site.published
+                  ? 'Published live (draft preview)'
+                  : 'Draft preview'}
               </Badge>
             </div>
 
@@ -294,9 +295,7 @@ export function WebsitePreviewDialog({
                       <p className="font-semibold text-slate-900">
                         {plan.name}
                       </p>
-                      <p className="text-slate-500">
-                        {plan.durationMonths} mo
-                      </p>
+                      <p className="text-slate-500">{plan.durationMonths} mo</p>
                       <p className="mt-2 font-semibold text-slate-900">
                         {plan.priceVisible && plan.priceMinor !== null
                           ? formatMinor(plan.priceMinor, plan.currency)
@@ -347,7 +346,9 @@ export function WebsitePreviewDialog({
             ) : null}
 
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600">
-              <p className="font-semibold text-slate-900">Public Contact Info</p>
+              <p className="font-semibold text-slate-900">
+                Public Contact Info
+              </p>
               <div className="mt-1.5 flex flex-wrap gap-3">
                 {site.contact.phone ? (
                   <span className="flex items-center gap-1">

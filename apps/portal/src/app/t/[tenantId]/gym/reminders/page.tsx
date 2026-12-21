@@ -138,18 +138,15 @@ export default function GymRemindersPage() {
     enabled: can('tenant:notifications:read'),
     queryFn: async () =>
       unwrapApiResponse(
-        await apiClient.GET(
-          '/v1/tenants/{tenantId}/notifications/deliveries',
-          {
-            params: {
-              path: { tenantId },
-              query: {
-                branchId: selectedBranchId ?? undefined,
-                limit: 20,
-              },
+        await apiClient.GET('/v1/tenants/{tenantId}/notifications/deliveries', {
+          params: {
+            path: { tenantId },
+            query: {
+              branchId: selectedBranchId ?? undefined,
+              limit: 20,
             },
-          }
-        )
+          },
+        })
       ),
   });
 

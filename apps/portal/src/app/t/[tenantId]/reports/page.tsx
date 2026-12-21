@@ -31,6 +31,7 @@ import {
 } from '@saas/ui';
 import { CollectionTrendChart } from '@/components/collection-trend-chart';
 import { useTenantPermissions } from '@/hooks/use-tenant-permissions';
+import { REPORT_STALE_TIME_MS } from '@/lib/query-defaults';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
@@ -101,6 +102,7 @@ export default function ReportsPage() {
     enabled:
       canReadFinancials &&
       (period !== 'custom' || Boolean(customFrom && customTo)),
+    staleTime: REPORT_STALE_TIME_MS,
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET(
@@ -123,6 +125,7 @@ export default function ReportsPage() {
     enabled:
       canReadMemberships &&
       (period !== 'custom' || Boolean(customFrom && customTo)),
+    staleTime: REPORT_STALE_TIME_MS,
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET(

@@ -85,6 +85,7 @@ import {
   tenantWebsiteConfigSchema,
   updateTenantWebsiteBodySchema,
   uploadWebsiteMediaResponseSchema,
+  verifyCustomDomainResponseSchema,
 } from './business/websites/website.schemas';
 import {
   getPlatformInquiryResponseSchema,
@@ -168,6 +169,7 @@ import {
   platformAdminResponseSchema,
   platformAdminSchema,
   platformMeResponseSchema,
+  revokeSessionsResponseSchema,
   tenantDiscoverySchema,
   updateMeBodySchema,
   updateMeResponseSchema,
@@ -277,6 +279,11 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
   {
     name: 'PlatformMeResponse',
     schema: platformMeResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'RevokeSessionsResponse',
+    schema: revokeSessionsResponseSchema,
     io: 'output',
   },
   {
@@ -934,6 +941,11 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     io: 'output',
   },
   {
+    name: 'VerifyCustomDomainResponse',
+    schema: verifyCustomDomainResponseSchema,
+    io: 'output',
+  },
+  {
     name: 'TenantInquiryRecord',
     schema: tenantInquiryRecordSchema,
     io: 'output',
@@ -1118,6 +1130,11 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     expectsBody: true,
     successStatus: '200',
   },
+  {
+    method: 'post',
+    path: '/v1/me/revoke-sessions',
+    successStatus: '201',
+  },
   { method: 'get', path: '/v1/platform/me', successStatus: '200' },
   { method: 'get', path: '/v1/platform/overview', successStatus: '200' },
   { method: 'get', path: '/v1/platform/admins', successStatus: '200' },
@@ -1128,6 +1145,11 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
     successStatus: '201',
   },
   { method: 'delete', path: '/v1/platform/admins/{uid}', successStatus: '200' },
+  {
+    method: 'post',
+    path: '/v1/platform/admins/{uid}/revoke-sessions',
+    successStatus: '201',
+  },
   { method: 'get', path: '/v1/platform/tenants', successStatus: '200' },
   {
     method: 'post',
@@ -1883,6 +1905,11 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
   {
     method: 'post',
     path: '/v1/tenants/{tenantId}/website/unpublish',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/website/custom-domain/verify',
     successStatus: '200',
   },
   {

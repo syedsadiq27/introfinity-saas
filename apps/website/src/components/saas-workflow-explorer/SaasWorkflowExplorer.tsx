@@ -33,7 +33,8 @@ const WORKFLOW_TABS: Array<{
     id: 'inquiries',
     step: '01',
     label: 'Lead to Member',
-    headline: 'Turn every walk-in, phone call, and website visit into a member.',
+    headline:
+      'Turn every walk-in, phone call, and website visit into a member.',
     summary:
       'Every prospect lands in one branch-aware pipeline with follow-up dates and notes. When they join, convert them in one click without re-typing a single field.',
     icon: Users,
@@ -138,25 +139,18 @@ export function SaasWorkflowExplorer() {
 
   function handleConvertProspect(id: string) {
     setProspects((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, converted: true } : item
-      )
+      prev.map((item) => (item.id === id ? { ...item, converted: true } : item))
     );
   }
 
   function handleSendReminder(id: string) {
     setRenewals((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, reminded: true } : item
-      )
+      prev.map((item) => (item.id === id ? { ...item, reminded: true } : item))
     );
   }
 
   return (
-    <section
-      id="workflows"
-      className="bg-[#f7f5f0] py-20 sm:py-28 lg:py-32"
-    >
+    <section id="workflows" className="bg-[#f7f5f0] py-20 sm:py-28 lg:py-32">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="max-w-3xl">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#e84d1c]">
@@ -265,7 +259,9 @@ export function SaasWorkflowExplorer() {
                       }
                       animate={{ opacity: 1, x: 0 }}
                       exit={
-                        prefersReducedMotion ? undefined : { opacity: 0, x: -16 }
+                        prefersReducedMotion
+                          ? undefined
+                          : { opacity: 0, x: -16 }
                       }
                       transition={{ duration: 0.25 }}
                       className="space-y-3"
@@ -332,7 +328,9 @@ export function SaasWorkflowExplorer() {
                       }
                       animate={{ opacity: 1, x: 0 }}
                       exit={
-                        prefersReducedMotion ? undefined : { opacity: 0, x: -16 }
+                        prefersReducedMotion
+                          ? undefined
+                          : { opacity: 0, x: -16 }
                       }
                       transition={{ duration: 0.25 }}
                       className="space-y-3"
@@ -396,7 +394,9 @@ export function SaasWorkflowExplorer() {
                       }
                       animate={{ opacity: 1, x: 0 }}
                       exit={
-                        prefersReducedMotion ? undefined : { opacity: 0, x: -16 }
+                        prefersReducedMotion
+                          ? undefined
+                          : { opacity: 0, x: -16 }
                       }
                       transition={{ duration: 0.25 }}
                       className="space-y-4"
@@ -498,7 +498,9 @@ export function SaasWorkflowExplorer() {
                       }
                       animate={{ opacity: 1, x: 0 }}
                       exit={
-                        prefersReducedMotion ? undefined : { opacity: 0, x: -16 }
+                        prefersReducedMotion
+                          ? undefined
+                          : { opacity: 0, x: -16 }
                       }
                       transition={{ duration: 0.25 }}
                       className="space-y-4"
@@ -514,7 +516,8 @@ export function SaasWorkflowExplorer() {
                           ) : (
                             <EyeOff className="h-3.5 w-3.5 text-[#5c5f66]" />
                           )}
-                          Public Pricing: {showPublicPrices ? 'Visible' : 'Hidden'}
+                          Public Pricing:{' '}
+                          {showPublicPrices ? 'Visible' : 'Hidden'}
                         </button>
 
                         <div className="flex items-center gap-2">

@@ -197,6 +197,32 @@ export class TenantWebsiteController {
     );
   }
 
+  @Post('custom-domain/verify')
+  @HttpCode(HttpStatus.OK)
+  @RequireTenantPermission('tenant:website:write')
+  @RequireRevocationCheck()
+  @ApiIdParam('tenantId', 'Tenant identifier')
+  @ApiOperation({
+    summary: 'Verify DNS TXT ownership for the configured tenant custom domain',
+  })
+  @ApiZodResponse(
+    200,
+    'VerifyCustomDomainResponse',
+    'Custom domain ownership verification result'
+  )
+  @ApiStandardErrors([400, 401, 403])
+  async verifyCustomDomain(
+    @CurrentTenantContext() context: TenantRequestContext,
+    @CurrentIdentity() identity: VerifiedIdentity,
+    @Req() req: TenantAuthenticatedRequest
+  ) {
+    return this.websiteRepository.verifyCustomDomainOwnership({
+      tenantId: context.tenant.tenantId,
+      actorUid: identity.uid,
+      requestId: req.requestId ?? 'unknown',
+    });
+  }
+
   @Put('media/:slot')
   @RequireTenantPermission('tenant:website:write')
   @RequireRevocationCheck()

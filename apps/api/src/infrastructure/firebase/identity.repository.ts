@@ -74,6 +74,21 @@ export class IdentityRepository {
     identity: VerifiedIdentity
   ): Promise<UserProfileRecord> {
     const ref = this.firebase.firestore.doc(`users/${identity.uid}`);
+    const existingSnap = await ref.get();
+    if (existingSnap.exists) {
+      const existingProfile = mapUserProfile(
+        identity.uid,
+        existingSnap.data() as Record<string, unknown>
+      );
+      if (existingProfile.status === 'disabled') {
+        throw new ForbiddenException({
+          code: 'ACCOUNT_DISABLED',
+          message: 'User account is disabled',
+        });
+      }
+      return existingProfile;
+    }
+
     const profile = await this.firebase.firestore.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       if (snap.exists) {
@@ -153,6 +168,35 @@ export class IdentityRepository {
       .limit(Math.min(Math.max(limit, 1), 100))
       .get();
 
+    if (snap.empty) {
+      return [];
+    }
+
+    const tenantRefs = snap.docs.map((doc) =>
+      this.firebase.firestore.doc(`tenants/${doc.id}`)
+    );
+    const tenantSnaps = await this.firebase.firestore.getAll(...tenantRefs);
+    const tenantMeta = new Map<
+      string,
+      { slug: string | null; name: string | null }
+    >();
+    for (const tenantSnap of tenantSnaps) {
+      if (!tenantSnap.exists) {
+        continue;
+      }
+      const raw = tenantSnap.data() as Record<string, unknown>;
+      tenantMeta.set(tenantSnap.id, {
+        slug:
+          typeof raw.slug === 'string' && raw.slug.trim()
+            ? raw.slug.trim().toLowerCase()
+            : null,
+        name:
+          typeof raw.name === 'string' && raw.name.trim()
+            ? raw.name.trim()
+            : null,
+      });
+    }
+
     return snap.docs.map((doc) => {
       const data = doc.data() as Record<string, unknown>;
       const rawStaff =
@@ -163,9 +207,12 @@ export class IdentityRepository {
         data.customer && typeof data.customer === 'object'
           ? (data.customer as Record<string, unknown>)
           : null;
+      const meta = tenantMeta.get(doc.id);
 
       return {
         tenantId: doc.id,
+        tenantSlug: meta?.slug ?? null,
+        tenantName: meta?.name ?? null,
         staff:
           rawStaff &&
           typeof rawStaff.roleId === 'string' &&
@@ -406,7 +453,7 @@ export class IdentityRepository {
       `platformAuditLogs/${auditId}`
     );
 
-    return this.firebase.firestore.runTransaction(async (tx) => {
+    const revoked = await this.firebase.firestore.runTransaction(async (tx) => {
       await revalidatePlatformActorInTransaction(
         this.firebase.firestore,
         tx,
@@ -466,9 +513,83 @@ export class IdentityRepository {
 
       return {
         ...existing,
-        status: 'revoked',
+        status: 'revoked' as const,
         updatedAt: now.toDate().toISOString(),
       };
     });
+
+    await this.revokeRefreshTokensBestEffort(input.uid);
+    return revoked;
+  }
+
+  private async revokeRefreshTokensBestEffort(uid: string): Promise<void> {
+    try {
+      await this.firebase.auth.revokeRefreshTokens(uid);
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/user-not-found') {
+        return;
+      }
+      throw error;
+    }
+  }
+
+  async getOperatorMfaStatus(uid: string): Promise<string[]> {
+    try {
+      const userRecord = await this.firebase.auth.getUser(uid);
+      const enrolled = userRecord.multiFactor?.enrolledFactors ?? [];
+      return enrolled
+        .map((factor) => factor.factorId)
+        .filter((factorId): factorId is string => typeof factorId === 'string');
+    } catch {
+      return [];
+    }
+  }
+
+  async revokeUserSessions(input: {
+    targetUid: string;
+    actorUid: string;
+    requestId: string;
+    platformAuditAction?: string;
+  }): Promise<{ uid: string; revokedAt: string }> {
+    try {
+      await this.firebase.auth.revokeRefreshTokens(input.targetUid);
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/user-not-found') {
+        throw new NotFoundException({
+          code: 'NOT_FOUND',
+          message: 'User account not found',
+        });
+      }
+      throw error;
+    }
+
+    const now = Timestamp.now();
+    if (input.platformAuditAction) {
+      const auditId = randomUUID();
+      await this.firebase.firestore.doc(`platformAuditLogs/${auditId}`).set({
+        eventId: auditId,
+        actorUid: input.actorUid,
+        action: input.platformAuditAction,
+        targetType: 'user',
+        targetId: input.targetUid,
+        tenantId: null,
+        requestId: input.requestId,
+        metadata: {},
+        createdAt: now,
+      });
+    }
+
+    return {
+      uid: input.targetUid,
+      revokedAt: now.toDate().toISOString(),
+    };
   }
 }

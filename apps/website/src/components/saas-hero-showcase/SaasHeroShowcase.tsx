@@ -91,30 +91,32 @@ export function SaasHeroShowcase() {
             </motion.div>
 
             <h1 className="mt-6 font-[family-name:var(--font-display-saas)] text-[clamp(2.65rem,5.4vw,4.75rem)] leading-[0.98] font-bold tracking-[-0.04em] text-[#111214]">
-              {['Run every branch', 'like a flagship', 'without the chaos.'].map(
-                (line, index) => (
-                  <span key={line} className="block overflow-hidden pb-1">
-                    <motion.span
-                      className="block"
-                      initial={
-                        prefersReducedMotion ? false : { y: '105%', opacity: 0 }
-                      }
-                      animate={{ y: '0%', opacity: 1 }}
-                      transition={{
-                        duration: 0.65,
-                        delay: index * 0.09,
-                        ease: [0.22, 1, 0.36, 1],
-                      }}
-                    >
-                      {index === 2 ? (
-                        <span className="text-[#16332b]">{line}</span>
-                      ) : (
-                        line
-                      )}
-                    </motion.span>
-                  </span>
-                )
-              )}
+              {[
+                'Run every branch',
+                'like a flagship',
+                'without the chaos.',
+              ].map((line, index) => (
+                <span key={line} className="block overflow-hidden pb-1">
+                  <motion.span
+                    className="block"
+                    initial={
+                      prefersReducedMotion ? false : { y: '105%', opacity: 0 }
+                    }
+                    animate={{ y: '0%', opacity: 1 }}
+                    transition={{
+                      duration: 0.65,
+                      delay: index * 0.09,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                  >
+                    {index === 2 ? (
+                      <span className="text-[#16332b]">{line}</span>
+                    ) : (
+                      line
+                    )}
+                  </motion.span>
+                </span>
+              ))}
             </h1>
 
             <motion.p
@@ -267,7 +269,9 @@ export function SaasHeroShowcase() {
                       }
                       animate={{ opacity: 1, y: 0 }}
                       exit={
-                        prefersReducedMotion ? undefined : { opacity: 0, y: -10 }
+                        prefersReducedMotion
+                          ? undefined
+                          : { opacity: 0, y: -10 }
                       }
                       transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
                       className="flex items-start gap-3.5 rounded-xl bg-white/[0.06] p-3.5"

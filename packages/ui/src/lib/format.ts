@@ -37,7 +37,9 @@ export function formatMinorCurrency(
   }
 }
 
-export function formatCalendarDate(dateString: string | null | undefined): string {
+export function formatCalendarDate(
+  dateString: string | null | undefined
+): string {
   if (!dateString) {
     return '—';
   }
@@ -104,10 +106,7 @@ export function formatDateTime(isoString: string | null | undefined): string {
 }
 
 export function getInitials(name: string): string {
-  const parts = name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
+  const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) {
     return '?';
   }

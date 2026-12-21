@@ -16,6 +16,7 @@ import {
 } from './auth.decorators';
 import {
   evaluatePlatformAccess,
+  isPlatformEmailVerificationRequired,
   isPlatformMfaRequired,
   isPlatformRoutePath,
 } from './auth-policy';
@@ -75,6 +76,9 @@ export class PlatformAuthGuard implements CanActivate {
       admin,
       requiredPermissions,
       requireMfa: isPlatformMfaRequired(this.env.appEnv),
+      requireVerifiedEmail: isPlatformEmailVerificationRequired(
+        this.env.appEnv
+      ),
       requireFreshAuth,
     });
 

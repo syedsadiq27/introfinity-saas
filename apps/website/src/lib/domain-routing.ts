@@ -1,33 +1,34 @@
+import {
+  DOMAIN_UNAVAILABLE_PATH,
+  type DomainTopology,
+  parseRequestHostHeader,
+  resolveWebsiteHostRouteAction,
+  type WebsiteRouteAction,
+} from '@saas/ui/domain-config';
+import { getWebsiteDomainTopology } from './config';
 import { resolveCustomDomainSlug } from './public-api';
 
-const PLATFORM_HOSTS = new Set([
-  'localhost',
-  '127.0.0.1',
-  '0.0.0.0',
-  'website',
-]);
+export { DOMAIN_UNAVAILABLE_PATH, type WebsiteRouteAction };
 
 export function normalizeRequestHost(hostHeader: string | null): string | null {
-  if (!hostHeader) {
-    return null;
-  }
-  const clean = hostHeader.trim().toLowerCase().replace(/:\d+$/, '');
-  if (!clean || PLATFORM_HOSTS.has(clean)) {
-    return null;
-  }
-  const configuredRoot = process.env.PLATFORM_PRIMARY_HOST?.trim().toLowerCase();
-  if (configuredRoot && clean === configuredRoot) {
-    return null;
-  }
-  return clean;
+  return parseRequestHostHeader(hostHeader);
 }
 
-export async function resolveTenantSlugForHost(
-  hostHeader: string | null
-): Promise<string | null> {
-  const normalized = normalizeRequestHost(hostHeader);
-  if (!normalized) {
-    return null;
-  }
-  return resolveCustomDomainSlug(normalized);
+export async function resolveWebsiteRouteAction(params: {
+  hostHeader: string | null;
+  pathname: string;
+  search?: string;
+  topology?: DomainTopology;
+  allowLocalhostSubdomains?: boolean;
+  resolveCustomDomain?: (host: string) => Promise<string | null>;
+}): Promise<WebsiteRouteAction> {
+  return resolveWebsiteHostRouteAction({
+    hostHeader: params.hostHeader,
+    pathname: params.pathname,
+    search: params.search,
+    topology: params.topology ?? getWebsiteDomainTopology(),
+    allowLocalhostSubdomains:
+      params.allowLocalhostSubdomains ?? process.env.NODE_ENV !== 'production',
+    resolveCustomDomain: params.resolveCustomDomain ?? resolveCustomDomainSlug,
+  });
 }

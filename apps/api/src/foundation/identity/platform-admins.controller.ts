@@ -72,8 +72,10 @@ export class PlatformSessionController {
     @CurrentIdentity() identity: VerifiedIdentity,
     @Req() request: AuthenticatedRequest
   ) {
-    const profile =
-      await this.identityRepository.getOrCreateUserProfile(identity);
+    const [profile, enrolledSecondFactors] = await Promise.all([
+      this.identityRepository.getOrCreateUserProfile(identity),
+      this.identityRepository.getOperatorMfaStatus(identity.uid),
+    ]);
     const admin = request.platformAdmin!;
     const registeredProducts = getRegisteredProductKeys().map((key) => ({
       key,
@@ -88,10 +90,12 @@ export class PlatformSessionController {
         uid: identity.uid,
         email: profile.email ?? identity.email,
         displayName: profile.displayName,
+        emailVerified: identity.emailVerified,
         status: admin.status,
         permissions: admin.permissions,
         mfaRequired: isPlatformMfaRequired(this.env.appEnv),
         mfaVerified: hasValidPlatformMfa(identity),
+        enrolledSecondFactors,
         authTime: identity.authTime,
         freshAuthExpiresAt,
       },
@@ -188,5 +192,32 @@ export class PlatformAdminsController {
       requestId: request.requestId ?? 'unknown',
     });
     return { admin };
+  }
+
+  @Post(':uid/revoke-sessions')
+  @RequireFreshAuth()
+  @ApiOperation({
+    summary:
+      'Revoke active Firebase Auth refresh tokens for a platform operator',
+  })
+  @ApiIdParam('uid', 'Firebase Auth UID of the target operator')
+  @ApiZodResponse(
+    201,
+    'RevokeSessionsResponse',
+    'Session revocation confirmation'
+  )
+  @ApiStandardErrors([400, 401, 403, 404])
+  async revokeAdminSessions(
+    @CurrentIdentity() identity: VerifiedIdentity,
+    @Req() request: AuthenticatedRequest,
+    @Param('uid') rawUid: string
+  ): Promise<{ uid: string; revokedAt: string }> {
+    const uid = parseOrThrow(resourceIdSchema, rawUid, 'Invalid operator UID');
+    return this.identityRepository.revokeUserSessions({
+      targetUid: uid,
+      actorUid: identity.uid,
+      requestId: request.requestId ?? 'unknown',
+      platformAuditAction: 'platform_admin.sessions_revoked',
+    });
   }
 }

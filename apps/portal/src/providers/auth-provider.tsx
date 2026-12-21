@@ -7,10 +7,7 @@ import {
   signOut as firebaseSignOut,
   type User,
 } from 'firebase/auth';
-import {
-  createApiClient,
-  type SaasApiClient,
-} from '@saas/api-client';
+import { createApiClient, type SaasApiClient } from '@saas/api-client';
 import { portalConfig } from '@/lib/config';
 import { getPortalAuth } from '@/lib/firebase-auth';
 

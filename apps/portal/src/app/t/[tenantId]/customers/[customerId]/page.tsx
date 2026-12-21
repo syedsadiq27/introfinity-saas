@@ -256,15 +256,12 @@ export default function CustomerDetailPage() {
     enabled: Boolean(customer) && can('tenant:notifications:read'),
     queryFn: async () =>
       unwrapApiResponse(
-        await apiClient.GET(
-          '/v1/tenants/{tenantId}/notifications/deliveries',
-          {
-            params: {
-              path: { tenantId },
-              query: { customerId, limit: 30 },
-            },
-          }
-        )
+        await apiClient.GET('/v1/tenants/{tenantId}/notifications/deliveries', {
+          params: {
+            path: { tenantId },
+            query: { customerId, limit: 30 },
+          },
+        })
       ),
   });
 
@@ -308,7 +305,9 @@ export default function CustomerDetailPage() {
       setPhone(customer.phone ?? '');
       setEmail(customer.email ?? '');
       setBranchId(customer.branchId);
-      setWhatsappOptIn(customer.communicationPreferences?.whatsappOptIn ?? true);
+      setWhatsappOptIn(
+        customer.communicationPreferences?.whatsappOptIn ?? true
+      );
       setLinkEmail(customer.email ?? '');
     }
   }, [customer]);
@@ -543,7 +542,13 @@ export default function CustomerDetailPage() {
   const tabs: Array<{ id: ProfileTab; label: string; count?: number }> = [
     { id: 'overview', label: 'Overview' },
     ...(can('gym:memberships:read')
-      ? [{ id: 'memberships' as const, label: 'Memberships', count: memberships.length }]
+      ? [
+          {
+            id: 'memberships' as const,
+            label: 'Memberships',
+            count: memberships.length,
+          },
+        ]
       : []),
     ...(can('tenant:invoices:read')
       ? [{ id: 'billing' as const, label: 'Billing', count: invoices.length }]
@@ -653,7 +658,9 @@ export default function CustomerDetailPage() {
                 ) : null}
                 <span>
                   Member since{' '}
-                  {formatCalendarDate(customer.dateJoined ?? customer.createdAt)}
+                  {formatCalendarDate(
+                    customer.dateJoined ?? customer.createdAt
+                  )}
                 </span>
                 <Badge
                   tone={
@@ -943,7 +950,9 @@ export default function CustomerDetailPage() {
               <div className="flex justify-between gap-4 py-2.5">
                 <dt className="text-[var(--ink-muted)]">Member Since</dt>
                 <dd className="font-medium text-[var(--ink-primary)]">
-                  {formatCalendarDate(customer.dateJoined ?? customer.createdAt)}
+                  {formatCalendarDate(
+                    customer.dateJoined ?? customer.createdAt
+                  )}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-4 py-2.5">
@@ -1070,7 +1079,8 @@ export default function CustomerDetailPage() {
                 title="No memberships yet"
                 description="Enroll this member in a plan to begin their membership."
                 action={
-                  can('gym:memberships:write') && customer.status === 'active' ? (
+                  can('gym:memberships:write') &&
+                  customer.status === 'active' ? (
                     <Button size="sm" onClick={() => setEnrollOpen(true)}>
                       <Plus className="h-4 w-4" />
                       Enroll & Bill
@@ -1147,9 +1157,9 @@ export default function CustomerDetailPage() {
                               <History className="h-3.5 w-3.5" />
                               History
                             </Button>
-                          {can('gym:memberships:write') &&
-                          m.effectiveStatus !== 'canceled' &&
-                          m.effectiveStatus !== 'archived' ? (
+                            {can('gym:memberships:write') &&
+                            m.effectiveStatus !== 'canceled' &&
+                            m.effectiveStatus !== 'archived' ? (
                               <>
                                 <Button
                                   variant="secondary"
@@ -1234,9 +1244,9 @@ export default function CustomerDetailPage() {
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-2 border-t border-[var(--border-hairline)] pt-3">
-                          {can('gym:memberships:write') &&
-                          m.effectiveStatus !== 'canceled' &&
-                          m.effectiveStatus !== 'archived' ? (
+                      {can('gym:memberships:write') &&
+                      m.effectiveStatus !== 'canceled' &&
+                      m.effectiveStatus !== 'archived' ? (
                         <Button
                           variant="secondary"
                           size="sm"
@@ -1266,9 +1276,9 @@ export default function CustomerDetailPage() {
                         <History className="h-3.5 w-3.5" />
                         History
                       </Button>
-                          {can('gym:memberships:write') &&
-                          m.effectiveStatus !== 'canceled' &&
-                          m.effectiveStatus !== 'archived' ? (
+                      {can('gym:memberships:write') &&
+                      m.effectiveStatus !== 'canceled' &&
+                      m.effectiveStatus !== 'archived' ? (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -1920,9 +1930,7 @@ export default function CustomerDetailPage() {
                 size="sm"
                 disabled={updateCustomerMutation.isPending}
               >
-                {updateCustomerMutation.isPending
-                  ? 'Saving…'
-                  : 'Save changes'}
+                {updateCustomerMutation.isPending ? 'Saving…' : 'Save changes'}
               </Button>
             </div>
           </form>
@@ -2113,9 +2121,7 @@ export default function CustomerDetailPage() {
                 size="sm"
                 disabled={linkInviteMutation.isPending}
               >
-                {linkInviteMutation.isPending
-                  ? 'Sending…'
-                  : 'Send invitation'}
+                {linkInviteMutation.isPending ? 'Sending…' : 'Send invitation'}
               </Button>
             </div>
           </form>

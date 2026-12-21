@@ -260,9 +260,15 @@ test('Phase 2 global identity, profile allowlist, platform authorization, revoca
           .expect(200);
         assert.equal(revoked.body.admin.status, 'revoked');
 
+        const staleOwnerRes = await request(app.getHttpServer())
+          .get('/v1/platform/admins')
+          .set('Authorization', `Bearer ${ownerToken}`);
+        assert.ok(staleOwnerRes.status === 401 || staleOwnerRes.status === 403);
+
+        const freshOwnerToken = await signIn('owner-a@synthetic.example');
         await request(app.getHttpServer())
           .get('/v1/platform/admins')
-          .set('Authorization', `Bearer ${ownerToken}`)
+          .set('Authorization', `Bearer ${freshOwnerToken}`)
           .expect(403);
 
         const auditSnap = await adminDb.collection('platformAuditLogs').get();

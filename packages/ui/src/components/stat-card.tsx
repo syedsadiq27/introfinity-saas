@@ -20,7 +20,8 @@ export function StatCard({
     <div
       className={cn(
         'rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-[0_1px_2px_rgba(17,19,21,0.03)]',
-        tone === 'brand' && 'border-[var(--brand-soft-border)] bg-[var(--brand-soft)]/40',
+        tone === 'brand' &&
+          'border-[var(--brand-soft-border)] bg-[var(--brand-soft)]/40',
         tone === 'warning' && 'border-amber-200 bg-amber-50/40',
         className
       )}

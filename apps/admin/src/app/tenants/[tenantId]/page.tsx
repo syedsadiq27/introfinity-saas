@@ -491,66 +491,67 @@ function TenantDetailContent() {
             {canLifecycle ? (
               <>
                 {tenant.status === 'active' ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setLifecycleReason('');
-                    setLifecycleError(null);
-                    setLifecycleModal({
-                      targetStatus: 'suspended',
-                      title: `Suspend ${tenant.name}`,
-                      description:
-                        'Suspending pauses tenant operations immediately. Owners can still view their subscription status.',
-                    });
-                  }}
-                >
-                  <PauseCircle className="h-4 w-4 text-amber-600" />
-                  Suspend
-                </Button>
-              ) : null}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setLifecycleReason('');
+                      setLifecycleError(null);
+                      setLifecycleModal({
+                        targetStatus: 'suspended',
+                        title: `Suspend ${tenant.name}`,
+                        description:
+                          'Suspending pauses tenant operations immediately. Owners can still view their subscription status.',
+                      });
+                    }}
+                  >
+                    <PauseCircle className="h-4 w-4 text-amber-600" />
+                    Suspend
+                  </Button>
+                ) : null}
 
-              {tenant.status === 'suspended' || tenant.status === 'archived' ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setLifecycleReason('');
-                    setLifecycleError(null);
-                    setLifecycleModal({
-                      targetStatus: 'active',
-                      title: `Reactivate ${tenant.name}`,
-                      description:
-                        'Restores active operational status. Requires at least one active tenant owner and an audit reason when restoring from archive.',
-                    });
-                  }}
-                >
-                  <PlayCircle className="h-4 w-4 text-emerald-600" />
-                  Reactivate
-                </Button>
-              ) : null}
+                {tenant.status === 'suspended' ||
+                tenant.status === 'archived' ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setLifecycleReason('');
+                      setLifecycleError(null);
+                      setLifecycleModal({
+                        targetStatus: 'active',
+                        title: `Reactivate ${tenant.name}`,
+                        description:
+                          'Restores active operational status. Requires at least one active tenant owner and an audit reason when restoring from archive.',
+                      });
+                    }}
+                  >
+                    <PlayCircle className="h-4 w-4 text-emerald-600" />
+                    Reactivate
+                  </Button>
+                ) : null}
 
-              {tenant.status !== 'archived' ? (
-                <Button
-                  variant="danger"
-                  size="sm"
-                  onClick={() => {
-                    setLifecycleReason('');
-                    setLifecycleError(null);
-                    setLifecycleModal({
-                      targetStatus: 'archived',
-                      title: `Archive ${tenant.name}`,
-                      description:
-                        tenant.status === 'pending'
-                          ? 'Archiving a pending tenant cancels onboarding and revokes all pending owner invitations.'
-                          : 'Archiving locks tenant access while preserving data for audit and potential restoration.',
-                    });
-                  }}
-                >
-                  <Archive className="h-4 w-4" />
-                  Archive
-                </Button>
-              ) : null}
+                {tenant.status !== 'archived' ? (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => {
+                      setLifecycleReason('');
+                      setLifecycleError(null);
+                      setLifecycleModal({
+                        targetStatus: 'archived',
+                        title: `Archive ${tenant.name}`,
+                        description:
+                          tenant.status === 'pending'
+                            ? 'Archiving a pending tenant cancels onboarding and revokes all pending owner invitations.'
+                            : 'Archiving locks tenant access while preserving data for audit and potential restoration.',
+                      });
+                    }}
+                  >
+                    <Archive className="h-4 w-4" />
+                    Archive
+                  </Button>
+                ) : null}
               </>
             ) : null}
           </div>

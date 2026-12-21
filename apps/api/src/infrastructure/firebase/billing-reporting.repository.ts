@@ -38,7 +38,11 @@ import type {
   PdfInvoiceAllocationLine,
   PdfPaymentAllocatedInvoice,
 } from '../pdf/billing-pdf.service';
-import { BillingInvoiceRepository } from './billing-invoice.repository';
+import {
+  BillingInvoiceRepository,
+  mapInvoiceProjection,
+  mapInvoiceWithProjection,
+} from './billing-invoice.repository';
 import { BillingPaymentRepository } from './billing-payment.repository';
 import { FirebaseService } from './firebase.service';
 import { toIsoString } from './firestore-helpers';
@@ -240,16 +244,27 @@ export class BillingReportingRepository {
       matchesBranch(String(doc.get('branchId') ?? ''))
     );
 
-    const [invProjMap, payProjMap] = await Promise.all([
+    const invProjMap = new Map<string, Record<string, unknown>>();
+    for (const doc of openProjsSnap.docs) {
+      invProjMap.set(doc.id, (doc.data() as Record<string, unknown>) ?? {});
+    }
+    const missingInvProjIds = scopedInvoiceDocs
+      .map((doc) => doc.id)
+      .filter((id) => !invProjMap.has(id));
+
+    const [fetchedInvProjMap, payProjMap] = await Promise.all([
       this.batchGetDocs(
         `tenants/${params.tenantId}/invoiceProjections`,
-        scopedInvoiceDocs.map((doc) => doc.id)
+        missingInvProjIds
       ),
       this.batchGetDocs(
         `tenants/${params.tenantId}/paymentProjections`,
         scopedPaymentDocs.map((doc) => doc.id)
       ),
     ]);
+    for (const [id, data] of fetchedInvProjMap.entries()) {
+      invProjMap.set(id, data);
+    }
 
     const creditedNetByInvoice = new Map<string, number>();
     const creditNotes: ReportCreditNoteInput[] = [];
@@ -574,11 +589,16 @@ export class BillingReportingRepository {
         message: 'Invoice does not belong to authenticated customer',
       });
     }
-    const invoice = await this.billingInvoices.getInvoice({
-      tenantId: params.tenantId,
-      invoiceId: params.invoiceId,
-      actorScope: { type: 'tenant' },
-    });
+    const projection = mapInvoiceProjection(
+      params.invoiceId,
+      (projSnap.data() as Record<string, unknown>) ?? {}
+    );
+    const invoice = mapInvoiceWithProjection(
+      params.tenantId,
+      params.invoiceId,
+      invData,
+      projection
+    );
     return this.buildInvoicePdfContext(params.tenantId, invoice);
   }
 

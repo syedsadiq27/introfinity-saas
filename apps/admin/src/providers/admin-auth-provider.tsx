@@ -9,10 +9,16 @@ import {
 } from '@tanstack/react-query';
 import {
   EmailAuthProvider,
+  TotpMultiFactorGenerator,
+  getMultiFactorResolver,
+  multiFactor,
   onAuthStateChanged,
   reauthenticateWithCredential,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
+  type MultiFactorError,
+  type MultiFactorResolver,
+  type TotpSecret,
   type User,
 } from 'firebase/auth';
 import {
@@ -30,13 +36,32 @@ export type PlatformMeData = components['schemas']['PlatformMeResponse'];
 export type PlatformPermissionKey =
   PlatformMeData['operator']['permissions'][number];
 
+export type AdminSignInOutcome =
+  { status: 'signed_in' } | { status: 'mfa_required'; hintLabel: string };
+
+export type PendingTotpEnrollment = {
+  secretKey: string;
+  otpauthUri: string;
+};
+
 type AdminAuthContextValue = {
   user: User | null;
   authLoading: boolean;
   apiClient: SaasApiClient;
-  signIn: (email: string, password: string) => Promise<void>;
+  signIn: (email: string, password: string) => Promise<AdminSignInOutcome>;
+  completeMfaSignIn: (verificationCode: string) => Promise<void>;
+  cancelPendingMfaSignIn: () => void;
+  hasPendingMfaSignIn: boolean;
   reauthenticate: (password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  startTotpEnrollment: () => Promise<PendingTotpEnrollment>;
+  completeTotpEnrollment: (
+    verificationCode: string,
+    displayName?: string
+  ) => Promise<void>;
+  mfaEnrollOpen: boolean;
+  openMfaEnrollModal: () => void;
+  closeMfaEnrollModal: () => void;
   platformMe: PlatformMeData | null;
   platformMeLoading: boolean;
   platformMeError: ApiClientError | null;
@@ -53,13 +78,28 @@ const AdminAuthContext = React.createContext<AdminAuthContextValue | null>(
   null
 );
 
+function isMultiFactorAuthRequiredError(
+  error: unknown
+): error is MultiFactorError {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'auth/multi-factor-auth-required'
+  );
+}
+
 function AdminSessionBridge({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = React.useState<User | null>(null);
   const [authLoading, setAuthLoading] = React.useState(true);
   const userRef = React.useRef<User | null>(null);
   const [reauthOpen, setReauthOpen] = React.useState(false);
+  const [mfaEnrollOpen, setMfaEnrollOpen] = React.useState(false);
+  const [hasPendingMfaSignIn, setHasPendingMfaSignIn] = React.useState(false);
   const pendingRetryRef = React.useRef<(() => void) | null>(null);
+  const mfaResolverRef = React.useRef<MultiFactorResolver | null>(null);
+  const totpSecretRef = React.useRef<TotpSecret | null>(null);
 
   React.useEffect(() => {
     const auth = getAdminAuth();
@@ -87,6 +127,9 @@ function AdminSessionBridge({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signOut = React.useCallback(async () => {
+    mfaResolverRef.current = null;
+    totpSecretRef.current = null;
+    setHasPendingMfaSignIn(false);
     queryClient.clear();
     await firebaseSignOut(getAdminAuth());
   }, [queryClient]);
@@ -108,13 +151,124 @@ function AdminSessionBridge({ children }: { children: React.ReactNode }) {
     queryKey: platformQueryKeys.me(),
     enabled: !authLoading && Boolean(user),
     retry: false,
-    staleTime: 30_000,
+    staleTime: 60_000,
     queryFn: async () =>
       unwrapApiResponse(await apiClient.GET('/v1/platform/me')),
   });
 
-  const signIn = React.useCallback(async (email: string, password: string) => {
-    await signInWithEmailAndPassword(getAdminAuth(), email, password);
+  const signIn = React.useCallback(
+    async (email: string, password: string): Promise<AdminSignInOutcome> => {
+      const auth = getAdminAuth();
+      try {
+        await signInWithEmailAndPassword(auth, email, password);
+        mfaResolverRef.current = null;
+        setHasPendingMfaSignIn(false);
+        return { status: 'signed_in' };
+      } catch (err) {
+        if (isMultiFactorAuthRequiredError(err)) {
+          const resolver = getMultiFactorResolver(auth, err);
+          const totpHint = resolver.hints.find(
+            (hint) => hint.factorId === TotpMultiFactorGenerator.FACTOR_ID
+          );
+          if (!totpHint) {
+            throw new Error(
+              'Account requires an unsupported second factor. Contact a platform administrator for TOTP recovery.',
+              { cause: err }
+            );
+          }
+          mfaResolverRef.current = resolver;
+          setHasPendingMfaSignIn(true);
+          return {
+            status: 'mfa_required',
+            hintLabel: totpHint.displayName || 'Authenticator app (TOTP)',
+          };
+        }
+        throw err;
+      }
+    },
+    []
+  );
+
+  const completeMfaSignIn = React.useCallback(
+    async (verificationCode: string) => {
+      const resolver = mfaResolverRef.current;
+      if (!resolver) {
+        throw new Error('No pending multi-factor challenge. Sign in again.');
+      }
+      const totpHint = resolver.hints.find(
+        (hint) => hint.factorId === TotpMultiFactorGenerator.FACTOR_ID
+      );
+      if (!totpHint) {
+        throw new Error(
+          'No enrolled TOTP authenticator found on this account.'
+        );
+      }
+      const cleanCode = verificationCode.replace(/\s+/g, '');
+      const assertion = TotpMultiFactorGenerator.assertionForSignIn(
+        totpHint.uid,
+        cleanCode
+      );
+      await resolver.resolveSignIn(assertion);
+      mfaResolverRef.current = null;
+      setHasPendingMfaSignIn(false);
+    },
+    []
+  );
+
+  const cancelPendingMfaSignIn = React.useCallback(() => {
+    mfaResolverRef.current = null;
+    setHasPendingMfaSignIn(false);
+  }, []);
+
+  const startTotpEnrollment =
+    React.useCallback(async (): Promise<PendingTotpEnrollment> => {
+      const current = userRef.current ?? getAdminAuth().currentUser;
+      if (!current) {
+        throw new Error('Sign in before enrolling TOTP MFA.');
+      }
+      const session = await multiFactor(current).getSession();
+      const secret = await TotpMultiFactorGenerator.generateSecret(session);
+      totpSecretRef.current = secret;
+      const accountName = current.email ?? current.uid;
+      const otpauthUri = secret.generateQrCodeUrl(
+        accountName,
+        'Platform Admin Control Plane'
+      );
+      return {
+        secretKey: secret.secretKey,
+        otpauthUri,
+      };
+    }, []);
+
+  const completeTotpEnrollment = React.useCallback(
+    async (verificationCode: string, displayName = 'Operator TOTP') => {
+      const current = userRef.current ?? getAdminAuth().currentUser;
+      const secret = totpSecretRef.current;
+      if (!current || !secret) {
+        throw new Error(
+          'Start TOTP enrollment again before verifying the 6-digit code.'
+        );
+      }
+      const cleanCode = verificationCode.replace(/\s+/g, '');
+      const assertion = TotpMultiFactorGenerator.assertionForEnrollment(
+        secret,
+        cleanCode
+      );
+      await multiFactor(current).enroll(assertion, displayName);
+      totpSecretRef.current = null;
+      await current.getIdToken(true);
+      await queryClient.invalidateQueries({ queryKey: platformQueryKeys.me() });
+    },
+    [queryClient]
+  );
+
+  const openMfaEnrollModal = React.useCallback(() => {
+    setMfaEnrollOpen(true);
+  }, []);
+
+  const closeMfaEnrollModal = React.useCallback(() => {
+    totpSecretRef.current = null;
+    setMfaEnrollOpen(false);
   }, []);
 
   const openReauthModal = React.useCallback((onVerified?: () => void) => {
@@ -184,8 +338,16 @@ function AdminSessionBridge({ children }: { children: React.ReactNode }) {
       authLoading,
       apiClient,
       signIn,
+      completeMfaSignIn,
+      cancelPendingMfaSignIn,
+      hasPendingMfaSignIn,
       reauthenticate,
       signOut,
+      startTotpEnrollment,
+      completeTotpEnrollment,
+      mfaEnrollOpen,
+      openMfaEnrollModal,
+      closeMfaEnrollModal,
       platformMe,
       platformMeLoading: platformMeQuery.isLoading,
       platformMeError: platformMeQuery.error ?? null,
@@ -202,8 +364,16 @@ function AdminSessionBridge({ children }: { children: React.ReactNode }) {
       authLoading,
       apiClient,
       signIn,
+      completeMfaSignIn,
+      cancelPendingMfaSignIn,
+      hasPendingMfaSignIn,
       reauthenticate,
       signOut,
+      startTotpEnrollment,
+      completeTotpEnrollment,
+      mfaEnrollOpen,
+      openMfaEnrollModal,
+      closeMfaEnrollModal,
       platformMe,
       platformMeQuery.isLoading,
       platformMeQuery.error,
@@ -230,7 +400,20 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       new QueryClient({
         defaultOptions: {
           queries: {
+            staleTime: 60_000,
+            gcTime: 10 * 60_000,
             refetchOnWindowFocus: false,
+            refetchOnReconnect: false,
+            retry: (failureCount, error) => {
+              const status =
+                error && typeof error === 'object' && 'status' in error
+                  ? Number((error as { status?: unknown }).status)
+                  : 0;
+              if (status >= 400 && status < 500) {
+                return false;
+              }
+              return failureCount < 1;
+            },
           },
         },
       })

@@ -1,8 +1,9 @@
 'use client';
 
 import * as React from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, usePathname, useRouter } from 'next/navigation';
 import { Skeleton } from '@saas/ui';
+import { sanitizeRedirectPath } from '@saas/ui/domain-config';
 import { TenantShell } from '@/components/tenant-shell';
 import { useAuth } from '@/providers/auth-provider';
 import { TenantWorkspaceProvider } from '@/providers/tenant-workspace-provider';
@@ -13,15 +14,17 @@ export default function TenantLayout({
   children: React.ReactNode;
 }) {
   const params = useParams<{ tenantId: string }>();
+  const pathname = usePathname();
   const tenantId = String(params.tenantId ?? '');
   const { user, loading } = useAuth();
   const router = useRouter();
 
   React.useEffect(() => {
     if (!loading && !user) {
-      router.replace('/sign-in');
+      const safeNext = sanitizeRedirectPath(pathname, '/workspaces');
+      router.replace(`/sign-in?next=${encodeURIComponent(safeNext)}`);
     }
-  }, [loading, user, router]);
+  }, [loading, user, router, pathname]);
 
   if (loading || !user) {
     return (

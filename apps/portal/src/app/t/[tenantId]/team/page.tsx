@@ -74,7 +74,10 @@ export default function TeamAndRolesPage() {
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/branches', {
-          params: { path: { tenantId }, query: { status: 'active', limit: 50 } },
+          params: {
+            path: { tenantId },
+            query: { status: 'active', limit: 50 },
+          },
         })
       ),
   });
@@ -322,7 +325,9 @@ export default function TeamAndRolesPage() {
                 inviteMutation.reset();
                 setInviteEmail('');
                 const firstAssignable = roles.find((r) => r.roleId !== 'owner');
-                setInviteRoleId(firstAssignable?.roleId ?? roles[0]?.roleId ?? '');
+                setInviteRoleId(
+                  firstAssignable?.roleId ?? roles[0]?.roleId ?? ''
+                );
                 setInviteScopeType('tenant');
                 setInviteBranchIds([]);
                 setInviteOpen(true);
@@ -503,7 +508,8 @@ export default function TeamAndRolesPage() {
                         {inv.recipientEmail}
                       </td>
                       <td className="px-4 py-3.5 text-xs text-[var(--ink-secondary)]">
-                        {inv.kind} · {roleNameById.get(inv.roleId) ?? inv.roleId}
+                        {inv.kind} ·{' '}
+                        {roleNameById.get(inv.roleId) ?? inv.roleId}
                       </td>
                       <td className="px-4 py-3.5 text-xs text-[var(--ink-muted)]">
                         {formatDateTime(inv.expiresAt)}
@@ -612,7 +618,9 @@ export default function TeamAndRolesPage() {
                               variant="ghost"
                               size="sm"
                               disabled={deleteRoleMutation.isPending}
-                              onClick={() => deleteRoleMutation.mutate(r.roleId)}
+                              onClick={() =>
+                                deleteRoleMutation.mutate(r.roleId)
+                              }
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                               Delete

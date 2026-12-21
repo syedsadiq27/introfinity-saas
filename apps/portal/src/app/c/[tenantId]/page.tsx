@@ -2,10 +2,11 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { Dumbbell, FileText, LogOut, User } from 'lucide-react';
 import { tenantQueryKeys, unwrapApiResponse } from '@saas/api-client';
+import { sanitizeRedirectPath } from '@saas/ui/domain-config';
 import {
   Badge,
   Button,
@@ -42,9 +43,12 @@ function CustomerPortalContent({ tenantId }: { tenantId: string }) {
     queryKey: keys.selfMemberships(),
     queryFn: async () =>
       unwrapApiResponse(
-        await apiClient.GET('/v1/tenants/{tenantId}/gym/customers/me/memberships', {
-          params: { path: { tenantId }, query: { limit: 20 } },
-        })
+        await apiClient.GET(
+          '/v1/tenants/{tenantId}/gym/customers/me/memberships',
+          {
+            params: { path: { tenantId }, query: { limit: 20 } },
+          }
+        )
       ),
   });
 
@@ -100,7 +104,7 @@ function CustomerPortalContent({ tenantId }: { tenantId: string }) {
               {profileQuery.isLoading ? (
                 <Skeleton className="h-5 w-40" />
               ) : (
-                customer?.fullName ?? 'Member Profile'
+                (customer?.fullName ?? 'Member Profile')
               )}
             </CardTitle>
             <CardDescription>
@@ -216,15 +220,17 @@ function CustomerPortalContent({ tenantId }: { tenantId: string }) {
 
 export default function CustomerPortalPage() {
   const params = useParams<{ tenantId: string }>();
+  const pathname = usePathname();
   const tenantId = String(params.tenantId ?? '');
   const { user, loading } = useAuth();
   const router = useRouter();
 
   React.useEffect(() => {
     if (!loading && !user) {
-      router.replace('/sign-in');
+      const safeNext = sanitizeRedirectPath(pathname, '/workspaces');
+      router.replace(`/sign-in?next=${encodeURIComponent(safeNext)}`);
     }
-  }, [loading, user, router]);
+  }, [loading, user, router, pathname]);
 
   if (loading || !user) {
     return (

@@ -1,0 +1,26 @@
+name = "introfinity-edge-router"
+main = "src/worker.ts"
+compatibility_date = "2026-01-01"
+
+[vars]
+BASE_DOMAIN = "introfinity.com"
+PARENT_DOMAIN = "introfinity.com"
+MARKETING_HOST = "saas.introfinity.com"
+ADMIN_HOST = "admin.introfinity.com"
+PORTAL_HOST = "portal.introfinity.com"
+API_HOST = "api.introfinity.com"
+WEBSITE_ORIGIN = "https://REPLACE_WITH_WEBSITE_CLOUD_RUN_URL"
+ADMIN_ORIGIN = "https://REPLACE_WITH_ADMIN_CLOUD_RUN_URL"
+PORTAL_ORIGIN = "https://REPLACE_WITH_PORTAL_CLOUD_RUN_URL"
+API_ORIGIN = "https://REPLACE_WITH_API_CLOUD_RUN_URL"
+
+# Inject via `wrangler secret put EDGE_ORIGIN_VERIFY_SECRET` (never commit):
+# EDGE_ORIGIN_VERIFY_SECRET
+
+# Routes configured in Cloudflare Dashboard / Wrangler only after owner approval:
+# - saas.introfinity.com/*
+# - admin.introfinity.com/*
+# - portal.introfinity.com/*
+# - api.introfinity.com/*
+# - *.introfinity.com/* (excluding introfinity.com and www.introfinity.com)
+# - Cloudflare for SaaS Custom Hostnames fallback origin -> domains.introfinity.com

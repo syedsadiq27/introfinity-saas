@@ -14,8 +14,7 @@ const buttonVariants = cva(
           'bg-[var(--surface-card)] text-[var(--ink-primary)] border border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]',
         ghost:
           'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]',
-        danger:
-          'bg-rose-600 text-white hover:bg-rose-700 shadow-xs',
+        danger: 'bg-rose-600 text-white hover:bg-rose-700 shadow-xs',
       },
       size: {
         sm: 'h-8 px-3 text-xs',

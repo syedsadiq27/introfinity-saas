@@ -1,3 +1,4 @@
+import { normalizePublicHostname } from '../../config/domain-policy';
 import type { BranchRecord } from '../branches/branches.types';
 import {
   WEBSITE_GALLERY_SLOTS,
@@ -5,6 +6,7 @@ import {
   type PublicWebsiteBranch,
   type PublicWebsitePayload,
   type PublicWebsiteProductSection,
+  type TenantCustomDomainVerification,
   type TenantWebsiteBranchOverride,
   type TenantWebsiteConfigRecord,
   type WebsiteGallerySlot,
@@ -12,8 +14,6 @@ import {
 } from './website.types';
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-const DOMAIN_RE =
-  /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const MEDIA_SLOT_SET = new Set<string>(WEBSITE_MEDIA_SLOTS);
 const GALLERY_SLOT_SET = new Set<string>(WEBSITE_GALLERY_SLOTS);
 
@@ -103,10 +103,7 @@ export function normalizeCustomDomain(
   if (!cleaned) {
     return null;
   }
-  if (!DOMAIN_RE.test(cleaned)) {
-    return null;
-  }
-  return cleaned;
+  return normalizePublicHostname(cleaned);
 }
 
 export function isValidCustomDomainInput(
@@ -116,6 +113,17 @@ export function isValidCustomDomainInput(
     return true;
   }
   return normalizeCustomDomain(value) !== null;
+}
+
+export function createDefaultCustomDomainVerification(): TenantCustomDomainVerification {
+  return {
+    status: 'unconfigured',
+    txtHost: null,
+    txtValue: null,
+    verifiedAt: null,
+    lastCheckedAt: null,
+    lastError: null,
+  };
 }
 
 export function createDefaultWebsiteConfig(params: {
@@ -131,6 +139,7 @@ export function createDefaultWebsiteConfig(params: {
     publishedAt: null,
     unpublishedAt: null,
     customDomain: null,
+    customDomainVerification: createDefaultCustomDomainVerification(),
     branding: {
       displayName: params.tenantName,
       tagline: params.brandTagline ?? null,

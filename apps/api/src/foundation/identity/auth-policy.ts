@@ -44,6 +44,12 @@ export function isPlatformMfaRequired(appEnv: AppEnv['appEnv']): boolean {
   return appEnv === 'staging' || appEnv === 'production';
 }
 
+export function isPlatformEmailVerificationRequired(
+  appEnv: AppEnv['appEnv']
+): boolean {
+  return appEnv === 'staging' || appEnv === 'production';
+}
+
 export function hasValidPlatformMfa(identity: VerifiedIdentity): boolean {
   return identity.signInSecondFactor === 'totp';
 }
@@ -56,6 +62,7 @@ export function evaluatePlatformAccess(params: {
   admin: PlatformAdminRecord | null;
   requiredPermissions: PlatformPermission[];
   requireMfa: boolean;
+  requireVerifiedEmail?: boolean;
   requireFreshAuth: boolean;
   nowSeconds?: number;
 }): PlatformAccessDecision {
@@ -64,6 +71,7 @@ export function evaluatePlatformAccess(params: {
     admin,
     requiredPermissions,
     requireMfa,
+    requireVerifiedEmail = false,
     requireFreshAuth,
     nowSeconds,
   } = params;
@@ -92,6 +100,15 @@ export function evaluatePlatformAccess(params: {
       allowed: false,
       code: 'FORBIDDEN',
       message: 'Insufficient platform permissions',
+    };
+  }
+
+  if (requireVerifiedEmail && !identity.emailVerified) {
+    return {
+      allowed: false,
+      code: 'EMAIL_VERIFICATION_REQUIRED',
+      message:
+        'Verified email address is required for platform operator access',
     };
   }
 

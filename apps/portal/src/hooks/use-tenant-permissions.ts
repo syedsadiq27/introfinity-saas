@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { tenantQueryKeys, unwrapApiResponse } from '@saas/api-client';
+import { REFERENCE_STALE_TIME_MS } from '@/lib/query-defaults';
 import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
@@ -14,6 +15,7 @@ export function useTenantPermissions() {
   const contextQuery = useQuery({
     queryKey: keys.context(),
     enabled: Boolean(user),
+    staleTime: REFERENCE_STALE_TIME_MS,
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/context', {

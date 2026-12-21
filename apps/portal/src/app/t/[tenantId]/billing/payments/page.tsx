@@ -44,11 +44,7 @@ import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
 type FinancialTab =
-  | 'payments'
-  | 'historical_receipts'
-  | 'credit_notes'
-  | 'refunds'
-  | 'ledger';
+  'payments' | 'historical_receipts' | 'credit_notes' | 'refunds' | 'ledger';
 type PaymentMethod = 'cash' | 'upi' | 'card' | 'bank_transfer' | 'other';
 type ResolutionFilter =
   | 'all'
@@ -122,7 +118,10 @@ export default function BillingPaymentsPage() {
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/branches', {
-          params: { path: { tenantId }, query: { status: 'active', limit: 50 } },
+          params: {
+            path: { tenantId },
+            query: { status: 'active', limit: 50 },
+          },
         })
       ),
   });
@@ -572,7 +571,11 @@ export default function BillingPaymentsPage() {
                               </Link>
                             ) : (
                               <Badge tone="warning">
-                                Unresolved ({r.resolutionStatus.replace('unresolved_', '').replace('_', ' ')})
+                                Unresolved (
+                                {r.resolutionStatus
+                                  .replace('unresolved_', '')
+                                  .replace('_', ' ')}
+                                )
                               </Badge>
                             )}
                             <p className="mt-0.5 font-mono text-[11px] text-[var(--ink-muted)]">
@@ -794,9 +797,7 @@ export default function BillingPaymentsPage() {
                         </td>
                         <td className="px-4 py-3.5">
                           <Badge
-                            tone={
-                              p.status === 'posted' ? 'success' : 'neutral'
-                            }
+                            tone={p.status === 'posted' ? 'success' : 'neutral'}
                           >
                             {p.status}
                           </Badge>
@@ -833,56 +834,58 @@ export default function BillingPaymentsPage() {
                             {p.status === 'posted' ? (
                               <>
                                 {can('tenant:refunds:issue') ? (
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  onClick={() => {
-                                    refundIdem.resetKey();
-                                    refundMutation.reset();
-                                    setRefundTarget({
-                                      paymentId: p.paymentId,
-                                      currency: p.currency,
-                                      maxMinor:
-                                        refundableMinor > 0
-                                          ? refundableMinor
-                                          : p.amountMinor - p.refundedMinor,
-                                    });
-                                    setRefundAmount(
-                                      formatMinorToMajorInput(
-                                        refundableMinor > 0
-                                          ? refundableMinor
-                                          : p.amountMinor - p.refundedMinor,
-                                        p.currency
-                                      )
-                                    );
-                                    setRefundMethod(p.method as PaymentMethod);
-                                    setRefundReason('');
-                                    setRefundExtRef('');
-                                  }}
-                                >
-                                  <Undo2 className="h-3.5 w-3.5" />
-                                  Refund
-                                </Button>
-                              ) : null}
-                              {can('tenant:payments:reverse') ? (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => {
-                                    revIdem.resetKey();
-                                    reverseMutation.reset();
-                                    setReverseTarget({
-                                      paymentId: p.paymentId,
-                                      amountMinor: p.amountMinor,
-                                      currency: p.currency,
-                                    });
-                                    setReverseReason('');
-                                  }}
-                                >
-                                  <RotateCcw className="h-3.5 w-3.5" />
-                                  Reverse
-                                </Button>
-                              ) : null}
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => {
+                                      refundIdem.resetKey();
+                                      refundMutation.reset();
+                                      setRefundTarget({
+                                        paymentId: p.paymentId,
+                                        currency: p.currency,
+                                        maxMinor:
+                                          refundableMinor > 0
+                                            ? refundableMinor
+                                            : p.amountMinor - p.refundedMinor,
+                                      });
+                                      setRefundAmount(
+                                        formatMinorToMajorInput(
+                                          refundableMinor > 0
+                                            ? refundableMinor
+                                            : p.amountMinor - p.refundedMinor,
+                                          p.currency
+                                        )
+                                      );
+                                      setRefundMethod(
+                                        p.method as PaymentMethod
+                                      );
+                                      setRefundReason('');
+                                      setRefundExtRef('');
+                                    }}
+                                  >
+                                    <Undo2 className="h-3.5 w-3.5" />
+                                    Refund
+                                  </Button>
+                                ) : null}
+                                {can('tenant:payments:reverse') ? (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => {
+                                      revIdem.resetKey();
+                                      reverseMutation.reset();
+                                      setReverseTarget({
+                                        paymentId: p.paymentId,
+                                        amountMinor: p.amountMinor,
+                                        currency: p.currency,
+                                      });
+                                      setReverseReason('');
+                                    }}
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                    Reverse
+                                  </Button>
+                                ) : null}
                               </>
                             ) : null}
                           </div>
@@ -1081,7 +1084,8 @@ export default function BillingPaymentsPage() {
                             className="flex justify-between gap-4"
                           >
                             <span>
-                              {l.direction === 'debit' ? 'DR' : 'CR'} {l.account}
+                              {l.direction === 'debit' ? 'DR' : 'CR'}{' '}
+                              {l.account}
                             </span>
                             <span className="tabular-nums">
                               {formatMinorCurrency(

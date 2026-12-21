@@ -109,7 +109,7 @@ test('API liveness, readiness, error envelope, CORS, and OpenAPI', async (t) => 
       () => {
         const doc = buildOpenApiDocument(app);
         validateOpenApiDocument(doc);
-        assert.equal(EXPECTED_FOUNDATION_OPERATIONS.length, 155);
+        assert.equal(EXPECTED_FOUNDATION_OPERATIONS.length, 158);
         assert.ok(Object.keys(doc.components?.schemas ?? {}).length >= 80);
         assert.ok(doc.components?.securitySchemes?.FirebaseBearerAuth);
       }

@@ -158,6 +158,40 @@ test('enforces backend module boundaries across apps/api/src', () => {
       `${mutationController} must enforce @RequireRevocationCheck on sensitive mutations`
     );
   }
+
+  for (const file of sourceFiles.filter((f) => f.endsWith('.controller.ts'))) {
+    const rel = relative(API_SRC, file).replace(/\\/g, '/');
+    const content = readFileSync(file, 'utf8');
+    const isPlatformController =
+      /@Controller\(\s*['"]platform(?:\/[^'"]*)?['"]\s*\)/.test(content);
+    if (isPlatformController) {
+      continue;
+    }
+
+    const lines = content.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i] ?? '';
+      if (!/^\s*@(Post|Put|Patch|Delete)\(/.test(line)) {
+        continue;
+      }
+      const decoratorBlock: string[] = [line];
+      for (let j = i + 1; j < Math.min(lines.length, i + 25); j++) {
+        const nextLine = lines[j] ?? '';
+        decoratorBlock.push(nextLine);
+        if (/^\s*(?:async\s+)?[a-zA-Z0-9_]+\s*\(/.test(nextLine)) {
+          break;
+        }
+      }
+      const joined = decoratorBlock.join('\n');
+      if (/@Public\(\)/.test(joined)) {
+        continue;
+      }
+      assert.ok(
+        /@RequireRevocationCheck\(\)|@RequireFreshAuth\(\)/.test(joined),
+        `Non-public mutation handler in ${rel}:${i + 1} must enforce @RequireRevocationCheck() or @RequireFreshAuth()`
+      );
+    }
+  }
 });
 
 test('repository contains no tracked secrets, service-account keys, or real .env files', () => {
@@ -191,6 +225,18 @@ test('repository contains no tracked secrets, service-account keys, or real .env
       /"type"\s*:\s*"service_account"/,
       `Service account JSON detected in ${rel}`
     );
+
+    if (
+      (rel.startsWith('apps/') || rel.startsWith('packages/')) &&
+      rel.includes('/src/') &&
+      (rel.endsWith('.ts') || rel.endsWith('.tsx'))
+    ) {
+      assert.doesNotMatch(
+        content,
+        /introfinity\.com/i,
+        `Hardcoded production domain forbidden in application source ${rel}`
+      );
+    }
   }
 });
 

@@ -55,7 +55,9 @@ export function InquiryDetailDialog({
   const { apiClient } = useAuth();
   const queryClient = useQueryClient();
 
-  const [status, setStatus] = React.useState<'new' | 'contacted' | 'follow_up' | 'closed'>('new');
+  const [status, setStatus] = React.useState<
+    'new' | 'contacted' | 'follow_up' | 'closed'
+  >('new');
   const [branchId, setBranchId] = React.useState('');
   const [followUpDate, setFollowUpDate] = React.useState('');
   const [assignedStaffUid, setAssignedStaffUid] = React.useState('');
@@ -78,9 +80,7 @@ export function InquiryDetailDialog({
     if (!inquiry) {
       return;
     }
-    setStatus(
-      inquiry.status === 'converted' ? 'closed' : inquiry.status
-    );
+    setStatus(inquiry.status === 'converted' ? 'closed' : inquiry.status);
     setBranchId(inquiry.branchId ?? '');
     setFollowUpDate(inquiry.followUpDate ?? '');
     setAssignedStaffUid(inquiry.assignedStaffUid ?? '');
@@ -284,7 +284,9 @@ export function InquiryDetailDialog({
                 {notice}
               </div>
             ) : null}
-            {error ? <ErrorAlert title="Action failed" message={error} /> : null}
+            {error ? (
+              <ErrorAlert title="Action failed" message={error} />
+            ) : null}
 
             <div className="space-y-3 rounded-xl border border-slate-200 p-4">
               <div className="flex items-center justify-between">
@@ -318,10 +320,7 @@ export function InquiryDetailDialog({
                       onChange={(e) =>
                         setStatus(
                           e.target.value as
-                            | 'new'
-                            | 'contacted'
-                            | 'follow_up'
-                            | 'closed'
+                            'new' | 'contacted' | 'follow_up' | 'closed'
                         )
                       }
                     >
@@ -497,11 +496,7 @@ export function InquiryDetailDialog({
                     onChange={(e) =>
                       setCommChannel(
                         e.target.value as
-                          | 'phone'
-                          | 'whatsapp'
-                          | 'email'
-                          | 'in_person'
-                          | 'note'
+                          'phone' | 'whatsapp' | 'email' | 'in_person' | 'note'
                       )
                     }
                   >

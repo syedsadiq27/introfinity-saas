@@ -39,11 +39,7 @@ import { useAuth } from '@/providers/auth-provider';
 import { useTenantWorkspace } from '@/providers/tenant-workspace-provider';
 
 type InvoiceStatusFilter =
-  | 'all'
-  | 'issued'
-  | 'partially_paid'
-  | 'paid'
-  | 'void';
+  'all' | 'issued' | 'partially_paid' | 'paid' | 'void';
 
 type DraftLineItem = {
   id: string;
@@ -99,7 +95,10 @@ export default function BillingInvoicesPage() {
     queryFn: async () =>
       unwrapApiResponse(
         await apiClient.GET('/v1/tenants/{tenantId}/branches', {
-          params: { path: { tenantId }, query: { status: 'active', limit: 50 } },
+          params: {
+            path: { tenantId },
+            query: { status: 'active', limit: 50 },
+          },
         })
       ),
   });
@@ -303,22 +302,22 @@ export default function BillingInvoicesPage() {
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 py-3">
           <div className="inline-flex flex-wrap rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5">
-            {(
-              ['all', 'issued', 'partially_paid', 'paid', 'void'] as const
-            ).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setStatusFilter(tab)}
-                className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium capitalize transition-colors ${
-                  statusFilter === tab
-                    ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-2xs'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                {tab.replace('_', ' ')}
-              </button>
-            ))}
+            {(['all', 'issued', 'partially_paid', 'paid', 'void'] as const).map(
+              (tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setStatusFilter(tab)}
+                  className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium capitalize transition-colors ${
+                    statusFilter === tab
+                      ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-2xs'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  {tab.replace('_', ' ')}
+                </button>
+              )
+            )}
           </div>
 
           <div className="flex items-center gap-2">

@@ -1,7 +1,11 @@
 import { type DynamicModule, Global, Module } from '@nestjs/common';
 import type { AppEnv } from '../../config/env';
 import { NOTIFICATION_PORT } from '../../foundation/notifications/notification.port';
+import { CdnCachePurgeService } from '../cdn/cdn-cache-purge.service';
+import { DnsTxtResolver } from '../dns/dns-txt-resolver.service';
 import { LocalNotificationAdapter } from '../notifications/notification.adapter';
+import { NotificationDispatcherAdapter } from '../notifications/notification-dispatcher.adapter';
+import { TransactionalEmailAdapter } from '../notifications/transactional-email.adapter';
 import { PlatformExportRegistry } from '../../business/exports/platform-export-registry.service';
 import { PublicWebsiteRegistry } from '../../business/websites/public-website-registry.service';
 import { AccessControlRepository } from './access-control.repository';
@@ -77,10 +81,14 @@ export class FirebaseModule {
         GymMembershipRepository,
         GymRemindersRepository,
         NotificationRepository,
+        DnsTxtResolver,
+        CdnCachePurgeService,
         LocalNotificationAdapter,
+        TransactionalEmailAdapter,
+        NotificationDispatcherAdapter,
         {
           provide: NOTIFICATION_PORT,
-          useExisting: LocalNotificationAdapter,
+          useExisting: NotificationDispatcherAdapter,
         },
       ],
       exports: [
@@ -118,7 +126,11 @@ export class FirebaseModule {
         GymMembershipRepository,
         GymRemindersRepository,
         NotificationRepository,
+        DnsTxtResolver,
+        CdnCachePurgeService,
         LocalNotificationAdapter,
+        TransactionalEmailAdapter,
+        NotificationDispatcherAdapter,
         NOTIFICATION_PORT,
       ],
     };

@@ -66,6 +66,7 @@ export class GymBillingController {
   @Post('checkout-preview')
   @HttpCode(HttpStatus.OK)
   @RequireTenantPermission('gym:memberships:write')
+  @RequireRevocationCheck()
   @ApiIdParam('tenantId', 'Opaque tenant identifier')
   @ApiOperation({
     summary:

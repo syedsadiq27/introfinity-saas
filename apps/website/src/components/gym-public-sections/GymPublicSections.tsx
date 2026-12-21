@@ -143,9 +143,7 @@ export function GymPublicSections({
                         <motion.li
                           key={service}
                           initial={
-                            prefersReducedMotion
-                              ? false
-                              : { opacity: 0, x: 12 }
+                            prefersReducedMotion ? false : { opacity: 0, x: 12 }
                           }
                           whileInView={{ opacity: 1, x: 0 }}
                           viewport={{ once: true, amount: 0.4 }}
@@ -278,9 +276,7 @@ export function GymPublicSections({
 
                       <div
                         className={`mt-6 border-y py-5 ${
-                          isFeatured
-                            ? 'border-[#111214]/12'
-                            : 'border-white/12'
+                          isFeatured ? 'border-[#111214]/12' : 'border-white/12'
                         }`}
                       >
                         {priceAllowed ? (
@@ -324,7 +320,9 @@ export function GymPublicSections({
                               />
                               <span
                                 className={
-                                  isFeatured ? 'text-[#2d3035]' : 'text-white/85'
+                                  isFeatured
+                                    ? 'text-[#2d3035]'
+                                    : 'text-white/85'
                                 }
                               >
                                 {feature}

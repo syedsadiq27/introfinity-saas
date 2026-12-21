@@ -50,7 +50,10 @@ export class PublicWebsitesController {
   ) {
     const query = parseOrThrow(resolvePublicDomainQuerySchema, rawQuery);
     const result = await this.websiteRepository.resolveCustomDomain(query.host);
-    res.setHeader('Cache-Control', 'public, max-age=30, must-revalidate');
+    res.setHeader(
+      'Cache-Control',
+      'public, max-age=30, s-maxage=60, stale-while-revalidate=300, must-revalidate'
+    );
     return result;
   }
 
@@ -80,7 +83,10 @@ export class PublicWebsitesController {
     const { site, version } =
       await this.websiteRepository.getPublicSiteBySlug(tenantSlug);
     const etag = `"${version}"`;
-    res.setHeader('Cache-Control', 'public, max-age=30, must-revalidate');
+    res.setHeader(
+      'Cache-Control',
+      'public, max-age=30, s-maxage=60, stale-while-revalidate=300, must-revalidate'
+    );
     res.setHeader('ETag', etag);
     if (req.headers['if-none-match'] === etag) {
       res.status(304);
@@ -124,7 +130,16 @@ export class PublicWebsitesController {
       slot
     );
     const etag = `"${result.version}"`;
-    res.setHeader('Cache-Control', 'public, max-age=60, must-revalidate');
+    const requestedVersion =
+      typeof req.query?.v === 'string' ? req.query.v.trim() : '';
+    const isImmutableVersioned =
+      requestedVersion.length > 0 && requestedVersion === result.version;
+    res.setHeader(
+      'Cache-Control',
+      isImmutableVersioned
+        ? 'public, max-age=3600, s-maxage=86400, immutable'
+        : 'public, max-age=60, s-maxage=300, must-revalidate'
+    );
     res.setHeader('ETag', etag);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (req.headers['if-none-match'] === etag) {

@@ -155,13 +155,15 @@ export default function WorkspacesPage() {
                     >
                       <CardHeader>
                         <div className="flex items-center justify-between gap-2">
-                          <CardTitle className="font-mono text-sm">
-                            {entry.tenantId}
+                          <CardTitle className="text-sm">
+                            {entry.tenantName ?? entry.tenantId}
                           </CardTitle>
                           <Badge tone="brand">{entry.staff?.roleId}</Badge>
                         </div>
                         <CardDescription>
-                          Tenant staff operations & billing workspace
+                          {entry.tenantSlug
+                            ? `${entry.tenantSlug} · Tenant staff operations & billing workspace`
+                            : 'Tenant staff operations & billing workspace'}
                         </CardDescription>
                       </CardHeader>
                       <CardContent className="flex justify-end">
@@ -191,8 +193,8 @@ export default function WorkspacesPage() {
                     >
                       <CardHeader>
                         <div className="flex items-center justify-between gap-2">
-                          <CardTitle className="font-mono text-sm">
-                            {entry.tenantId}
+                          <CardTitle className="text-sm">
+                            {entry.tenantName ?? entry.tenantId}
                           </CardTitle>
                           <Badge tone="info">
                             <UserCheck className="h-3 w-3" />
@@ -200,7 +202,9 @@ export default function WorkspacesPage() {
                           </Badge>
                         </div>
                         <CardDescription>
-                          View your memberships, invoices, and profile
+                          {entry.tenantSlug
+                            ? `${entry.tenantSlug} · View your memberships, invoices, and profile`
+                            : 'View your memberships, invoices, and profile'}
                         </CardDescription>
                       </CardHeader>
                       <CardContent className="flex justify-end">

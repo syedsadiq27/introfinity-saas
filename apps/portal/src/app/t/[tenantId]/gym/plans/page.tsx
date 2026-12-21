@@ -2,13 +2,7 @@
 
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  Archive,
-  Dumbbell,
-  Pencil,
-  Plus,
-  RotateCcw,
-} from 'lucide-react';
+import { Archive, Dumbbell, Pencil, Plus, RotateCcw } from 'lucide-react';
 import {
   ApiClientError,
   tenantQueryKeys,
@@ -133,7 +127,9 @@ export default function GymPlansPage() {
     setDialogOpen(true);
   };
 
-  const openEdit = (plan: NonNullable<typeof plansQuery.data>['data'][number]) => {
+  const openEdit = (
+    plan: NonNullable<typeof plansQuery.data>['data'][number]
+  ) => {
     setFormError(null);
     setForm({
       planId: plan.planId,
@@ -159,7 +155,10 @@ export default function GymPlansPage() {
       ) {
         throw new Error('Duration must be an integer between 1 and 120 months');
       }
-      const priceMinor = parseMajorToMinor(form.priceMajor, resolvedFormCurrency);
+      const priceMinor = parseMajorToMinor(
+        form.priceMajor,
+        resolvedFormCurrency
+      );
       if (priceMinor === null || priceMinor < 0) {
         throw new Error('Enter a valid non-negative price');
       }
@@ -348,7 +347,8 @@ export default function GymPlansPage() {
                     <td className="px-4 py-3.5">
                       <Badge tone={plan.branchId ? 'neutral' : 'brand'}>
                         {plan.branchId
-                          ? (branchMap.get(plan.branchId)?.name ?? plan.branchId)
+                          ? (branchMap.get(plan.branchId)?.name ??
+                            plan.branchId)
                           : 'Tenant-wide'}
                       </Badge>
                     </td>
@@ -416,7 +416,9 @@ export default function GymPlansPage() {
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent
-          title={form.planId ? 'Edit Membership Plan' : 'Create Membership Plan'}
+          title={
+            form.planId ? 'Edit Membership Plan' : 'Create Membership Plan'
+          }
           description="Plan snapshots are copied onto each enrollment so later edits never alter historical memberships."
         >
           <form
@@ -449,9 +451,7 @@ export default function GymPlansPage() {
                     setForm((f) => ({ ...f, branchId: e.target.value }))
                   }
                 >
-                  <option value="">
-                    Tenant-wide ({tenantCurrency})
-                  </option>
+                  <option value="">Tenant-wide ({tenantCurrency})</option>
                   {branches.map((b) => (
                     <option key={b.branchId} value={b.branchId}>
                       {b.name} ({b.currency})
@@ -556,11 +556,7 @@ export default function GymPlansPage() {
               >
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={saveMutation.isPending}
-              >
+              <Button type="submit" size="sm" disabled={saveMutation.isPending}>
                 {saveMutation.isPending
                   ? 'Saving…'
                   : form.planId

@@ -47,7 +47,9 @@ export function CreateInquiryDialog({
 
   React.useEffect(() => {
     if (open) {
-      setBranchId(defaultBranchId ?? (branches.length === 1 ? branches[0]!.branchId : ''));
+      setBranchId(
+        defaultBranchId ?? (branches.length === 1 ? branches[0]!.branchId : '')
+      );
       setError(null);
     }
   }, [open, defaultBranchId, branches]);
@@ -274,11 +276,7 @@ export function CreateInquiryDialog({
             >
               Cancel
             </Button>
-            <Button
-              type="submit"
-              size="sm"
-              disabled={createMutation.isPending}
-            >
+            <Button type="submit" size="sm" disabled={createMutation.isPending}>
               {createMutation.isPending ? 'Saving…' : 'Record Inquiry'}
             </Button>
           </div>

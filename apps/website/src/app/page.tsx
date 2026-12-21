@@ -12,10 +12,10 @@ import { PlatformInquiryForm } from '@/components/platform-inquiry-form';
 import { SaasHeroShowcase } from '@/components/saas-hero-showcase';
 import { SaasStoryChapter } from '@/components/saas-story-chapter';
 import { SaasWorkflowExplorer } from '@/components/saas-workflow-explorer';
+import { getWebsiteDomainTopology } from '@/lib/config';
 
 export default function MarketingHomePage() {
-  const portalUrl =
-    process.env.NEXT_PUBLIC_PORTAL_URL || 'http://localhost:3002';
+  const portalUrl = getWebsiteDomainTopology().portalOrigin;
 
   return (
     <div className="min-h-screen bg-[#f7f5f0] text-[#111214]">
@@ -197,8 +197,8 @@ export default function MarketingHomePage() {
                           Locations
                         </p>
                         <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-white">
-                          <MapPin className="h-3.5 w-3.5 text-emerald-400" />
-                          2 Active Branches
+                          <MapPin className="h-3.5 w-3.5 text-emerald-400" />2
+                          Active Branches
                         </p>
                         <p className="mt-2 flex items-center gap-1.5 text-[11px] text-white/70">
                           <Clock className="h-3 w-3 text-white/55" />

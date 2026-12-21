@@ -38,11 +38,7 @@ type TemplateKey =
   | 'invoice_summary';
 
 type ContextKind =
-  | 'membership'
-  | 'invoice'
-  | 'payment'
-  | 'historical_receipt'
-  | 'customer';
+  'membership' | 'invoice' | 'payment' | 'historical_receipt' | 'customer';
 
 type SharedDocKind = 'invoice' | 'payment' | 'historical_receipt';
 

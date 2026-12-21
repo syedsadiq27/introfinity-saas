@@ -17,6 +17,8 @@ export const userProfileSchema = z.object({
 
 export const tenantDiscoverySchema = z.object({
   tenantId: z.string(),
+  tenantSlug: z.string().nullable().optional(),
+  tenantName: z.string().nullable().optional(),
   staff: z
     .object({
       status: z.enum(['active', 'suspended', 'removed']),
@@ -48,10 +50,12 @@ export const platformMeResponseSchema = z.object({
     uid: z.string(),
     email: z.string().nullable(),
     displayName: z.string().nullable(),
+    emailVerified: z.boolean().optional(),
     status: z.enum(['active', 'revoked']),
     permissions: z.array(z.enum(PLATFORM_PERMISSIONS)),
     mfaRequired: z.boolean(),
     mfaVerified: z.boolean(),
+    enrolledSecondFactors: z.array(z.string()).optional(),
     authTime: z.number().int(),
     freshAuthExpiresAt: z.string(),
   }),
@@ -68,6 +72,11 @@ export const platformMeResponseSchema = z.object({
       description: z.string(),
     })
   ),
+});
+
+export const revokeSessionsResponseSchema = z.object({
+  uid: z.string(),
+  revokedAt: z.string(),
 });
 
 export const meResponseSchema = z.object({

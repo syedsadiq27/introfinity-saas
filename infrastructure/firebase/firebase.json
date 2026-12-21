@@ -1,0 +1,9 @@
+{
+  "firestore": {
+    "rules": "../emulator/firestore.rules",
+    "indexes": "../emulator/firestore.indexes.json"
+  },
+  "storage": {
+    "rules": "../emulator/storage.rules"
+  }
+}

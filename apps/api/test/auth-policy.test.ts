@@ -21,6 +21,8 @@ import type {
   PlatformAdminRecord,
   VerifiedIdentity,
 } from '../src/foundation/identity/identity.types';
+import { resolveDomainTopology } from '../src/config/domain-policy';
+import { createDefaultSecurityEnv } from '../src/config/env';
 import { PlatformAuthGuard } from '../src/foundation/identity/platform-auth.guard';
 import {
   RequireTenantPermission,
@@ -146,6 +148,8 @@ test('PlatformAuthGuard fails closed on /v1/platform/* routes missing authorizat
       appEnv: 'test',
       port: 3001,
       corsOrigins: [],
+      domainConfig: resolveDomainTopology(),
+      ...createDefaultSecurityEnv('test'),
       firebaseProjectId: 'demo-fast-and-fit',
       firestoreEmulatorHost: '127.0.0.1:8080',
       firebaseAuthEmulatorHost: '127.0.0.1:9099',
@@ -192,6 +196,8 @@ test('PlatformAuthGuard and TenantContextGuard enforce FRESH_AUTH_REQUIRED and f
       appEnv: 'test',
       port: 3001,
       corsOrigins: [],
+      domainConfig: resolveDomainTopology(),
+      ...createDefaultSecurityEnv('test'),
       firebaseProjectId: 'demo-fast-and-fit',
       firestoreEmulatorHost: '127.0.0.1:8080',
       firebaseAuthEmulatorHost: '127.0.0.1:9099',
