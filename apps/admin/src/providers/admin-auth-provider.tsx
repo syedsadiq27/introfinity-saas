@@ -39,6 +39,9 @@ export type PlatformPermissionKey =
 export type AdminSignInOutcome =
   { status: 'signed_in' } | { status: 'mfa_required'; hintLabel: string };
 
+export type AdminReauthOutcome =
+  { status: 'verified' } | { status: 'mfa_required'; hintLabel: string };
+
 export type PendingTotpEnrollment = {
   secretKey: string;
   otpauthUri: string;
@@ -52,7 +55,9 @@ type AdminAuthContextValue = {
   completeMfaSignIn: (verificationCode: string) => Promise<void>;
   cancelPendingMfaSignIn: () => void;
   hasPendingMfaSignIn: boolean;
-  reauthenticate: (password: string) => Promise<void>;
+  reauthenticate: (password: string) => Promise<AdminReauthOutcome>;
+  completeMfaReauthenticate: (verificationCode: string) => Promise<void>;
+  cancelPendingMfaReauth: () => void;
   signOut: () => Promise<void>;
   startTotpEnrollment: () => Promise<PendingTotpEnrollment>;
   completeTotpEnrollment: (
@@ -99,6 +104,7 @@ function AdminSessionBridge({ children }: { children: React.ReactNode }) {
   const [hasPendingMfaSignIn, setHasPendingMfaSignIn] = React.useState(false);
   const pendingRetryRef = React.useRef<(() => void) | null>(null);
   const mfaResolverRef = React.useRef<MultiFactorResolver | null>(null);
+  const reauthMfaResolverRef = React.useRef<MultiFactorResolver | null>(null);
   const totpSecretRef = React.useRef<TotpSecret | null>(null);
 
   React.useEffect(() => {
@@ -128,6 +134,7 @@ function AdminSessionBridge({ children }: { children: React.ReactNode }) {
 
   const signOut = React.useCallback(async () => {
     mfaResolverRef.current = null;
+    reauthMfaResolverRef.current = null;
     totpSecretRef.current = null;
     setHasPendingMfaSignIn(false);
     queryClient.clear();
@@ -272,33 +279,98 @@ function AdminSessionBridge({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openReauthModal = React.useCallback((onVerified?: () => void) => {
+    reauthMfaResolverRef.current = null;
     pendingRetryRef.current = onVerified ?? null;
     setReauthOpen(true);
   }, []);
 
   const closeReauthModal = React.useCallback(() => {
+    reauthMfaResolverRef.current = null;
     pendingRetryRef.current = null;
     setReauthOpen(false);
   }, []);
 
+  const cancelPendingMfaReauth = React.useCallback(() => {
+    reauthMfaResolverRef.current = null;
+  }, []);
+
+  const finishReauthentication = React.useCallback(async () => {
+    const current = getAdminAuth().currentUser ?? userRef.current;
+    if (current) {
+      userRef.current = current;
+      await current.getIdToken(true);
+    }
+    await queryClient.invalidateQueries({ queryKey: platformQueryKeys.me() });
+    reauthMfaResolverRef.current = null;
+    const retry = pendingRetryRef.current;
+    pendingRetryRef.current = null;
+    setReauthOpen(false);
+    if (retry) {
+      retry();
+    }
+  }, [queryClient]);
+
   const reauthenticate = React.useCallback(
-    async (password: string) => {
-      const current = userRef.current ?? getAdminAuth().currentUser;
+    async (password: string): Promise<AdminReauthOutcome> => {
+      const auth = getAdminAuth();
+      const current = auth.currentUser ?? userRef.current;
       if (!current || !current.email) {
         throw new Error('Your session has ended. Please sign in again.');
       }
       const credential = EmailAuthProvider.credential(current.email, password);
-      await reauthenticateWithCredential(current, credential);
-      await current.getIdToken(true);
-      await queryClient.invalidateQueries({ queryKey: platformQueryKeys.me() });
-      const retry = pendingRetryRef.current;
-      pendingRetryRef.current = null;
-      setReauthOpen(false);
-      if (retry) {
-        retry();
+      try {
+        await reauthenticateWithCredential(current, credential);
+        await finishReauthentication();
+        return { status: 'verified' };
+      } catch (err) {
+        if (isMultiFactorAuthRequiredError(err)) {
+          const resolver = getMultiFactorResolver(auth, err);
+          const totpHint = resolver.hints.find(
+            (hint) => hint.factorId === TotpMultiFactorGenerator.FACTOR_ID
+          );
+          if (!totpHint) {
+            throw new Error(
+              'Account requires an unsupported second factor. Contact a platform administrator for TOTP recovery.',
+              { cause: err }
+            );
+          }
+          reauthMfaResolverRef.current = resolver;
+          return {
+            status: 'mfa_required',
+            hintLabel: totpHint.displayName || 'Authenticator app (TOTP)',
+          };
+        }
+        throw err;
       }
     },
-    [queryClient]
+    [finishReauthentication]
+  );
+
+  const completeMfaReauthenticate = React.useCallback(
+    async (verificationCode: string) => {
+      const resolver = reauthMfaResolverRef.current;
+      if (!resolver) {
+        throw new Error(
+          'No pending multi-factor challenge. Re-enter your password.'
+        );
+      }
+      const totpHint = resolver.hints.find(
+        (hint) => hint.factorId === TotpMultiFactorGenerator.FACTOR_ID
+      );
+      if (!totpHint) {
+        throw new Error(
+          'No enrolled TOTP authenticator found on this account.'
+        );
+      }
+      const cleanCode = verificationCode.replace(/\s+/g, '');
+      const assertion = TotpMultiFactorGenerator.assertionForSignIn(
+        totpHint.uid,
+        cleanCode
+      );
+      await resolver.resolveSignIn(assertion);
+      await finishReauthentication();
+    },
+    [finishReauthentication]
   );
 
   const handleSensitiveError = React.useCallback(
@@ -342,6 +414,8 @@ function AdminSessionBridge({ children }: { children: React.ReactNode }) {
       cancelPendingMfaSignIn,
       hasPendingMfaSignIn,
       reauthenticate,
+      completeMfaReauthenticate,
+      cancelPendingMfaReauth,
       signOut,
       startTotpEnrollment,
       completeTotpEnrollment,
@@ -368,6 +442,8 @@ function AdminSessionBridge({ children }: { children: React.ReactNode }) {
       cancelPendingMfaSignIn,
       hasPendingMfaSignIn,
       reauthenticate,
+      completeMfaReauthenticate,
+      cancelPendingMfaReauth,
       signOut,
       startTotpEnrollment,
       completeTotpEnrollment,
