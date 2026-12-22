@@ -195,7 +195,7 @@ jobs:
         if: ${{ inputs.deploy_firestore_rules }}
         run: |
           npx --yes firebase-tools@14 deploy \
-            --config infrastructure/firebase/firebase.json \
+            --config infrastructure/emulator/firebase.json \
             --project "${{ vars.GCP_PROJECT_ID }}" \
             --only firestore:rules,firestore:indexes
 
