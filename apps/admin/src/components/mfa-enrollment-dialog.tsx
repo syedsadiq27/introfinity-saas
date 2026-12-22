@@ -1,7 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { Copy, KeyRound, ShieldCheck } from 'lucide-react';
+import { Copy, ExternalLink, KeyRound, ShieldCheck } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   Button,
   Dialog,
@@ -150,7 +151,29 @@ export function MfaEnrollmentDialog() {
             </div>
           ) : (
             <form onSubmit={handleVerify} className="space-y-4">
-              <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3.5 text-xs">
+              <div className="flex flex-col items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-4 text-center">
+                <div className="rounded-xl bg-white p-2 shadow-sm">
+                  <QRCodeSVG
+                    value={pending.otpauthUri}
+                    size={180}
+                    level="M"
+                    includeMargin
+                  />
+                </div>
+                <p className="text-xs text-[var(--ink-secondary)]">
+                  Scan with iPhone Camera (Apple Passwords), Google
+                  Authenticator, or 1Password.
+                </p>
+                <a
+                  href={pending.otpauthUri}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] shadow-xs transition hover:bg-[var(--surface-subtle)]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open in Apple Passwords / Authenticator
+                </a>
+              </div>
+
+              <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[var(--ink-primary)]">
                     Manual Setup Key
@@ -167,9 +190,6 @@ export function MfaEnrollmentDialog() {
                 </div>
                 <p className="break-all font-mono text-[11px] text-[var(--ink-secondary)]">
                   {pending.secretKey}
-                </p>
-                <p className="break-all font-mono text-[10px] text-[var(--ink-muted)]">
-                  {pending.otpauthUri}
                 </p>
               </div>
 
