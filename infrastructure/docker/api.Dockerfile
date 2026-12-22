@@ -13,7 +13,7 @@ FROM deps AS build
 COPY tsconfig.base.json ./
 COPY apps/api ./apps/api
 RUN pnpm --filter @saas/api build
-RUN pnpm --filter @saas/api --prod deploy --legacy /prod/api
+RUN pnpm --filter @saas/api --prod deploy /prod/api
 
 FROM node:22-alpine AS runner
 ENV NODE_ENV=production
