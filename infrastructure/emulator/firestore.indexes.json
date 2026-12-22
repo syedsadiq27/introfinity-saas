@@ -25,14 +25,6 @@
       ]
     },
     {
-      "collectionGroup": "roles",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "__name__", "order": "ASCENDING" }
-      ]
-    },
-    {
       "collectionGroup": "memberships",
       "queryScope": "COLLECTION",
       "fields": [

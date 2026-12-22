@@ -286,7 +286,6 @@ test('.env.example contains placeholders only and deny-all emulator rules are co
     'tenants:status:ASCENDING,createdAt:DESCENDING',
     'platformAuditLogs:tenantId:ASCENDING,createdAt:DESCENDING',
     'auditLogs:action:ASCENDING,createdAt:DESCENDING',
-    'roles:status:ASCENDING,__name__:ASCENDING',
     'memberships:roleId:ASCENDING,status:ASCENDING',
     'memberships:status:ASCENDING,createdAt:DESCENDING',
     'invitations:kind:ASCENDING,status:ASCENDING',

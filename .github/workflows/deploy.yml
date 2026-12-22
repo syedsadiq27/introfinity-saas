@@ -197,7 +197,7 @@ jobs:
           npx --yes firebase-tools@14 deploy \
             --config infrastructure/emulator/firebase.json \
             --project "${{ vars.GCP_PROJECT_ID }}" \
-            --only firestore:rules
+            --only firestore
 
       - name: Post-deploy smoke, digest match, and origin-protection verification
         env:
