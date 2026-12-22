@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     env:
-      GCP_REGION: asia-south1
+      GCP_REGION: us-central1
       BUILD_COMMIT_TAG: ${{ github.sha }}
 
     steps:
