@@ -146,7 +146,8 @@ jobs:
           deploy_service() {
             SERVICE="$1"
             RUNTIME_SA="$2"
-            EXTRA_ARGS="$3"
+            ENV_VARS="$3"
+            SECRETS="$4"
             DIGEST=$(echo "${RESOLVED_DIGESTS_JSON}" | jq -r --arg k "${SERVICE}" '.[$k]')
             IMAGE_REF="${REGISTRY}/${SERVICE}@${DIGEST}"
             CPU=$(jq -r ".profiles[\"${PROFILE}\"].${SERVICE}.cpu" infrastructure/gcp/cloud-run/service-limits.json)
@@ -170,20 +171,25 @@ jobs:
               --cpu-throttling \
               --ingress all \
               --allow-unauthenticated \
-              ${EXTRA_ARGS}
+              --set-env-vars "${ENV_VARS}" \
+              --set-secrets "${SECRETS}"
           }
 
           deploy_service api saas-api-runtime \
-            "--set-env-vars=APP_ENV=${{ inputs.environment }},FIREBASE_PROJECT_ID=${{ vars.GCP_PROJECT_ID }},STORAGE_MEDIA_BUCKET=${{ vars.STORAGE_MEDIA_BUCKET }},STORAGE_BACKUP_BUCKET=${{ vars.STORAGE_BACKUP_BUCKET }},${COMMON_PUBLIC_RUNTIME_ENV},TRUST_PROXY_HOPS=1,TRUST_CLOUDFLARE_CONNECTING_IP=true,CUSTOM_DOMAIN_VERIFICATION_REQUIRED=true,EMAIL_PROVIDER=${{ vars.EMAIL_PROVIDER }},EMAIL_FROM_ADDRESS=${{ vars.EMAIL_FROM_ADDRESS }},EMAIL_FROM_NAME=${{ vars.EMAIL_FROM_NAME }},EMAIL_REPLY_TO=${{ vars.EMAIL_REPLY_TO }},CDN_PURGE_PROVIDER=${{ vars.CDN_PURGE_PROVIDER }},CLOUDFLARE_ZONE_ID=${{ vars.CLOUDFLARE_ZONE_ID }} --set-secrets=EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest,EMAIL_PROVIDER_API_KEY=email-provider-api-key:latest,CLOUDFLARE_PURGE_API_TOKEN=cloudflare-purge-api-token:latest"
+            "APP_ENV=${{ inputs.environment }},FIREBASE_PROJECT_ID=${{ vars.GCP_PROJECT_ID }},STORAGE_MEDIA_BUCKET=${{ vars.STORAGE_MEDIA_BUCKET }},STORAGE_BACKUP_BUCKET=${{ vars.STORAGE_BACKUP_BUCKET }},${COMMON_PUBLIC_RUNTIME_ENV},TRUST_PROXY_HOPS=1,TRUST_CLOUDFLARE_CONNECTING_IP=true,CUSTOM_DOMAIN_VERIFICATION_REQUIRED=true,EMAIL_PROVIDER=${{ vars.EMAIL_PROVIDER }},EMAIL_FROM_ADDRESS=${{ vars.EMAIL_FROM_ADDRESS }},EMAIL_FROM_NAME=${{ vars.EMAIL_FROM_NAME }},EMAIL_REPLY_TO=${{ vars.EMAIL_REPLY_TO }},CDN_PURGE_PROVIDER=${{ vars.CDN_PURGE_PROVIDER }},CLOUDFLARE_ZONE_ID=${{ vars.CLOUDFLARE_ZONE_ID }}" \
+            "EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest,EMAIL_PROVIDER_API_KEY=email-provider-api-key:latest,CLOUDFLARE_PURGE_API_TOKEN=cloudflare-purge-api-token:latest"
 
           deploy_service website saas-web-runtime \
-            "--set-env-vars=${COMMON_PUBLIC_RUNTIME_ENV},INTERNAL_API_BASE_URL=${{ vars.PLATFORM_API_ORIGIN }} --set-secrets=EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest"
+            "${COMMON_PUBLIC_RUNTIME_ENV},INTERNAL_API_BASE_URL=${{ vars.PLATFORM_API_ORIGIN }}" \
+            "EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest"
 
           deploy_service portal saas-web-runtime \
-            "--set-env-vars=${COMMON_PUBLIC_RUNTIME_ENV},${FIREBASE_WEB_RUNTIME_ENV} --set-secrets=EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest"
+            "${COMMON_PUBLIC_RUNTIME_ENV},${FIREBASE_WEB_RUNTIME_ENV}" \
+            "EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest"
 
           deploy_service admin saas-web-runtime \
-            "--set-env-vars=${COMMON_PUBLIC_RUNTIME_ENV},${FIREBASE_WEB_RUNTIME_ENV} --set-secrets=EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest"
+            "${COMMON_PUBLIC_RUNTIME_ENV},${FIREBASE_WEB_RUNTIME_ENV}" \
+            "EDGE_ORIGIN_VERIFY_SECRET=edge-origin-verify-secret:latest"
 
       - name: Deploy Firestore security rules and composite indexes
         if: ${{ inputs.deploy_firestore_rules }}
