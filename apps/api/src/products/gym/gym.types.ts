@@ -145,11 +145,37 @@ export type GymMembershipRecord = {
   updatedAt: string;
 };
 
+export type GymMembershipCheckoutLineItem = {
+  description: string;
+  quantity: number;
+  unitPriceMinor: number;
+  discountMinor: number;
+  taxMinor: number;
+  totalMinor: number;
+  source: 'membership_plan' | 'catalog_auto' | 'catalog_manual';
+  catalogItemId: string | null;
+  itemType: 'product' | 'service' | 'fee' | null;
+  mandatory: boolean;
+};
+
+export type GymMembershipAutomaticCatalogItem = {
+  itemId: string;
+  name: string;
+  itemType: 'product' | 'service' | 'fee';
+  priceMinor: number;
+  taxRateBps: number | null;
+  taxName: string | null;
+  application: 'manual' | 'first_enrollment' | 'every_enrollment' | 'renewal';
+  mandatory: boolean;
+  included: boolean;
+};
+
 export type GymMembershipCheckoutPreview = {
   mode: 'enroll' | 'renew';
   branchId: string;
   branchTimeZone: string;
   currency: string;
+  isFirstEnrollment: boolean;
   plan: {
     planId: string;
     name: string;
@@ -161,6 +187,8 @@ export type GymMembershipCheckoutPreview = {
     endDate: string;
     forfeitedDays: number;
   };
+  lineItems: GymMembershipCheckoutLineItem[];
+  automaticCatalogItems: GymMembershipAutomaticCatalogItem[];
   pricing: {
     subtotalMinor: number;
     discountMinor: number;

@@ -40,6 +40,7 @@ import {
   Textarea,
   formatCalendarDate,
   formatMinorCurrency,
+  formatMinorToMajorInput,
   formatStatusLabel,
   parseMajorToMinor,
 } from '@saas/ui';
@@ -202,6 +203,52 @@ export default function BillingInvoicesPage() {
     fromDate,
     toDate,
   ]);
+
+  const [catalogSearch, setCatalogSearch] = React.useState('');
+
+  const invoiceBranchId =
+    selectedCustomerOpt?.branchId ??
+    selectedBranchId ??
+    authorizedBranches[0]?.branchId ??
+    undefined;
+
+  const catalogItemsQuery = useQuery({
+    queryKey: keys.catalogItems({
+      branchId: invoiceBranchId,
+      status: 'active',
+      limit: 100,
+    }),
+    enabled:
+      createOpen && Boolean(invoiceBranchId) && can('tenant:catalog:read'),
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}/catalog/items', {
+          params: {
+            path: { tenantId },
+            query: {
+              branchId: invoiceBranchId,
+              status: 'active',
+              limit: 100,
+            },
+          },
+        })
+      ),
+  });
+
+  const filteredCatalogItems = React.useMemo(() => {
+    const all = catalogItemsQuery.data?.data ?? [];
+    const term = catalogSearch.trim().toLowerCase();
+    if (!term) {
+      return all.slice(0, 8);
+    }
+    return all
+      .filter((item) =>
+        `${item.name} ${item.description ?? ''} ${item.itemType}`
+          .toLowerCase()
+          .includes(term)
+      )
+      .slice(0, 8);
+  }, [catalogItemsQuery.data?.data, catalogSearch]);
 
   const invoicesSummaryQuery = useQuery({
     queryKey: keys.invoicesSummary({
@@ -382,6 +429,7 @@ export default function BillingInvoicesPage() {
                 setSelectedCustomerOpt(null);
                 setDueDate('');
                 setNotes('');
+                setCatalogSearch('');
                 setLineItems([
                   {
                     id: `line-${Date.now()}`,
@@ -875,6 +923,99 @@ export default function BillingInvoicesPage() {
                 />
               </div>
             </div>
+
+            {can('tenant:catalog:read') &&
+            (catalogItemsQuery.data?.data.length ?? 0) > 0 ? (
+              <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Label htmlFor="inv-catalog-search">
+                    Add from Product &amp; Service Catalog
+                  </Label>
+                  <div className="relative w-full sm:w-56">
+                    <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                    <Input
+                      id="inv-catalog-search"
+                      placeholder="Search catalog…"
+                      value={catalogSearch}
+                      onChange={(e) => setCatalogSearch(e.target.value)}
+                      className="h-8 pl-8 text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {filteredCatalogItems.map((catItem) => (
+                    <button
+                      key={catItem.itemId}
+                      type="button"
+                      onClick={() => {
+                        const major = formatMinorToMajorInput(
+                          catItem.priceMinor,
+                          catItem.currency
+                        );
+                        const taxPct = catItem.taxRateBps
+                          ? String(catItem.taxRateBps / 100)
+                          : '';
+                        setLineItems((prev) => {
+                          const isOnlyBlank =
+                            prev.length === 1 &&
+                            !prev[0]!.description.trim() &&
+                            !prev[0]!.unitPriceMajor.trim();
+                          if (isOnlyBlank) {
+                            return [
+                              {
+                                id: prev[0]!.id,
+                                description: catItem.name,
+                                quantity: '1',
+                                unitPriceMajor: major,
+                                taxRatePercent: taxPct,
+                              },
+                            ];
+                          }
+                          const existingIdx = prev.findIndex(
+                            (l) =>
+                              l.description.trim().toLowerCase() ===
+                                catItem.name.trim().toLowerCase() &&
+                              l.unitPriceMajor === major
+                          );
+                          if (existingIdx >= 0) {
+                            return prev.map((l, i) =>
+                              i === existingIdx
+                                ? {
+                                    ...l,
+                                    quantity: String(
+                                      (Number.parseInt(l.quantity, 10) || 1) + 1
+                                    ),
+                                  }
+                                : l
+                            );
+                          }
+                          return [
+                            ...prev,
+                            {
+                              id: `line-${Date.now()}-${prev.length}`,
+                              description: catItem.name,
+                              quantity: '1',
+                              unitPriceMajor: major,
+                              taxRatePercent: taxPct,
+                            },
+                          ];
+                        });
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] transition hover:border-[var(--brand-primary)] hover:bg-[var(--brand-subtle)]/40"
+                    >
+                      <Plus className="h-3 w-3 text-[var(--brand-primary)]" />
+                      <span>{catItem.name}</span>
+                      <span className="tabular-nums text-[var(--ink-muted)]">
+                        {formatMinorCurrency(
+                          catItem.priceMinor,
+                          catItem.currency
+                        )}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">

@@ -15,6 +15,7 @@ export type SettingsSectionKey =
   | 'profile'
   | 'branches'
   | 'plans'
+  | 'catalog'
   | 'team'
   | 'website'
   | 'notifications'
@@ -106,6 +107,15 @@ export function getSettingsSections(
       label: 'Plans',
       href: `${base}/gym/plans`,
       description: 'Membership tiers, durations & pricing',
+    });
+  }
+  if (can('tenant:catalog:read')) {
+    items.push({
+      key: 'catalog',
+      label: 'Products & Services',
+      href: `${base}/settings/catalog`,
+      description:
+        'Branch-level registration fees, merchandise & add-on services',
     });
   }
   if (

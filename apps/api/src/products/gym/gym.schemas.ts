@@ -6,6 +6,10 @@ import {
   taxComponentSnapshotSchema,
 } from '../../business/billing/billing.schemas';
 import {
+  CATALOG_ITEM_APPLICATIONS,
+  CATALOG_ITEM_TYPES,
+} from '../../business/catalog/catalog.types';
+import {
   PAYMENT_METHODS,
   TAX_MODES,
 } from '../../business/billing/billing.types';
@@ -348,6 +352,13 @@ export const gymBillingInitialPaymentInputSchema = z
   })
   .strict();
 
+export const gymCheckoutCatalogItemInputSchema = z
+  .object({
+    itemId: resourceIdSchema,
+    quantity: z.number().int().min(1).max(99).default(1),
+  })
+  .strict();
+
 const gymBillingOptionsShape = {
   effectiveDate: calendarDateSchema.optional(),
   backdateReason: z.string().trim().min(3).max(300).optional(),
@@ -359,6 +370,11 @@ const gymBillingOptionsShape = {
   complimentaryReason: z.string().trim().min(3).max(300).optional(),
   unpaidActivationReason: z.string().trim().min(3).max(300).optional(),
   initialPayment: gymBillingInitialPaymentInputSchema.optional(),
+  additionalCatalogItems: z
+    .array(gymCheckoutCatalogItemInputSchema)
+    .max(25)
+    .optional(),
+  waivedCatalogItemIds: z.array(resourceIdSchema).max(25).optional(),
 };
 
 export const enrollAndBillGymMembershipBodySchema = z
@@ -435,6 +451,11 @@ export const gymMembershipCheckoutPreviewBodySchema = z
       .min(0)
       .max(1_000_000_000)
       .optional(),
+    additionalCatalogItems: z
+      .array(gymCheckoutCatalogItemInputSchema)
+      .max(25)
+      .optional(),
+    waivedCatalogItemIds: z.array(resourceIdSchema).max(25).optional(),
   })
   .strict();
 
@@ -444,6 +465,7 @@ export const gymMembershipCheckoutPreviewResponseSchema = z.object({
     branchId: z.string(),
     branchTimeZone: z.string(),
     currency: z.string(),
+    isFirstEnrollment: z.boolean(),
     plan: z.object({
       planId: z.string(),
       name: z.string(),
@@ -455,6 +477,33 @@ export const gymMembershipCheckoutPreviewResponseSchema = z.object({
       endDate: z.string(),
       forfeitedDays: z.number().int().min(0),
     }),
+    lineItems: z.array(
+      z.object({
+        description: z.string(),
+        quantity: z.number().int().min(1),
+        unitPriceMinor: z.number().int().min(0),
+        discountMinor: z.number().int().min(0),
+        taxMinor: z.number().int().min(0),
+        totalMinor: z.number().int().min(0),
+        source: z.enum(['membership_plan', 'catalog_auto', 'catalog_manual']),
+        catalogItemId: z.string().nullable(),
+        itemType: z.enum(CATALOG_ITEM_TYPES).nullable(),
+        mandatory: z.boolean(),
+      })
+    ),
+    automaticCatalogItems: z.array(
+      z.object({
+        itemId: z.string(),
+        name: z.string(),
+        itemType: z.enum(CATALOG_ITEM_TYPES),
+        priceMinor: z.number().int().min(0),
+        taxRateBps: z.number().int().min(0).max(10_000).nullable(),
+        taxName: z.string().nullable(),
+        application: z.enum(CATALOG_ITEM_APPLICATIONS),
+        mandatory: z.boolean(),
+        included: z.boolean(),
+      })
+    ),
     pricing: z.object({
       subtotalMinor: z.number().int().min(0),
       discountMinor: z.number().int().min(0),

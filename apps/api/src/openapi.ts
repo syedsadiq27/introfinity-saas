@@ -125,6 +125,13 @@ import {
   updateBranchBodySchema,
 } from './business/branches/branches.schemas';
 import {
+  catalogItemRecordSchema,
+  catalogItemResponseSchema,
+  createCatalogItemBodySchema,
+  listCatalogItemsResponseSchema,
+  updateCatalogItemBodySchema,
+} from './business/catalog/catalog.schemas';
+import {
   acceptCustomerLinkBodySchema,
   acceptCustomerLinkResponseSchema,
   createCustomerBodySchema,
@@ -472,6 +479,31 @@ const COMPONENT_SCHEMAS: ReadonlyArray<{
     io: 'input',
   },
   { name: 'BranchResponse', schema: branchResponseSchema, io: 'output' },
+  {
+    name: 'CatalogItemRecord',
+    schema: catalogItemRecordSchema,
+    io: 'output',
+  },
+  {
+    name: 'ListCatalogItemsResponse',
+    schema: listCatalogItemsResponseSchema,
+    io: 'output',
+  },
+  {
+    name: 'CreateCatalogItemRequest',
+    schema: createCatalogItemBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'UpdateCatalogItemRequest',
+    schema: updateCatalogItemBodySchema,
+    io: 'input',
+  },
+  {
+    name: 'CatalogItemResponse',
+    schema: catalogItemResponseSchema,
+    io: 'output',
+  },
   {
     name: 'TenantLocalizationDefaults',
     schema: tenantLocalizationDefaultsSchema,
@@ -1312,6 +1344,29 @@ export const EXPECTED_FOUNDATION_OPERATIONS: ReadonlyArray<{
   {
     method: 'post',
     path: '/v1/tenants/{tenantId}/branches/{branchId}/reactivate',
+    successStatus: '200',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/catalog/items',
+    successStatus: '200',
+  },
+  {
+    method: 'post',
+    path: '/v1/tenants/{tenantId}/catalog/items',
+    expectsBody: true,
+    expectsIdempotencyKey: true,
+    successStatus: '201',
+  },
+  {
+    method: 'get',
+    path: '/v1/tenants/{tenantId}/catalog/items/{itemId}',
+    successStatus: '200',
+  },
+  {
+    method: 'patch',
+    path: '/v1/tenants/{tenantId}/catalog/items/{itemId}',
+    expectsBody: true,
     successStatus: '200',
   },
   {

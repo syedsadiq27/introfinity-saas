@@ -354,6 +354,10 @@ export function tenantQueryKeys(tenantId: string) {
       ['tenant', tenantId, 'branches', filters ?? {}] as const,
     branch: (branchId: string) =>
       ['tenant', tenantId, 'branches', branchId] as const,
+    catalogItems: (filters?: Record<string, unknown>) =>
+      ['tenant', tenantId, 'catalog', 'items', filters ?? {}] as const,
+    catalogItem: (itemId: string) =>
+      ['tenant', tenantId, 'catalog', 'items', itemId] as const,
     customers: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'customers', filters ?? {}] as const,
     customersSummary: (filters?: Record<string, unknown>) =>
@@ -484,7 +488,13 @@ export function tenantQueryKeys(tenantId: string) {
     audit: (filters?: Record<string, unknown>) =>
       ['tenant', tenantId, 'audit', filters ?? {}] as const,
     openingBalances: (filters?: Record<string, unknown>) =>
-      ['tenant', tenantId, 'billing', 'opening-balances', filters ?? {}] as const,
+      [
+        'tenant',
+        tenantId,
+        'billing',
+        'opening-balances',
+        filters ?? {},
+      ] as const,
     website: () => ['tenant', tenantId, 'website'] as const,
     websitePreview: () => ['tenant', tenantId, 'website', 'preview'] as const,
     inquiries: (filters?: Record<string, unknown>) =>
@@ -524,15 +534,28 @@ export const platformQueryKeys = {
   tenantDataBranches: (tenantId: string) =>
     ['platform', 'tenants', tenantId, 'data', 'branches'] as const,
   tenantDataImports: (tenantId: string, filters?: Record<string, unknown>) =>
-    ['platform', 'tenants', tenantId, 'data', 'imports', filters ?? {}] as const,
+    [
+      'platform',
+      'tenants',
+      tenantId,
+      'data',
+      'imports',
+      filters ?? {},
+    ] as const,
   tenantDataImportJob: (tenantId: string, jobId: string) =>
     ['platform', 'tenants', tenantId, 'data', 'imports', jobId] as const,
   tenantDataExportDatasets: (tenantId: string) =>
     ['platform', 'tenants', tenantId, 'data', 'exports', 'datasets'] as const,
   tenantDataActivity: (tenantId: string, filters?: Record<string, unknown>) =>
-    ['platform', 'tenants', tenantId, 'data', 'activity', filters ?? {}] as const,
+    [
+      'platform',
+      'tenants',
+      tenantId,
+      'data',
+      'activity',
+      filters ?? {},
+    ] as const,
   inquiries: (filters?: Record<string, unknown>) =>
     ['platform', 'inquiries', filters ?? {}] as const,
-  inquiry: (inquiryId: string) =>
-    ['platform', 'inquiries', inquiryId] as const,
+  inquiry: (inquiryId: string) => ['platform', 'inquiries', inquiryId] as const,
 };

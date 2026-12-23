@@ -21,6 +21,22 @@ export const BUSINESS_PERMISSION_ENTRIES: readonly PermissionCatalogEntry[] = [
       'Create, update, archive, or reactivate business branches within authorized scope',
   },
   {
+    key: 'tenant:catalog:read',
+    scope: 'tenant',
+    productKey: null,
+    delegable: true,
+    description:
+      'View branch product, service, and fee catalog items within authorized branch scope',
+  },
+  {
+    key: 'tenant:catalog:write',
+    scope: 'tenant',
+    productKey: null,
+    delegable: true,
+    description:
+      'Create, update, activate, or deactivate branch product, service, and fee catalog items within authorized branch scope',
+  },
+  {
     key: 'tenant:customers:read',
     scope: 'tenant',
     productKey: null,

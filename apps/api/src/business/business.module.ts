@@ -7,6 +7,7 @@ import { BillingReconciliationController } from './billing/billing-reconciliatio
 import { BillingReportsController } from './billing/billing-reports.controller';
 import { BranchesController } from './branches/branches.controller';
 import { registerBusinessPermissions } from './business.permissions';
+import { CatalogController } from './catalog/catalog.controller';
 import { CustomerLinksController } from './customers/customer-links.controller';
 import { CustomerSelfController } from './customers/customer-self.controller';
 import { CustomersController } from './customers/customers.controller';
@@ -24,6 +25,7 @@ import { TenantWebsiteController } from './websites/tenant-website.controller';
   controllers: [
     BranchesController,
     BusinessSettingsController,
+    CatalogController,
     CustomerSelfController,
     BillingCustomerSelfInvoicesController,
     CustomersController,

@@ -662,6 +662,42 @@ export interface paths {
         patch: operations["BusinessSettingsController_updateSettings"];
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/catalog/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List branch product, service, and fee catalog items within caller branch scope */
+        get: operations["CatalogController_listItems"];
+        put?: never;
+        /** Create a branch-level product, service, or fee catalog item */
+        post: operations["CatalogController_createItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{tenantId}/catalog/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a single branch catalog item */
+        get: operations["CatalogController_getItem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update a branch catalog item configuration or status */
+        patch: operations["CatalogController_updateItem"];
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/customers/me": {
         parameters: {
             query?: never;
@@ -3267,6 +3303,118 @@ export interface components {
             };
             subscriptionWarning: boolean;
         };
+        CatalogItemRecord: {
+            itemId: string;
+            tenantId: string;
+            branchId: string;
+            name: string;
+            description: string | null;
+            /** @enum {string} */
+            itemType: "product" | "service" | "fee";
+            priceMinor: number;
+            currency: string;
+            taxRateBps: number | null;
+            taxName: string | null;
+            /** @enum {string} */
+            application: "manual" | "first_enrollment" | "every_enrollment" | "renewal";
+            mandatory: boolean;
+            /** @enum {string} */
+            status: "active" | "inactive";
+            createdByUid: string;
+            updatedByUid: string;
+            createdAt: string;
+            updatedAt: string;
+        };
+        ListCatalogItemsResponse: {
+            data: {
+                itemId: string;
+                tenantId: string;
+                branchId: string;
+                name: string;
+                description: string | null;
+                /** @enum {string} */
+                itemType: "product" | "service" | "fee";
+                priceMinor: number;
+                currency: string;
+                taxRateBps: number | null;
+                taxName: string | null;
+                /** @enum {string} */
+                application: "manual" | "first_enrollment" | "every_enrollment" | "renewal";
+                mandatory: boolean;
+                /** @enum {string} */
+                status: "active" | "inactive";
+                createdByUid: string;
+                updatedByUid: string;
+                createdAt: string;
+                updatedAt: string;
+            }[];
+            page: {
+                nextCursor: string | null;
+                limit: number;
+            };
+            subscriptionWarning: boolean;
+        };
+        CreateCatalogItemRequest: {
+            branchId: string;
+            name: string;
+            description?: string | null;
+            /** @enum {string} */
+            itemType: "product" | "service" | "fee";
+            priceMinor: number;
+            taxRateBps?: number | null;
+            taxName?: string | null;
+            /**
+             * @default manual
+             * @enum {string}
+             */
+            application: "manual" | "first_enrollment" | "every_enrollment" | "renewal";
+            /** @default false */
+            mandatory: boolean;
+            /**
+             * @default active
+             * @enum {string}
+             */
+            status: "active" | "inactive";
+        };
+        UpdateCatalogItemRequest: {
+            name?: string;
+            description?: string | null;
+            /** @enum {string} */
+            itemType?: "product" | "service" | "fee";
+            priceMinor?: number;
+            taxRateBps?: number | null;
+            taxName?: string | null;
+            /** @enum {string} */
+            application?: "manual" | "first_enrollment" | "every_enrollment" | "renewal";
+            mandatory?: boolean;
+            /** @enum {string} */
+            status?: "active" | "inactive";
+        };
+        CatalogItemResponse: {
+            item: {
+                itemId: string;
+                tenantId: string;
+                branchId: string;
+                name: string;
+                description: string | null;
+                /** @enum {string} */
+                itemType: "product" | "service" | "fee";
+                priceMinor: number;
+                currency: string;
+                taxRateBps: number | null;
+                taxName: string | null;
+                /** @enum {string} */
+                application: "manual" | "first_enrollment" | "every_enrollment" | "renewal";
+                mandatory: boolean;
+                /** @enum {string} */
+                status: "active" | "inactive";
+                createdByUid: string;
+                updatedByUid: string;
+                createdAt: string;
+                updatedAt: string;
+            };
+            subscriptionWarning: boolean;
+        };
         TenantLocalizationDefaults: {
             timezone: string;
             currency: string;
@@ -4284,6 +4432,12 @@ export interface components {
             discountMinor?: number;
             complimentary?: boolean;
             initialPaymentAmountMinor?: number;
+            additionalCatalogItems?: {
+                itemId: string;
+                /** @default 1 */
+                quantity: number;
+            }[];
+            waivedCatalogItemIds?: string[];
         };
         GymMembershipCheckoutPreviewResponse: {
             preview: {
@@ -4292,6 +4446,7 @@ export interface components {
                 branchId: string;
                 branchTimeZone: string;
                 currency: string;
+                isFirstEnrollment: boolean;
                 plan: {
                     planId: string;
                     name: string;
@@ -4303,6 +4458,33 @@ export interface components {
                     endDate: string;
                     forfeitedDays: number;
                 };
+                lineItems: {
+                    description: string;
+                    quantity: number;
+                    unitPriceMinor: number;
+                    discountMinor: number;
+                    taxMinor: number;
+                    totalMinor: number;
+                    /** @enum {string} */
+                    source: "membership_plan" | "catalog_auto" | "catalog_manual";
+                    catalogItemId: string | null;
+                    /** @enum {string|null} */
+                    itemType: "product" | "service" | "fee" | null;
+                    mandatory: boolean;
+                }[];
+                automaticCatalogItems: {
+                    itemId: string;
+                    name: string;
+                    /** @enum {string} */
+                    itemType: "product" | "service" | "fee";
+                    priceMinor: number;
+                    taxRateBps: number | null;
+                    taxName: string | null;
+                    /** @enum {string} */
+                    application: "manual" | "first_enrollment" | "every_enrollment" | "renewal";
+                    mandatory: boolean;
+                    included: boolean;
+                }[];
                 pricing: {
                     subtotalMinor: number;
                     discountMinor: number;
@@ -6167,6 +6349,12 @@ export interface components {
                 externalTransactionId?: string;
                 gatewayConfirmed?: boolean;
             };
+            additionalCatalogItems?: {
+                itemId: string;
+                /** @default 1 */
+                quantity: number;
+            }[];
+            waivedCatalogItemIds?: string[];
         };
         RenewAndBillGymMembershipRequest: {
             planId?: string;
@@ -6196,6 +6384,12 @@ export interface components {
                 externalTransactionId?: string;
                 gatewayConfirmed?: boolean;
             };
+            additionalCatalogItems?: {
+                itemId: string;
+                /** @default 1 */
+                quantity: number;
+            }[];
+            waivedCatalogItemIds?: string[];
         };
         GymMembershipBilledResponse: {
             membership: {
@@ -10069,6 +10263,275 @@ export interface operations {
             };
             /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
             403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    CatalogController_listItems: {
+        parameters: {
+            query?: {
+                branchId?: string;
+                itemType?: "product" | "service" | "fee";
+                application?: "manual" | "first_enrollment" | "every_enrollment" | "renewal";
+                status?: "active" | "inactive";
+                q?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated branch catalog items */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListCatalogItemsResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    CatalogController_createItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-generated unique key (1-128 chars) for safe retries */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCatalogItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Created catalog item */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Conflict or idempotency payload mismatch */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    CatalogController_getItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque catalog item identifier */
+                itemId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Catalog item details */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    CatalogController_updateItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque catalog item identifier */
+                itemId: string;
+                /** @description Opaque tenant identifier */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCatalogItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated catalog item */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated or revoked credential */
+            401: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden, insufficient permissions, MFA/freshness required, or invalid invitation */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
                     [name: string]: unknown;

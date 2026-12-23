@@ -22,6 +22,7 @@ import {
 } from '../../business/billing/billing-policy';
 import { computeInvoiceRecognitionEndDate } from '../../business/billing/billing-reporting-policy';
 import type {
+  InvoiceLineItemInput,
   InvoiceRecord,
   InvoiceStatus,
   PaymentMethod,
@@ -29,6 +30,16 @@ import type {
   TaxComponentInput,
   TaxMode,
 } from '../../business/billing/billing.types';
+import {
+  buildCatalogLineItemInput,
+  resolveAutomaticCatalogItems,
+  type CatalogTriggerEvent,
+} from '../../business/catalog/catalog-policy';
+import type {
+  CatalogItemRecord,
+  CatalogItemType,
+} from '../../business/catalog/catalog.types';
+import { mapCatalogItem } from './catalog.repository';
 import { scopeCovers } from '../../foundation/access-control/access-policy';
 import {
   computeCanonicalRequestHash,
@@ -43,6 +54,8 @@ import {
   resolveMembershipEffectiveState,
 } from '../../products/gym/gym-membership-policy';
 import type {
+  GymMembershipAutomaticCatalogItem,
+  GymMembershipCheckoutLineItem,
   GymMembershipCheckoutPreview,
   GymMembershipHistoryEvent,
   GymMembershipPlanSnapshot,
@@ -62,6 +75,11 @@ import {
   toIsoString,
 } from './firestore-helpers';
 
+type CatalogSelectionInput = {
+  itemId: string;
+  quantity: number;
+};
+
 type BillingOptionsInput = {
   effectiveDate?: string;
   backdateReason?: string;
@@ -79,6 +97,8 @@ type BillingOptionsInput = {
     externalTransactionId?: string;
     gatewayConfirmed?: boolean;
   };
+  additionalCatalogItems?: CatalogSelectionInput[];
+  waivedCatalogItemIds?: string[];
 };
 
 function mapPlanSnapshot(raw: unknown): GymMembershipPlanSnapshot {
@@ -179,10 +199,140 @@ export class GymBillingRepository {
     @Inject(FirebaseService) private readonly firebase: FirebaseService
   ) {}
 
+  private resolveCheckoutCatalogItems(params: {
+    branchCatalogItems: readonly CatalogItemRecord[];
+    trigger: CatalogTriggerEvent;
+    isFirstEnrollment: boolean;
+    complimentary: boolean;
+    additionalCatalogItems?: readonly CatalogSelectionInput[];
+    waivedCatalogItemIds?: readonly string[];
+    strictValidation: boolean;
+  }): {
+    automaticCatalogItems: GymMembershipAutomaticCatalogItem[];
+    catalogLineInputs: InvoiceLineItemInput[];
+    catalogLineMeta: Array<{
+      source: 'catalog_auto' | 'catalog_manual';
+      catalogItemId: string;
+      itemType: CatalogItemType;
+      mandatory: boolean;
+    }>;
+    warnings: string[];
+  } {
+    const activeById = new Map<string, CatalogItemRecord>();
+    for (const item of params.branchCatalogItems) {
+      if (item.status === 'active') {
+        activeById.set(item.itemId, item);
+      }
+    }
+
+    const warnings: string[] = [];
+    const automaticCatalogItems: GymMembershipAutomaticCatalogItem[] = [];
+    const catalogLineInputs: InvoiceLineItemInput[] = [];
+    const catalogLineMeta: Array<{
+      source: 'catalog_auto' | 'catalog_manual';
+      catalogItemId: string;
+      itemType: CatalogItemType;
+      mandatory: boolean;
+    }> = [];
+
+    if (params.complimentary) {
+      return {
+        automaticCatalogItems,
+        catalogLineInputs,
+        catalogLineMeta,
+        warnings,
+      };
+    }
+
+    const autoEval = resolveAutomaticCatalogItems({
+      items: Array.from(activeById.values()),
+      trigger: params.trigger,
+      isFirstEnrollment: params.isFirstEnrollment,
+      waivedCatalogItemIds: params.waivedCatalogItemIds,
+    });
+
+    const autoIncludedIds = new Set<string>();
+    for (const entry of autoEval) {
+      automaticCatalogItems.push({
+        itemId: entry.item.itemId,
+        name: entry.item.name,
+        itemType: entry.item.itemType,
+        priceMinor: entry.item.priceMinor,
+        taxRateBps: entry.item.taxRateBps,
+        taxName: entry.item.taxName,
+        application: entry.item.application,
+        mandatory: entry.item.mandatory,
+        included: entry.included,
+      });
+      if (entry.included) {
+        autoIncludedIds.add(entry.item.itemId);
+        catalogLineInputs.push(
+          buildCatalogLineItemInput({
+            item: entry.item,
+            quantity: 1,
+            automatic: true,
+          })
+        );
+        catalogLineMeta.push({
+          source: 'catalog_auto',
+          catalogItemId: entry.item.itemId,
+          itemType: entry.item.itemType,
+          mandatory: entry.item.mandatory,
+        });
+      }
+    }
+
+    const mergedManual = new Map<string, number>();
+    for (const sel of params.additionalCatalogItems ?? []) {
+      if (autoIncludedIds.has(sel.itemId)) {
+        continue;
+      }
+      mergedManual.set(
+        sel.itemId,
+        (mergedManual.get(sel.itemId) ?? 0) + sel.quantity
+      );
+    }
+
+    for (const [itemId, quantity] of mergedManual.entries()) {
+      const item = activeById.get(itemId);
+      if (!item) {
+        if (params.strictValidation) {
+          throw new BadRequestException({
+            code: 'VALIDATION_ERROR',
+            message: `Selected catalog item ${itemId} is not active in this branch`,
+          });
+        }
+        warnings.push(`Catalog item ${itemId} is unavailable in this branch.`);
+        continue;
+      }
+      catalogLineInputs.push(
+        buildCatalogLineItemInput({
+          item,
+          quantity,
+          automatic: false,
+        })
+      );
+      catalogLineMeta.push({
+        source: 'catalog_manual',
+        catalogItemId: item.itemId,
+        itemType: item.itemType,
+        mandatory: false,
+      });
+    }
+
+    return {
+      automaticCatalogItems,
+      catalogLineInputs,
+      catalogLineMeta,
+      warnings,
+    };
+  }
+
   private authorizeActivationAndBilling(params: {
     actorIsOwner: boolean;
     permissions: string[];
     planPriceMinor: number;
+    catalogLineInputs?: readonly InvoiceLineItemInput[];
     options: BillingOptionsInput;
     backdated: boolean;
   }): {
@@ -278,6 +428,7 @@ export class GymBillingRepository {
         taxMode: taxOpts.taxMode,
         taxComponents: taxOpts.taxComponents,
       },
+      ...(params.catalogLineInputs ?? []),
     ]);
 
     if (params.options.initialPayment) {
@@ -556,6 +707,31 @@ export class GymBillingRepository {
         });
       }
 
+      const isFirstEnrollment = !existingMemberships.some(
+        (m) => m.status !== 'canceled'
+      );
+      const branchCatalogSnap = await tx.get(
+        db
+          .collection(`tenants/${params.tenantId}/catalogItems`)
+          .where('branchId', '==', branchId)
+      );
+      const branchCatalogItems = branchCatalogSnap.docs.map((doc) =>
+        mapCatalogItem(
+          params.tenantId,
+          doc.id,
+          doc.data() as Record<string, unknown>
+        )
+      );
+      const catalogResolution = this.resolveCheckoutCatalogItems({
+        branchCatalogItems,
+        trigger: 'enroll',
+        isFirstEnrollment,
+        complimentary: params.input.complimentary === true,
+        additionalCatalogItems: params.input.additionalCatalogItems,
+        waivedCatalogItemIds: params.input.waivedCatalogItemIds,
+        strictValidation: true,
+      });
+
       const datePolicy = evaluateEffectiveDatePolicy({
         effectiveDate: params.input.effectiveDate,
         branchTimeZone,
@@ -574,6 +750,7 @@ export class GymBillingRepository {
         actorIsOwner,
         permissions: actor.role.permissions,
         planPriceMinor,
+        catalogLineInputs: catalogResolution.catalogLineInputs,
         options: params.input,
         backdated: datePolicy.backdated,
       });
@@ -595,6 +772,7 @@ export class GymBillingRepository {
           taxMode: taxOpts.taxMode,
           taxComponents: taxOpts.taxComponents,
         },
+        ...catalogResolution.catalogLineInputs,
       ]);
 
       const membershipId = randomUUID();
@@ -1421,12 +1599,35 @@ export class GymBillingRepository {
         });
       }
 
+      const branchCatalogSnap = await tx.get(
+        db
+          .collection(`tenants/${params.tenantId}/catalogItems`)
+          .where('branchId', '==', branchId)
+      );
+      const branchCatalogItems = branchCatalogSnap.docs.map((doc) =>
+        mapCatalogItem(
+          params.tenantId,
+          doc.id,
+          doc.data() as Record<string, unknown>
+        )
+      );
+      const catalogResolution = this.resolveCheckoutCatalogItems({
+        branchCatalogItems,
+        trigger: 'renew',
+        isFirstEnrollment: false,
+        complimentary: params.input.complimentary === true,
+        additionalCatalogItems: params.input.additionalCatalogItems,
+        waivedCatalogItemIds: params.input.waivedCatalogItemIds,
+        strictValidation: true,
+      });
+
       const planPriceMinor = Number(planSnap.get('priceMinor') ?? 0);
       const durationMonths = Number(planSnap.get('durationMonths') ?? 1);
       const auth = this.authorizeActivationAndBilling({
         actorIsOwner,
         permissions: actor.role.permissions,
         planPriceMinor,
+        catalogLineInputs: catalogResolution.catalogLineInputs,
         options: params.input,
         backdated: datePolicy.backdated,
       });
@@ -1450,6 +1651,7 @@ export class GymBillingRepository {
           taxMode: taxOpts.taxMode,
           taxComponents: taxOpts.taxComponents,
         },
+        ...catalogResolution.catalogLineInputs,
       ]);
 
       const nextRenewalCount = currentRenewalCount + 1;
@@ -2325,6 +2527,8 @@ export class GymBillingRepository {
       discountMinor?: number;
       complimentary?: boolean;
       initialPaymentAmountMinor?: number;
+      additionalCatalogItems?: CatalogSelectionInput[];
+      waivedCatalogItemIds?: string[];
     };
   }): Promise<GymMembershipCheckoutPreview> {
     const db = this.firebase.firestore;
@@ -2478,6 +2682,7 @@ export class GymBillingRepository {
     let endDate = '';
     let forfeitedDays = 0;
 
+    let isFirstEnrollment = false;
     if (params.input.mode === 'enroll') {
       const existingSnap = await db
         .collection(`tenants/${params.tenantId}/gymMemberships`)
@@ -2491,6 +2696,9 @@ export class GymBillingRepository {
         startDate: String(doc.get('startDate') ?? ''),
         endDate: String(doc.get('endDate') ?? ''),
       }));
+      isFirstEnrollment = !existingMemberships.some(
+        (m) => m.status !== 'canceled'
+      );
       if (
         hasOverlappingCurrentMembership({
           existingMemberships,
@@ -2560,6 +2768,28 @@ export class GymBillingRepository {
       warnings.push('Discount cannot exceed plan price.');
     }
 
+    const branchCatalogSnap = await db
+      .collection(`tenants/${params.tenantId}/catalogItems`)
+      .where('branchId', '==', branchId)
+      .get();
+    const branchCatalogItems = branchCatalogSnap.docs.map((doc) =>
+      mapCatalogItem(
+        params.tenantId,
+        doc.id,
+        doc.data() as Record<string, unknown>
+      )
+    );
+    const catalogResolution = this.resolveCheckoutCatalogItems({
+      branchCatalogItems,
+      trigger: params.input.mode,
+      isFirstEnrollment,
+      complimentary: isComplimentary,
+      additionalCatalogItems: params.input.additionalCatalogItems,
+      waivedCatalogItemIds: params.input.waivedCatalogItemIds,
+      strictValidation: false,
+    });
+    warnings.push(...catalogResolution.warnings);
+
     const taxOpts = normalizeTaxOptions(params.input);
     const totals = calculateInvoiceTotals([
       {
@@ -2570,7 +2800,39 @@ export class GymBillingRepository {
         taxMode: taxOpts.taxMode,
         taxComponents: taxOpts.taxComponents,
       },
+      ...catalogResolution.catalogLineInputs,
     ]);
+
+    const previewLineItems: GymMembershipCheckoutLineItem[] =
+      totals.lineItems.map((line, index) => {
+        if (index === 0) {
+          return {
+            description: line.description,
+            quantity: line.quantity,
+            unitPriceMinor: line.unitPriceMinor,
+            discountMinor: line.discountMinor,
+            taxMinor: line.taxMinor,
+            totalMinor: line.totalMinor,
+            source: 'membership_plan',
+            catalogItemId: null,
+            itemType: null,
+            mandatory: true,
+          };
+        }
+        const meta = catalogResolution.catalogLineMeta[index - 1];
+        return {
+          description: line.description,
+          quantity: line.quantity,
+          unitPriceMinor: line.unitPriceMinor,
+          discountMinor: line.discountMinor,
+          taxMinor: line.taxMinor,
+          totalMinor: line.totalMinor,
+          source: meta?.source ?? 'catalog_manual',
+          catalogItemId: meta?.catalogItemId ?? null,
+          itemType: meta?.itemType ?? null,
+          mandatory: meta?.mandatory ?? false,
+        };
+      });
 
     const payableMinor = isComplimentary ? 0 : totals.totalMinor;
     const initialPaymentMinor = isComplimentary
@@ -2608,6 +2870,7 @@ export class GymBillingRepository {
       branchId,
       branchTimeZone,
       currency,
+      isFirstEnrollment,
       plan: {
         planId: targetPlanId,
         name: planName,
@@ -2619,6 +2882,8 @@ export class GymBillingRepository {
         endDate,
         forfeitedDays,
       },
+      lineItems: previewLineItems,
+      automaticCatalogItems: catalogResolution.automaticCatalogItems,
       pricing: {
         subtotalMinor: totals.subtotalMinor,
         discountMinor: totals.discountTotalMinor,

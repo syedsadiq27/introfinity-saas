@@ -16,6 +16,7 @@ import { BillingReconciliationRepository } from './billing-reconciliation.reposi
 import { BillingReportingRepository } from './billing-reporting.repository';
 import { BranchRepository } from './branch.repository';
 import { BusinessSettingsRepository } from './business-settings.repository';
+import { CatalogRepository } from './catalog.repository';
 import { CustomerRepository } from './customer.repository';
 import { ExportRepository } from './export.repository';
 import { APP_ENV_TOKEN, FirebaseService } from './firebase.service';
@@ -75,6 +76,7 @@ export class FirebaseModule {
         InvitationRepository,
         BranchRepository,
         BusinessSettingsRepository,
+        CatalogRepository,
         CustomerRepository,
         BillingInvoiceRepository,
         BillingPaymentRepository,
@@ -123,6 +125,7 @@ export class FirebaseModule {
         InvitationRepository,
         BranchRepository,
         BusinessSettingsRepository,
+        CatalogRepository,
         CustomerRepository,
         BillingInvoiceRepository,
         BillingPaymentRepository,

@@ -14,7 +14,11 @@ import {
   CreditCard,
   Dumbbell,
   Loader2,
+  Lock,
+  Plus,
+  ShoppingBag,
   Sparkles,
+  Trash2,
   Wallet,
 } from 'lucide-react';
 import {
@@ -87,7 +91,7 @@ export function MembershipBillingDialog({
 }: MembershipBillingDialogProps) {
   const { apiClient } = useAuth();
   const { tenantId, selectedBranchId } = useTenantWorkspace();
-  const { authorizedBranches } = useTenantPermissions();
+  const { can, authorizedBranches } = useTenantPermissions();
   const queryClient = useQueryClient();
   const keys = React.useMemo(() => tenantQueryKeys(tenantId), [tenantId]);
   const { resolveKey, resetKey } = useIdempotencyKey();
@@ -121,6 +125,13 @@ export function MembershipBillingDialog({
   const [taxMode, setTaxMode] = React.useState<'exclusive' | 'inclusive'>(
     'exclusive'
   );
+  const [selectedCatalogItems, setSelectedCatalogItems] = React.useState<
+    Array<{ itemId: string; quantity: number }>
+  >([]);
+  const [waivedCatalogItemIds, setWaivedCatalogItemIds] = React.useState<
+    string[]
+  >([]);
+  const [catalogPickerId, setCatalogPickerId] = React.useState('');
   const [validationError, setValidationError] = React.useState<string | null>(
     null
   );
@@ -141,6 +152,41 @@ export function MembershipBillingDialog({
 
   const activeCustomerBranchId =
     selectedCustomer?.branchId ?? membership?.branchId ?? selectedBranchId;
+
+  const catalogQuery = useQuery({
+    queryKey: keys.catalogItems({
+      branchId: activeCustomerBranchId || undefined,
+      status: 'active',
+      limit: 100,
+    }),
+    enabled:
+      open && Boolean(activeCustomerBranchId) && can('tenant:catalog:read'),
+    queryFn: async () =>
+      unwrapApiResponse(
+        await apiClient.GET('/v1/tenants/{tenantId}/catalog/items', {
+          params: {
+            path: { tenantId },
+            query: {
+              branchId: activeCustomerBranchId!,
+              status: 'active',
+              limit: 100,
+            },
+          },
+        })
+      ),
+  });
+
+  const branchCatalogItems = catalogQuery.data?.data ?? [];
+  const catalogById = React.useMemo(
+    () => new Map(branchCatalogItems.map((item) => [item.itemId, item])),
+    [branchCatalogItems]
+  );
+
+  React.useEffect(() => {
+    setSelectedCatalogItems([]);
+    setWaivedCatalogItemIds([]);
+    setCatalogPickerId('');
+  }, [activeCustomerBranchId, open]);
   const allPlans = plansQuery.data?.data ?? [];
   const plans = React.useMemo(() => {
     if (!activeCustomerBranchId) {
@@ -261,6 +307,12 @@ export function MembershipBillingDialog({
         ? { discountMinor }
         : {}),
       ...(billingMode === 'complimentary' ? { complimentary: true } : {}),
+      ...(billingMode !== 'complimentary' && selectedCatalogItems.length > 0
+        ? { additionalCatalogItems: selectedCatalogItems }
+        : {}),
+      ...(billingMode !== 'complimentary' && waivedCatalogItemIds.length > 0
+        ? { waivedCatalogItemIds }
+        : {}),
       initialPaymentAmountMinor,
     };
   }, [
@@ -277,6 +329,8 @@ export function MembershipBillingDialog({
     taxMode,
     billingMode,
     paymentAmount,
+    selectedCatalogItems,
+    waivedCatalogItemIds,
   ]);
 
   const [debouncedPreviewBody, setDebouncedPreviewBody] =
@@ -382,6 +436,12 @@ export function MembershipBillingDialog({
         ...(taxComponents ? { taxMode, taxComponents } : {}),
         ...(discountMinor > 0
           ? { discountMinor, discountReason: discountReason.trim() }
+          : {}),
+        ...(billingMode !== 'complimentary' && selectedCatalogItems.length > 0
+          ? { additionalCatalogItems: selectedCatalogItems }
+          : {}),
+        ...(billingMode !== 'complimentary' && waivedCatalogItemIds.length > 0
+          ? { waivedCatalogItemIds }
           : {}),
         ...(billingMode === 'complimentary'
           ? {
@@ -645,6 +705,214 @@ export function MembershipBillingDialog({
                 </div>
               )}
 
+              {billingMode !== 'complimentary' &&
+              (branchCatalogItems.length > 0 ||
+                (preview?.automaticCatalogItems.length ?? 0) > 0) ? (
+                <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-canvas)]/40 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="inline-flex items-center gap-1.5">
+                      <ShoppingBag className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
+                      Fees, Products &amp; Services
+                    </Label>
+                    {preview?.isFirstEnrollment ? (
+                      <Badge tone="info">First enrollment</Badge>
+                    ) : null}
+                  </div>
+
+                  {preview && preview.automaticCatalogItems.length > 0 ? (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--ink-muted)]">
+                        Automatic fees
+                      </p>
+                      {preview.automaticCatalogItems.map((autoItem) => {
+                        const isWaived = waivedCatalogItemIds.includes(
+                          autoItem.itemId
+                        );
+                        return (
+                          <div
+                            key={autoItem.itemId}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-xs"
+                          >
+                            <label className="flex min-w-0 cursor-pointer items-center gap-2">
+                              {autoItem.mandatory ? (
+                                <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                              ) : (
+                                <input
+                                  type="checkbox"
+                                  checked={!isWaived}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setWaivedCatalogItemIds((prev) =>
+                                        prev.filter(
+                                          (id) => id !== autoItem.itemId
+                                        )
+                                      );
+                                    } else {
+                                      setWaivedCatalogItemIds((prev) => [
+                                        ...prev,
+                                        autoItem.itemId,
+                                      ]);
+                                    }
+                                  }}
+                                  className="h-3.5 w-3.5 rounded border-slate-300"
+                                />
+                              )}
+                              <span className="truncate font-medium text-[var(--ink-primary)]">
+                                {autoItem.name}
+                              </span>
+                              {autoItem.mandatory ? (
+                                <Badge tone="warning">Mandatory</Badge>
+                              ) : (
+                                <Badge tone="neutral">Optional</Badge>
+                              )}
+                            </label>
+                            <span className="shrink-0 font-semibold tabular-nums text-[var(--ink-primary)]">
+                              {formatMinorCurrency(
+                                autoItem.priceMinor,
+                                preview.currency
+                              )}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+
+                  {branchCatalogItems.length > 0 ? (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--ink-muted)]">
+                        Add optional products or services
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <Select
+                          aria-label="Select catalog item to add"
+                          value={catalogPickerId}
+                          onChange={(e) => setCatalogPickerId(e.target.value)}
+                          className="h-9 text-xs"
+                        >
+                          <option value="">Choose item…</option>
+                          {branchCatalogItems
+                            .filter(
+                              (item) =>
+                                !preview?.automaticCatalogItems.some(
+                                  (a) => a.itemId === item.itemId && a.included
+                                )
+                            )
+                            .map((item) => (
+                              <option key={item.itemId} value={item.itemId}>
+                                {item.name} —{' '}
+                                {formatMinorCurrency(
+                                  item.priceMinor,
+                                  item.currency
+                                )}
+                              </option>
+                            ))}
+                        </Select>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={!catalogPickerId}
+                          onClick={() => {
+                            if (!catalogPickerId) {
+                              return;
+                            }
+                            setSelectedCatalogItems((prev) => {
+                              const existing = prev.find(
+                                (p) => p.itemId === catalogPickerId
+                              );
+                              if (existing) {
+                                return prev.map((p) =>
+                                  p.itemId === catalogPickerId
+                                    ? { ...p, quantity: p.quantity + 1 }
+                                    : p
+                                );
+                              }
+                              return [
+                                ...prev,
+                                { itemId: catalogPickerId, quantity: 1 },
+                              ];
+                            });
+                            setCatalogPickerId('');
+                          }}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Add
+                        </Button>
+                      </div>
+
+                      {selectedCatalogItems.length > 0 ? (
+                        <div className="space-y-1.5">
+                          {selectedCatalogItems.map((sel) => {
+                            const item = catalogById.get(sel.itemId);
+                            if (!item) {
+                              return null;
+                            }
+                            return (
+                              <div
+                                key={sel.itemId}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-xs"
+                              >
+                                <span className="truncate font-medium text-[var(--ink-primary)]">
+                                  {item.name}
+                                </span>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  <Input
+                                    aria-label={`Quantity for ${item.name}`}
+                                    type="number"
+                                    min="1"
+                                    max="99"
+                                    value={sel.quantity}
+                                    onChange={(e) => {
+                                      const qty = Math.max(
+                                        1,
+                                        Math.min(
+                                          99,
+                                          Number.parseInt(e.target.value, 10) ||
+                                            1
+                                        )
+                                      );
+                                      setSelectedCatalogItems((prev) =>
+                                        prev.map((p) =>
+                                          p.itemId === sel.itemId
+                                            ? { ...p, quantity: qty }
+                                            : p
+                                        )
+                                      );
+                                    }}
+                                    className="h-7 w-14 text-center text-xs"
+                                  />
+                                  <span className="w-16 text-right font-semibold tabular-nums text-[var(--ink-primary)]">
+                                    {formatMinorCurrency(
+                                      item.priceMinor * sel.quantity,
+                                      item.currency
+                                    )}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${item.name}`}
+                                    onClick={() =>
+                                      setSelectedCatalogItems((prev) =>
+                                        prev.filter(
+                                          (p) => p.itemId !== sel.itemId
+                                        )
+                                      )
+                                    }
+                                    className="cursor-pointer rounded p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-rose-600"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
               <div className="space-y-3">
                 <Label>Payment</Label>
                 <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-1">
@@ -861,19 +1129,31 @@ export function MembershipBillingDialog({
 
                   {preview ? (
                     <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3.5 text-sm">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <Dumbbell className="h-4 w-4 shrink-0 text-[var(--brand-primary)]" />
-                          <span className="truncate font-medium text-[var(--ink-primary)]">
-                            {preview.plan.name}
-                          </span>
-                        </div>
-                        <span className="shrink-0 font-semibold tabular-nums text-[var(--ink-primary)]">
-                          {formatMinorCurrency(
-                            preview.pricing.subtotalMinor,
-                            preview.currency
-                          )}
-                        </span>
+                      <div className="space-y-2">
+                        {preview.lineItems.map((line, index) => (
+                          <div
+                            key={`${line.catalogItemId ?? 'plan'}-${index}`}
+                            className="flex items-start justify-between gap-2"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              {line.source === 'membership_plan' ? (
+                                <Dumbbell className="h-4 w-4 shrink-0 text-[var(--brand-primary)]" />
+                              ) : (
+                                <ShoppingBag className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                              )}
+                              <span className="truncate text-xs font-medium text-[var(--ink-primary)]">
+                                {line.description}
+                                {line.quantity > 1 ? ` × ${line.quantity}` : ''}
+                              </span>
+                            </div>
+                            <span className="shrink-0 text-xs font-semibold tabular-nums text-[var(--ink-primary)]">
+                              {formatMinorCurrency(
+                                line.unitPriceMinor * line.quantity,
+                                preview.currency
+                              )}
+                            </span>
+                          </div>
+                        ))}
                       </div>
 
                       <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
