@@ -1,0 +1,22 @@
+name = "introfinity-edge-router"
+main = "src/worker.ts"
+compatibility_date = "2026-01-01"
+workers_dev = false
+
+routes = [{ pattern = "*.introfinity.com/*", zone_name = "introfinity.com" }]
+
+[vars]
+BASE_DOMAIN = "introfinity.com"
+PARENT_DOMAIN = "introfinity.com"
+MARKETING_HOST = "saas.introfinity.com"
+ADMIN_HOST = "admin.introfinity.com"
+PORTAL_HOST = "portal.introfinity.com"
+API_HOST = "api.introfinity.com"
+WEBSITE_ORIGIN = "https://saas-website-893416890730.us-central1.run.app"
+ADMIN_ORIGIN = "https://saas-admin-893416890730.us-central1.run.app"
+PORTAL_ORIGIN = "https://saas-portal-893416890730.us-central1.run.app"
+API_ORIGIN = "https://saas-api-893416890730.us-central1.run.app"
+
+# Secret (never commit). Set with:
+#   npx wrangler secret put EDGE_ORIGIN_VERIFY_SECRET
+# EDGE_ORIGIN_VERIFY_SECRET

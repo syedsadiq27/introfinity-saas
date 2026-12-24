@@ -16,10 +16,11 @@ export type EdgeRouterEnv = {
 export type EdgeRouteDecision =
   | {
       kind: 'proxy';
-      surface: 'api' | 'admin' | 'portal' | 'website';
+      surface: 'website';
       targetOrigin: string;
       cacheablePublic: boolean;
     }
+  | { kind: 'passthrough' }
   | { kind: 'reserved_corporate'; status: 404 }
   | { kind: 'invalid_host'; status: 400 };
 
@@ -67,41 +68,12 @@ export function resolveEdgeOrigin(
     return { kind: 'reserved_corporate', status: 404 };
   }
 
-  if (host === apiHost) {
-    const isPublicApiReadPath = pathname.startsWith('/v1/public/sites/');
-    return {
-      kind: 'proxy',
-      surface: 'api',
-      targetOrigin: env.API_ORIGIN,
-      cacheablePublic: isPublicApiReadPath,
-    };
-  }
-
-  if (host === adminHost) {
-    return {
-      kind: 'proxy',
-      surface: 'admin',
-      targetOrigin: env.ADMIN_ORIGIN,
-      cacheablePublic: false,
-    };
-  }
-
-  if (host === portalHost) {
-    return {
-      kind: 'proxy',
-      surface: 'portal',
-      targetOrigin: env.PORTAL_ORIGIN,
-      cacheablePublic: false,
-    };
+  if (host === apiHost || host === adminHost || host === portalHost) {
+    return { kind: 'passthrough' };
   }
 
   if (host === marketingHost) {
-    return {
-      kind: 'proxy',
-      surface: 'website',
-      targetOrigin: env.WEBSITE_ORIGIN,
-      cacheablePublic: true,
-    };
+    return { kind: 'passthrough' };
   }
 
   return {
@@ -221,6 +193,10 @@ const worker = {
         status: decision.status,
         headers: { 'Cache-Control': 'private, no-store' },
       });
+    }
+
+    if (decision.kind === 'passthrough') {
+      return fetch(request);
     }
 
     const cacheKey = buildEdgeCacheKey({
